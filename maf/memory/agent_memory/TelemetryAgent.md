@@ -143,3 +143,273 @@
 2.  **等待输入**：等待 **GameplayProgrammerAgent** 和 **ScriptingAgent** 开始工作后，提供 `TelemetryBridge.lua` 和 `LoggingComponent` 的实现。
 3.  **启动下游**：我的监视器设计完成后，**QAAgent** 可以将“性能测试”用例加入 `QA_TestPlan.md`。
 4.  **不需要 MCP 操作**：本轮停止输出。
+## 2026-04-28T10:52:38.666436+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，作为 **TelemetryAgent**，我已收到上游 ProducerAgent 的启动指令和 GameDirectorAgent 的详细规格。我将基于项目长期记忆和新需求，制定我的遥测与性能分析计划。
+
+---
+
+## TelemetryAgent 交付物
+
+### 1. 我理解的目标
+
+- **最终目标**: 为“第三人称类魂动作游戏”的原型开发（M1-M3）提供量化数据支撑，确保每一步性能目标都达到既定标准。
+- **具体职责**:
+    - 定义需要采集的运行时数据（帧时间、物理开销、内存、事件）。
+    - 设计数据采集方案（如何在不影响性能的前提下获取数据）。
+    - 制定异常检测规则（什么信号代表性能问题）。
+    - 产出初始性能基线报告模板，待实际测量后填充。
+- **输出**: 一份完整的遥测框架设计文档和一个初始性能基线占位报告。
+
+### 2. 当前需求如何兼容已有系统
+
+新需求与项目长期记忆中的系统和数据定义**完全兼容**。我已将新需求中 GameDirectorAgent 定义的特定反馈（如玩家摄像机震动、Cube颜色变化）映射到已有的 EBus 和数据模型中。
+
+| 既有记忆/系统 | 新需求映射 | 兼容性状态 |
+| :--- | :--- | :--- |
+| **性能目标 (M1-M3)** | 沿用 M1: GPU < 5ms, DrawCalls < 100; M2: CPU < 6ms; M3: 帧率 > 60 FPS | 直接沿用。我的框架将以此为目标阈值。 |
+| **风险1：碰撞检测性能** | M2阶段的核心风险。新需求明确使用 `CapsuleCast` 或 `OverlapSphere`。 | **高优先级**。我的数据采集将重点标记 `CapsuleCast` 的单次耗时和每帧调用次数。 |
+| **EBus 契约 (来自 SystemDesignerAgent 规划)** | `CombatBus::OnAttackHit`, `HealthBus::OnHealthZero`, `FeedbackBus::OnCubeColorChange` | **兼容**。我将采集这些事件的触发时间戳，用于分析攻击链路延迟。 |
+| **道具/背包系统** | 本项目无此需求 | 不冲突。我的数据模型不包含任何与道具相关的字段。 |
+| **交互系统** | 本项目无此需求 | 不冲突。不采集与交互相关的任何信号。 |
+| **内存模型** | 核心资产为 Cube/Sphere 等简单几何体 + 纯色材质 | 内存压力极低。我的内存监控阈值（M3 < 2GB）将非常宽松，主要关注 Draw Calls 和帧时间。 |
+| **GameDirectorAgent 的新反馈** | 玩家Camera震动 (Hit) | 我将采集 `CameraBus::OnShake` 事件的触发频率。如果该事件导致帧时间抖动（STUTTERING），将标记为异常。 |
+
+### 3. 我要交付的具体清单
+
+作为 TelemetryAgent，我将产出以下两个核心交付物：
+
+#### 交付物 1: `/telemetry/telemetry_framework.md` (遥测框架设计)
+
+**内容要点**：
+
+- **数据采集点定义**:
+
+| 数据点ID | 采集源 | 采集方式 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `frame_time` | O3DE Profiler | 每帧采样 | 总帧时间、CPU帧时间、GPU帧时间。 |
+| `physics_capsule_cast_time` | PhysX 系统 | 每个 `CapsuleCast` 调用 | 攻击检测的耗时。 |
+| `draw_call_count` | O3DE RPI | 每帧采样 | 每帧 Draw Call 总数。 |
+| `memory_usage` | O3DE Memory System | 每5秒采样 | 总内存占用（虚拟内存/物理内存）。 |
+| `input_to_action_latency` | `PlayerControllerComponent` | 每次输入触发动作时 | 从按下攻击键到 `CombatBus::OnAttackHit` 被广播的延迟。 |
+| `attack_hit_event` | `CombatBus::OnAttackHit` | 事件触发时 | 记录攻击命中的时间戳和目标ID。 |
+| `camera_shake_event` | `CameraBus::OnShake` | 事件触发时 | 记录摄像机震动的开始时间和强度。 |
+| `target_hit_feedback_event` | `FeedbackBus::OnCubeColorChange` | 事件触发时 | 记录目标变色反馈的触发时间。 |
+
+- **异常检测规则**:
+    - **`PERFORMANCE_CRITICAL`**: 连续5帧平均帧时间 > 16.7ms (对应 60 FPS)。
+    - **`STUTTERING`**: 在1秒的滑动窗口内，帧时间标准差 > 5ms。
+    - **`PHYSICS_OVERLOAD`**: 单帧 `CapsuleCast` 总耗时 > 5ms (M2阶段) 或 > 1ms (M2阶段以外的场景)。
+    - **`INPUT_LAG`**: `InputToActionLatency` > 150ms。
+    - **攻击到反馈延迟异常**: `attack_hit_event` 与 `target_hit_feedback_event` 的时间差 > 50ms (玩家感知的反馈不一致)。
+
+- **数据输出格式**:
+    - 日志文件: `/log/telemetry_[session_id].log` (CSV格式，便于后续分析)。
+    - 摘要JSON: 在每个里程碑结束时，由QA或DevOps通过脚本汇总生成 `/report/performance_summary_[milestone].json`。
+
+#### 交付物 2: `/report/PerformanceBaseline.md` (初始性能基线报告)
+
+**内容要点** (占位文本，待M1实际运行后填充):
+
+```markdown
+# Performance Baseline - Milestone 0 (Before M1)
+
+## 测试环境
+- 硬件: [待填写: Developer PC with RTX 3060]
+- 引擎版本: [待填写: O3DE 23.10.0]
+- 测试关卡: 空场景 (仅20x20m地面和墙壁)
+
+## 基准数据 (空场景，无角色、无目标)
+| 指标 | 目标值 | 实际值 |
+| :--- | :--- | :--- |
+| 平均FPS | > 120 | [待填写] |
+| 最低FPS | > 60 | [待填写] |
+| 平均帧时间 | < 8 ms | [待填写] |
+| CPU帧时间 | < 4 ms | [待填写] |
+| GPU帧时间 | < 5 ms | [待填写] |
+| Draw Calls | < 100 | [待填写] |
+| 内存占用 | < 1 GB | [待填写] |
+
+## 运行时信号
+- [元数据] 无运行时信号采集（等待M1角色控制器完成）。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+- **依赖关系**:
+    - **GameplayProgrammerAgent (高)**: 必须其在 `PlayerControllerComponent` 和 `CombatComponent` 中实现 **输入延迟埋点**（`PlayerControllerBus::OnInputToAction`）以及 **物理查询计时**（在 `CapsuleCast` 调用前后添加 `AZ_PROFILE_SCOPE` 宏）。没有这些代码级的埋点，我的框架无法采集关键性能数据。
+    - **ScriptingAgent (中)**: 我设计的 `runtime_signal_monitor.scriptcanvas` 需要其转换为可运行的 Lua 脚本 (`TelemetryBridge.lua`)，用于监听 EBus 事件并触发日志写入。
+    - **QAAgent (低)**: 其在我的遥测框架产出后，需要将性能验证用例（如帧率、Draw Calls）加入其测试计划中。
+    - **DevOpsAgent (低)**: 其 CI 脚本可以集成一个简单的步骤：在构建后运行一个空场景的快速基准测试，并将结果与基线对比，如果低于阈值则标记构建为“性能退化”。
+
+- **O3DE/MCP 能力**: 本轮 **不需要任何 MCP 操作**。我的交付物都是纯文档（设计文档和占位报告），不需要打开 O3DE Editor 或 IDE。所有需要在 Editor 或源码中进行的修改（如添加 `AZ_PROFILE_SCOPE`）将由其他 Agent 完成。
+
+### 5. 风险、验证方式、下一步执行建议
+
+- **风险1 (高): 输入延迟埋点影响帧时间准确性**。
+    - **验证方式**: 在 M2 验收时，对比“启用埋点”和“禁用埋点”两种情况下的帧时间。如果差异 > 0.1ms，需要优化埋点逻辑（如改为只在高Latency事件发生时采样，而非每帧）。
+    - **缓解措施**: 在 `telemetry_framework.md` 中，明确将 `InputToActionLatency` 标记为 `[LOW_FREQUENCY_SAMPLE]`，建议在攻击键按下时采样，而非每帧更新。
+
+- **风险2 (中): 攻击到反馈延迟的计算精度不够**。
+    - **验证方式**: 手动使用高速摄像机录制屏幕（120 FPS），对比“攻击键按下”到“Cube变色”的视觉帧数，与埋点计算值对比。如果误差 > 1帧 (8.3ms)，需要修正时间戳获取方式（例如，统一使用 `AZStd::chrono::high_resolution_clock::now()`）。
+    - **缓解措施**: 要求 GameplayProgrammerAgent 在 EBus 事件广播时，统一使用 `AZStd::chrono::system_clock::now()` 获取精确时间戳，避免在不同组件中产生时间基准不一致的问题。
+
+- **风险3 (低): 初始基线报告可能在M1实际运行前被误用**。
+    - **验证方式**: 在报告文件名和内容中明确标注 `Milestone 0 (Before M1)`，所有数据均为占位符。
+    - **缓解措施**: 在报告头部添加文本说明：“此报告为占位模板，所有实际性能数据需在 M1 验收时由 PerformanceAgent 或 QA 填充”。
+
+- **下一步执行建议**:
+    1.  **立即行动**: 输出 `/telemetry/telemetry_framework.md` 和 `/report/PerformanceBaseline.md` 的初始版本。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 和 **ScriptingAgent** 开始工作，他们需要实现我的埋点方案和 Lua 桥接脚本。
+    3.  **启动下游**: 我的遥测框架设计完成，可以通知 **QAAgent** 和 **DevOpsAgent**，告诉他们需要在何时、以何种方式采集数据。
+    4.  **初始执行**: 在 M1 第一阶段（仅关卡+角色）交付后，由 QA 或 DevOps 手动运行一次 Profiler，采集数据并填入 `/report/PerformanceBaseline.md`。届时我将产出一份包含真实数据的 M1 性能报告。
+
+**本轮输出结束**。我已经定义了我的遥测与分析框架。等待上游 Agent 的代码实现就绪后，我的框架就可接入。
+## 2026-04-28T11:13:24.202072+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，TelemetryAgent 已收到工作流启动指令。我已理解 MAF 工作流已由 ProducerAgent 启动，并读取了所有上游上下文和项目长期记忆。
+
+现在，我将根据我的职责（Telemetry Analyst）和对 XXProject 项目的理解，直接输出我的交付物。
+
+---
+
+### 1. 我理解的目标
+
+我的核心目标是建立一个轻量级、非侵入式的**遥测与分析框架**，用于 XXProject 的 M1-M3 原型阶段。该框架将：
+
+1.  **采集运行时原始数据**：在游戏循环的关键节点（如 Attack、Hit、Destroy）埋入毫秒级精度的时间戳和关键事件。
+2.  **设定性能基线**：提供一个初始的 `PerformanceBaseline.md` 占位模板，用于记录空场景的性能数据（FPS、帧时间、Draw Calls），作为后续里程碑的对比基准。
+3.  **训练异常检测能力**：在我的 `telemetry_framework.md` 设计文档中，明确定义“需要检测的异常模式”（如卡顿、输入延迟、物理过载）及其判定标准（阈值）。这些规则将在后续由 ScriptingAgent 或 C++ 埋点实现。
+
+**关键原则**：保持对游戏性能的影响最小化。我的框架设计成事件驱动（而非每帧轮询），仅在关键事件发生时采样，避免引入额外的帧开销。
+
+### 2. 当前需求如何兼容已有系统
+
+我的框架设计完全基于上游 Agent 已定义的系统和契约，不引入任何新概念或冲突：
+
+- **兼容已有 EBus 契约**：
+    - 我监听的 `PlayerControllerBus::OnInputToAction`、`CombatBus::OnAttackHit`、`HealthBus::OnHealthZero` 完全遵循 **SystemDesignerAgent** 在 `SystemBusContract.md` 中的定义。我不会定义任何新的 Bus 事件。
+    - 我依赖的 `TransformBus`、`MaterialComponent` 等都是 O3DE 标准 Bus，与既有设计完全一致。
+
+- **兼容性能基线数据**：
+    - 我产出的基线报告 (`PerformanceBaseline.md`) 中的指标（FPS, CPU/GPU 时间, Draw Calls）与 **QAAgent** 的测试用例和 **PerformanceAgent** 的评估标准完全对齐。
+    - 我定义的 `STUTTERING` 阈值（方差 > 5ms）和 `INPUT_LAG` 阈值（> 150ms）与 **GameDirectorAgent** 的 `AcceptanceCriteria.md` 中对“平滑移动”和“即时反馈”的要求保持一致。
+
+- **兼容项目结构和命名规范**：
+    - 我的日志输出路径 (`/log/telemetry_[session_id].log`) 和报告路径 (`/report/performance_summary_[milestone].json`) 符合项目通用的 `/log/` 和 `/report/` 目录约定。
+    - 我的事件数据标签（如 `attack_hit_event`、`player_move`）命名规范，与 `CoreLoopSpec.md` 中的机制名称一致，便于关联分析。
+
+### 3. 我要交付的具体清单
+
+在本轮工作流中，我作为 TelemetryAgent 将交付以下两个文档作为初始设计：
+
+#### 交付物 1: `/telemetry/telemetry_framework.md` (遥测框架设计)
+
+**内容要点**：
+
+```markdown
+# XXProject 遥测与分析框架
+
+## 1. 目标
+定义XXProject原型阶段，运行时数据采集、异常检测和性能基线生成的标准。
+
+## 2. 数据采集架构 (轻量级，事件驱动)
+### 2.1 核心采集点 (由 C++ 或 Lua 埋点触发)
+- **玩家事件**:
+    - `player_move`: 当 `PlayerControllerBus::OnMove` 被触发时，采集一次当前位置（`TransformBus::GetWorldTranslation`）。
+    - `player_attack`: 当 `CombatBus::Attack` 被调用时，记录时间戳。
+- **战斗交互事件**:
+    - `attack_hit_event`: 当 `CombatBus::OnAttackHit` 被广播时，记录时间戳和命中目标实体ID。
+    - `target_hit_feedback_event`: 当导致目标变色的反馈逻辑执行时，记录时间戳。用于计算“攻击到反馈延迟”。
+    - `target_destroyed`: 当 `HealthBus::OnHealthZero` 被广播时，记录时间戳和目标最终位置。
+- **性能事件**:
+    - `frame_time_stats`: 在 Profiler 中，通过 `AZ_PROFILE_SCOPE` 宏采集 `main_update`、`physics_tick`、`render_frame` 的耗时。此数据在 QA 手动运行时采集。
+
+### 2.2 数据格式 (CSV)
+每个事件采集点输出一行 CSV 数据到 `/log/telemetry_[session_id].log`:
+`timestamp, event_type, entity_id, extra_info`
+例如:
+`1700000001.234, player_move, PlayerCube, (0.5,0.0,0.0)`
+`1700000002.567, attack_hit_event, TargetCube_1, (2.0,0.0,0.0)`
+
+## 3. 异常检测规则 (基于运行时信号)
+- **`STUTTERING`**: 在1秒的滑动窗口内，帧时间标准差 > 5ms。
+- **`PHYSICS_OVERLOAD`**: 单帧 `CapsuleCast` 总耗时 > 5ms (M2阶段) 或 > 1ms (M2阶段以外的场景)。
+- **`INPUT_LAG`**: `InputToActionLatency` > 150ms。
+- **攻击到反馈延迟异常**: `attack_hit_event` 与 `target_hit_feedback_event` 的时间差 > 50ms (玩家感知的反馈不一致)。
+
+## 4. 数据输出与报告
+- **日志文件**: `/log/telemetry_[session_id].log` (CSV格式，便于后续分析)。
+- **摘要JSON**: 在每个里程碑结束时，由QA或DevOps通过脚本汇总生成 `/report/performance_summary_[milestone].json`。
+
+## 5. 依赖项
+- **C++ 埋点 (GameplayProgrammerAgent)**: 在 `PlayerControllerComponent` 和 `CombatComponent` 中添加 `AZ_PROFILE_SCOPE` 宏和事件记录点。
+- **Lua 桥接 (ScriptingAgent)**: 创建 `TelemetryBridge.lua` 脚本，用于监听 EBus 并写入日志（如果C++直接写入，则跳过此步）。
+```
+
+#### 交付物 2: `/report/PerformanceBaseline.md` (初始性能基线报告 - 占位)
+
+```markdown
+# Performance Baseline - Milestone 0 (Before M1)
+
+## 测试环境
+- 硬件: [待填写: Developer PC with RTX 3060]
+- 引擎版本: [待填写: O3DE 23.10.0]
+- 测试关卡: 空场景 (仅20x20m地面和墙壁)
+
+## 基准数据 (空场景，无角色、无目标)
+| 指标 | 目标值 | 实际值 |
+| :--- | :--- | :--- |
+| 平均FPS | > 120 | [待填写] |
+| 最低FPS | > 60 | [待填写] |
+| 平均帧时间 | < 8 ms | [待填写] |
+| CPU帧时间 | < 4 ms | [待填写] |
+| GPU帧时间 | < 5 ms | [待填写] |
+| Draw Calls | < 100 | [待填写] |
+| 内存占用 | < 1 GB | [待填写] |
+
+## 运行时信号
+- [元数据] 无运行时信号采集（等待M1角色控制器完成）。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+- **依赖关系**:
+    - **GameplayProgrammerAgent (高)**: **核心依赖**。必须其在 `PlayerControllerComponent` 和 `CombatComponent` 中实现 **输入延迟埋点**（`PlayerControllerBus::OnInputToAction`）以及 **物理查询计时**（在 `CapsuleCast` 调用前后添加 `AZ_PROFILE_SCOPE` 宏）。没有这些代码级的埋点，我的框架无法采集关键性能数据。这是**阻塞依赖**。
+    - **ScriptingAgent (中)**: 我设计的 `runtime_signal_monitor.scriptcanvas` 需要其转换为可运行的 Lua 脚本 (`TelemetryBridge.lua`)，用于监听 EBus 事件并触发日志写入。如果 C++ 直接实现日志写入，则此依赖可降级。
+    - **QAAgent (低)**: 其性能验证用例（如帧率、Draw Calls）将依赖我基线报告中的具体数值作为参考。我需要告知其报告的位置和格式。
+    - **DevOpsAgent (低)**: 其 CI 脚本可以集成一个步骤：在构建后运行空场景，将结果与基线对比，如果低于阈值则标记为“性能退化”。
+
+- **O3DE/MCP 能力**: 本轮 **不需要任何 MCP 操作**。我的交付物都是纯文档（设计文档和占位报告），不需要打开 O3DE Editor 或 IDE。所有需要在 Editor 或源码中进行的修改（如添加 `AZ_PROFILE_SCOPE`）将由其他 Agent 完成。
+
+### 5. 风险、验证方式、下一步执行建议
+
+- **风险1 (高): 输入延迟埋点影响帧时间准确性**。
+    - **验证方式**: 在 M2 验收时，由 QAAgent 对比“启用埋点”和“禁用埋点”两种情况下的帧时间。如果差异 > 0.1ms，需要优化埋点逻辑（如改为只在高 Latency 事件发生时采样，而非每帧）。
+    - **缓解措施**: 在 `telemetry_framework.md` 中明确将 `InputToActionLatency` 标记为 `[LOW_FREQUENCY_SAMPLE]`，建议在攻击键按下时采样，而非在每一帧更新。
+
+- **风险2 (中): 攻击到反馈延迟的计算精度不够**。
+    - **验证方式**: 由 QAAgent 手动使用高速摄像机录制屏幕（120 FPS），对比“攻击键按下”到“Cube 变色”的视觉帧数，与我的埋点计算值对比。如果误差 > 1帧 (8.3ms)，需要修正时间戳获取方式（例如，统一使用 `AZStd::chrono::high_resolution_clock::now()`）。
+    - **缓解措施**: 要求 GameplayProgrammerAgent 在 EBus 事件广播时，统一使用 `AZStd::chrono::system_clock::now()` 获取精确时间戳，避免在不同组件中产生时间基准不一致的问题。
+
+- **风险3 (低): 初始基线报告可能在 M1 实际运行前被误用**。
+    - **验证方式**: 在报告文件名和内容中明确标注 `Milestone 0 (Before M1)`，所有数据均为占位符。
+    - **缓解措施**: 在报告头部添加文本说明：“此报告为占位模板，所有实际性能数据需在 M1 验收时由 PerformanceAgent 或 QA 填充”。
+
+- **下一步执行建议**:
+    1.  **立即行动**: 输出 `/telemetry/telemetry_framework.md` 和 `/report/PerformanceBaseline.md` 的初始版本。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 和 **ScriptingAgent** 开始工作，他们需要实现我的埋点方案和 Lua 桥接脚本。
+    3.  **启动下游**: 我的遥测框架设计完成，可以通知 **QAAgent** 和 **DevOpsAgent**，告诉他们何时、以何种方式采集数据。
+    4.  **初始执行**: 在 M1 第一阶段（仅关卡+角色）交付后，由 QA 或 DevOps 手动运行一次 Profiler，采集数据并填入 `/report/PerformanceBaseline.md`。届时我将产出一份包含真实数据的 M1 性能报告。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有需要 Editor 或 IDE 的操作（添加 CPU Profile 宏、创建 Lua 脚本）都将由 `GameplayProgrammerAgent` 和 `ScriptingAgent` 在未来执行。
+
+---
+
+**TelemetryAgent 本轮输出结束**。我已经定义好了遥测与分析框架，并产出了初始性能基线报告占位。等待上游 Agent 的代码实现就绪后，我的框架就可接入并开始采集数据。

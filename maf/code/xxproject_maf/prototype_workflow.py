@@ -294,6 +294,12 @@ def _intake_prompt(
 
 {_execution_policy_block(max_agent_runs, skipped_agents)}
 
+Execution bias:
+- This workflow must move from design into implementation when the task asks for game development.
+- Route GameplayProgrammerAgent and EngineIntegrationAgent to produce an explicit o3de_codegen_spec when gameplay C++ is needed.
+- Missing ordinary prototype details should become conservative assumptions, not blockers.
+- Blocking questions must stay within ask_depth and must not prevent a minimal M1 code slice unless code would be impossible or unsafe.
+
 当前原型任务：
 {task}
 
@@ -319,6 +325,14 @@ def _codegen_spec_prompt_block(agent_name: str) -> str:
 O3DE C++ code generation rule:
 If your delivery requires project C++ code, you MUST emit an explicit JSON block named o3de_codegen_spec.
 The workflow will not create C++ from keywords, prose, or implied tasks. It only applies this spec after validation.
+
+Execution requirement:
+- This is an execution workflow, not a pure planning memo.
+- If you mention any .h/.cpp file as a deliverable, you MUST include that file with complete content in files[].content in the same response.
+- Do not say "I will write code after confirmation" for ordinary prototype choices.
+- When details are missing, choose conservative M1 prototype defaults and record assumptions in validation_notes.
+- Only skip o3de_codegen_spec when code would be impossible or unsafe to write at all, and explain the concrete blocker.
+- For a gameplay prototype, prefer a minimal compilable first slice over a large perfect design.
 
 Required schema:
 ```json
