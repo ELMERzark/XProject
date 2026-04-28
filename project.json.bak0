@@ -1,0 +1,46 @@
+{
+    "project_name": "XXProject",
+    "version": "1.0.0",
+    "project_id": "{E9501FA0-907F-4B6C-B891-9F2E5339D1F4}",
+    "origin": "The primary repo for XXProject goes here: i.e. http://www.mydomain.com",
+    "license": "What license XXProject uses goes here: i.e. https://opensource.org/licenses/Apache-2.0 Or https://opensource.org/licenses/MIT etc.",
+    "display_name": "XXProject",
+    "summary": "A short description of XXProject.",
+    "canonical_tags": [
+        "Project"
+    ],
+    "user_tags": [
+        "XXProject"
+    ],
+    "icon_path": "preview.png",
+    "engine": "o3de",
+    "external_subdirectories": [
+        "Gem"
+    ],
+    "restricted": "XXProject",
+    "gem_names": [
+        "XXProject",
+        "Atom",
+        "AudioSystem",
+        "CameraFramework",
+        "DebugDraw",
+        "DiffuseProbeGrid",
+        "EditorPythonBindings",
+        "EMotionFX",
+        "GameState",
+        "ImGui",
+        "LandscapeCanvas",
+        "LyShine",
+        "MiniAudio",
+        "PhysX5",
+        "PrimitiveAssets",
+        "PrefabBuilder",
+        "SaveData",
+        "ScriptCanvasPhysics",
+        "ScriptEvents",
+        "StartingPointInput",
+        "TextureAtlas",
+        "WhiteBox",
+        "RemoteTools"
+    ]
+}
