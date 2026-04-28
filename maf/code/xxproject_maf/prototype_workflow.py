@@ -312,6 +312,107 @@ def _intake_prompt(
 """.strip()
 
 
+def _codegen_spec_prompt_block(agent_name: str) -> str:
+    if agent_name not in {"GameplayProgrammerAgent", "EngineIntegrationAgent"}:
+        return ""
+    return """
+O3DE C++ code generation rule:
+If your delivery requires project C++ code, you MUST emit an explicit JSON block named o3de_codegen_spec.
+The workflow will not create C++ from keywords, prose, or implied tasks. It only applies this spec after validation.
+
+Required schema:
+```json
+{
+  "o3de_codegen_spec": {
+    "version": 1,
+    "summary": "Short explanation of the C++ change.",
+    "source_agents": ["GameplayProgrammerAgent", "EngineIntegrationAgent"],
+    "type_ids": [
+      {"name": "ExampleComponentTypeId", "value": "{AUTO_UUID}"}
+    ],
+    "files": [
+      {
+        "path": "Gem/Source/Gameplay/ExampleComponent.h",
+        "content": "full file content here"
+      }
+    ],
+    "cmake_entries": [
+      "Source/Gameplay/ExampleComponent.h",
+      "Source/Gameplay/ExampleComponent.cpp"
+    ],
+    "module_includes": [
+      "#include \"Gameplay/ExampleComponent.h\""
+    ],
+    "module_descriptors": [
+      "ExampleComponent::CreateDescriptor()"
+    ],
+    "validation_notes": [
+      "Why this code matches the current project memory and EBus contracts."
+    ]
+  }
+}
+```
+
+Spec constraints:
+- Only write under Gem/Include or Gem/Source.
+- Include complete .h/.cpp content in files[].content; do not reference missing future files.
+- Add every new .h/.cpp to cmake_entries.
+- Add every new AZ::Component TypeId to type_ids. Use {AUTO_UUID} when needed.
+- Add AZ::Component descriptors to module_descriptors and their includes to module_includes.
+- Use XXProject namespace, AZStd containers, AZ_CLASS_ALLOCATOR, and O3DE service declarations where appropriate.
+- EBus public contracts are owned/reviewed by EngineIntegrationAgent before being emitted.
+- If you cannot provide complete compilable files, do not emit o3de_codegen_spec; list blockers instead.
+""".strip()
+
+
+def _editor_action_spec_prompt_block(agent_name: str) -> str:
+    if agent_name not in {"LevelDesignerAgent", "EditorToolsAgent", "EnvironmentArtAgent", "LightingAgent"}:
+        return ""
+    return """
+Editor MCP action planning rule:
+If your delivery requires changing the O3DE Editor scene, entities, components, prefabs, lighting, encounters, or materials,
+you MUST emit an explicit JSON block named editor_action_spec. The workflow will only create dry-run MCP plans from this spec.
+
+Required schema:
+```json
+{
+  "editor_action_spec": {
+    "version": 1,
+    "summary": "Short explanation of the Editor action plan.",
+    "source_agents": ["LevelDesignerAgent", "EditorToolsAgent"],
+    "actions": [
+      {
+        "actor": "LevelDesignerAgent",
+        "tool": "o3de_level_blockout_generate",
+        "dry_run": true,
+        "reason": "Create the first playable graybox layout.",
+        "arguments": {
+          "level": "Prototype_Level",
+          "style": "graybox",
+          "asset_path_policy": "Assets/..."
+        }
+      }
+    ],
+    "validation_notes": [
+      "Why this action matches project memory and what must be confirmed before execution."
+    ]
+  }
+}
+```
+
+Allowed tool names include:
+o3de_entity_create, o3de_entity_rename, o3de_component_add, o3de_component_set_property,
+o3de_prefab_create, o3de_level_save, o3de_level_blockout_generate, o3de_encounter_place,
+o3de_lighting_setup, o3de_material_set_properties, o3de_asset_import_plan, o3de_scriptcanvas_generate.
+
+Spec constraints:
+- Always set dry_run to true. Saving assets or levels requires later human approval.
+- Use project asset paths in the Assets/... form.
+- Do not assume C++ components are attachable until the codegen plan has been applied, built, and the Editor restarted.
+- For material changes, explain whether the old material should be reused, variantized, or edited per entity.
+""".strip()
+
+
 def _agent_prompt(
     agent_name: str,
     task: str,
@@ -327,6 +428,8 @@ def _agent_prompt(
     ebus_note = ""
     if agent_name in {"GameplayProgrammerAgent", "EditorToolsAgent", "ScriptingAgent", "EngineIntegrationAgent"}:
         ebus_note = "\nEBus 要求：涉及模块解耦时，必须提出或审核 EBus 契约；统一发布责任归 EngineIntegrationAgent，重大接口提交 TechnicalDirectorAgent。"
+    codegen_note = _codegen_spec_prompt_block(agent_name)
+    editor_action_note = _editor_action_spec_prompt_block(agent_name)
     return f"""
 你是 {spec.name}，角色是 {spec.role}。现在 MAF 工作流已经由 ProducerAgent 启动，你需要根据自己的职责继续执行。
 
@@ -345,6 +448,8 @@ Producer 初始拆分：
 已有上游上下文：
 {prior_context}
 {ebus_note}
+{codegen_note}
+{editor_action_note}
 
 请只输出你负责的交付物：
 - 你理解的目标。
@@ -393,6 +498,8 @@ Agent 输出：
 7. 首轮建议先做的 5-10 个任务。
 8. 本轮需要写入长期记忆的系统决策。
 9. 仍需用户回答的问题，数量必须遵守询问深度限制；不要要求继续无限循环。
+10. 如果上游 Agent 输出了 o3de_codegen_spec JSON，请原样保留并汇总，不要改写成纯文字。
+11. 如果上游 Agent 输出了 editor_action_spec JSON，请原样保留并汇总，不要改写成纯文字。
 
 要求：中文，清晰、能直接作为项目推进文档。本轮结束后必须停止。
 """.strip()

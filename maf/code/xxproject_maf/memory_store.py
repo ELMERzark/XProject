@@ -151,3 +151,41 @@ class ProjectMemoryStore:
                 ])
             with path.open("a", encoding="utf-8", newline="\r\n") as handle:
                 handle.write("\r\n".join(lines).rstrip() + "\r\n")
+
+    def append_codegen_result(self, *, task: str, report: str, applied: bool, agents: Iterable[str]) -> None:
+        self.ensure_dirs()
+        data = self.read_data()
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "task": task,
+            "applied": applied,
+            "report": report,
+            "agents": list(agents),
+        }
+        data.setdefault("codegen_runs", []).append(event)
+        self.write_data(data)
+
+        title = f"## {event['timestamp']} / Codegen / {task}"
+        for agent_name in agents:
+            path = self.agent_dir / f"{agent_name}.md"
+            with path.open("a", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(f"{title}\r\n\r\nApplied: {applied}\r\n\r\n{report.strip()}\r\n")
+
+    def append_editor_action_plan(self, *, task: str, report: str, agents: Iterable[str]) -> None:
+        self.ensure_dirs()
+        data = self.read_data()
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "task": task,
+            "report": report,
+            "agents": list(agents),
+            "mode": "dry_run_plan",
+        }
+        data.setdefault("editor_action_plans", []).append(event)
+        self.write_data(data)
+
+        title = f"## {event['timestamp']} / Editor MCP Plan / {task}"
+        for agent_name in agents:
+            path = self.agent_dir / f"{agent_name}.md"
+            with path.open("a", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(f"{title}\r\n\r\n{report.strip()}\r\n")

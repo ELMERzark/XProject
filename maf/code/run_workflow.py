@@ -13,8 +13,10 @@ if str(CURRENT_DIR) not in sys.path:
 
 from xxproject_maf.agent_catalog import AgentCategory, get_agents_by_category
 from xxproject_maf.agent_runtime import check_model_config, run_single_turn_sync
+from xxproject_maf.editor_action_spec import build_editor_action_plan_from_result, render_editor_action_plan_markdown
 from xxproject_maf.memory_store import ProjectMemoryStore
 from xxproject_maf.mcp_tools import MCPToolGateway
+from xxproject_maf.o3de_codegen import apply_codegen_plan, build_codegen_plan_from_result, render_plan_markdown
 from xxproject_maf.prototype_workflow import (
     DEFAULT_MAX_AGENT_RUNS,
     cap_selected_agents,
@@ -112,6 +114,8 @@ def run_prototype(
     use_memory: bool,
     ask_depth: str,
     max_agent_runs: int,
+    codegen_mode: str,
+    editor_mode: str,
 ) -> int:
     try:
         _selected, _skipped = print_selected_agents(task, depth=depth, max_agent_runs=max_agent_runs)
@@ -125,7 +129,8 @@ def run_prototype(
             return 0
 
         print("\nRunning MAF prototype workflow...")
-        print("This calls a finite number of model Agents and keeps MCP/O3DE actions in needs-approval planning mode.")
+        print("This calls a finite number of model Agents, then applies only explicit O3DE codegen specs from their output.")
+        print("Editor MCP actions are planned only from explicit editor_action_spec blocks and stay dry-run by default.")
         print("Persistent memory is loaded before the run and updated after the run.\n")
         result = run_prototype_workflow_sync(
             task,
@@ -143,9 +148,56 @@ def run_prototype(
         return 1
 
     markdown = result.to_markdown()
+    codegen_report = ""
+    editor_report = ""
+    if codegen_mode != "off":
+        plan = build_codegen_plan_from_result(result)
+        codegen_report = render_plan_markdown(plan)
+        print("\n" + codegen_report)
+        should_apply = codegen_mode == "apply"
+        if codegen_mode == "ask" and plan.has_work:
+            try:
+                answer = input("Apply this O3DE C++ codegen plan to XXProject/Gem? [y/N]: ").strip().lower()
+                should_apply = answer in {"y", "yes"}
+            except EOFError:
+                should_apply = False
+        if should_apply and plan.has_work:
+            apply_result = apply_codegen_plan(plan)
+            codegen_report = apply_result.report
+            print("\n" + codegen_report)
+            if use_memory:
+                ProjectMemoryStore(memory_dir).append_codegen_result(
+                    task=task,
+                    report=codegen_report,
+                    applied=apply_result.applied,
+                    agents=("GameplayProgrammerAgent", "EngineIntegrationAgent", "BuildMasterAgent"),
+                )
+        elif use_memory:
+            ProjectMemoryStore(memory_dir).append_codegen_result(
+                task=task,
+                report=codegen_report,
+                applied=False,
+                agents=("GameplayProgrammerAgent", "EngineIntegrationAgent"),
+            )
+
+    if editor_mode != "off":
+        editor_plan = build_editor_action_plan_from_result(result, default_dry_run=True)
+        editor_report = render_editor_action_plan_markdown(editor_plan)
+        print("\n" + editor_report)
+        if use_memory and editor_plan.has_work:
+            ProjectMemoryStore(memory_dir).append_editor_action_plan(
+                task=task,
+                report=editor_report,
+                agents=tuple(editor_plan.source_agents) or ("LevelDesignerAgent", "EditorToolsAgent"),
+            )
+
     if output:
         path = Path(output)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if codegen_report:
+            markdown = markdown.rstrip() + "\n\n" + codegen_report
+        if editor_report:
+            markdown = markdown.rstrip() + "\n\n" + editor_report
         path.write_text(markdown, encoding="utf-8", newline="\r\n")
         print(f"Report written: {path.as_posix()}")
     else:
@@ -177,6 +229,9 @@ def main() -> int:
     parser.add_argument("--list-selected", action="store_true", help="Only print selected agents for the prototype task without model calls.")
     parser.add_argument("--memory-dir", help="Optional persistent memory directory. Default: XXProject/maf/memory.")
     parser.add_argument("--no-memory", action="store_true", help="Disable loading and saving persistent workflow memory for this run.")
+    parser.add_argument("--codegen-mode", choices=("off", "plan", "ask", "apply"), default="ask", help="O3DE C++ codegen stage. Default: ask.")
+    parser.add_argument("--editor-mode", choices=("off", "plan"), default="plan", help="Editor MCP action planning stage. Default: plan.")
+    parser.add_argument("--yes", action="store_true", help="Apply generated O3DE code without an interactive confirmation prompt.")
     args = parser.parse_args()
 
     if args.agents:
@@ -207,6 +262,8 @@ def main() -> int:
             use_memory=not args.no_memory,
             ask_depth=args.ask_depth,
             max_agent_runs=args.max_agent_runs,
+            codegen_mode="apply" if args.yes else args.codegen_mode,
+            editor_mode=args.editor_mode,
         )
 
     parser.print_help()
