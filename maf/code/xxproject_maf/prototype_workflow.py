@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from .agent_catalog import get_agent_spec
 from .client_factory import create_chat_client, ensure_agent_framework_source_path
@@ -203,9 +204,28 @@ def _make_agent(agent_name: str, client: Any) -> Any:
     )
 
 
-async def _run_agent(agent: Any, prompt: str) -> str:
-    response = await agent.run(prompt)
+def _resolve_agent_timeout_seconds() -> float:
+    raw_value = os.environ.get("MAF_AGENT_TIMEOUT_SECONDS", "180").strip()
+    try:
+        timeout_seconds = float(raw_value)
+    except ValueError as exc:
+        raise ValueError("MAF_AGENT_TIMEOUT_SECONDS must be a number.") from exc
+    if timeout_seconds <= 0:
+        raise ValueError("MAF_AGENT_TIMEOUT_SECONDS must be greater than 0.")
+    return timeout_seconds
+
+
+async def _run_agent(agent: Any, prompt: str, *, agent_name: str, timeout_seconds: float) -> str:
+    try:
+        response = await asyncio.wait_for(agent.run(prompt), timeout=timeout_seconds)
+    except asyncio.TimeoutError as exc:
+        raise TimeoutError(f"{agent_name} model call timed out after {timeout_seconds:g} seconds.") from exc
     return _extract_text(response)
+
+
+def _emit_progress(progress_callback: Callable[[str], None] | None, message: str) -> None:
+    if progress_callback is not None:
+        progress_callback(message)
 
 
 def _compact_context(items: Iterable[AgentExecution], *, max_chars: int = 14000) -> str:
@@ -388,6 +408,7 @@ async def run_prototype_workflow(
     save_memory: bool = True,
     ask_depth: str = "basic",
     max_agent_runs: int = DEFAULT_MAX_AGENT_RUNS,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> PrototypeWorkflowResult:
     task = task.strip()
     if not task:
@@ -397,6 +418,7 @@ async def run_prototype_workflow(
     validate_workflow_limits(ask_depth=ask_depth, max_agent_runs=max_agent_runs)
 
     client, config = create_chat_client(env_file)
+    timeout_seconds = _resolve_agent_timeout_seconds()
     requested_agents = select_prototype_agents(task, depth=depth)
     selected_agents, skipped_agents = cap_selected_agents(requested_agents, max_agent_runs=max_agent_runs)
     memory_store = ProjectMemoryStore(memory_dir)
@@ -404,7 +426,10 @@ async def run_prototype_workflow(
     agents = {name: _make_agent(name, client) for name in selected_agents}
 
     executions: list[AgentExecution] = []
+    total_model_calls = len(selected_agents) + 1
+    model_call_index = 1
 
+    _emit_progress(progress_callback, f"[{model_call_index}/{total_model_calls}] ProducerAgent intake started")
     producer_plan = await _run_agent(
         agents["ProducerAgent"],
         _intake_prompt(
@@ -415,13 +440,18 @@ async def run_prototype_workflow(
             max_agent_runs=max_agent_runs,
             skipped_agents=skipped_agents,
         ),
+        agent_name="ProducerAgent",
+        timeout_seconds=timeout_seconds,
     )
     executions.append(AgentExecution("ProducerAgent", "intake", producer_plan))
+    _emit_progress(progress_callback, f"[{model_call_index}/{total_model_calls}] ProducerAgent intake finished")
+    model_call_index += 1
 
     for agent_name in ("GameDirectorAgent", "CreativeDirectorAgent", "TechnicalDirectorAgent", "BuildMasterAgent"):
         if agent_name not in agents:
             continue
         context = _compact_context(executions)
+        _emit_progress(progress_callback, f"[{model_call_index}/{total_model_calls}] {agent_name} control-routing started")
         output = await _run_agent(
             agents[agent_name],
             _agent_prompt(
@@ -434,13 +464,18 @@ async def run_prototype_workflow(
                 max_agent_runs=max_agent_runs,
                 skipped_agents=skipped_agents,
             ),
+            agent_name=agent_name,
+            timeout_seconds=timeout_seconds,
         )
         executions.append(AgentExecution(agent_name, "control-routing", output))
+        _emit_progress(progress_callback, f"[{model_call_index}/{total_model_calls}] {agent_name} control-routing finished")
+        model_call_index += 1
 
     for agent_name in selected_agents:
         if agent_name in CONTROL_FLOW:
             continue
         context = _compact_context(executions)
+        _emit_progress(progress_callback, f"[{model_call_index}/{total_model_calls}] {agent_name} specialist-execution started")
         output = await _run_agent(
             agents[agent_name],
             _agent_prompt(
@@ -453,10 +488,15 @@ async def run_prototype_workflow(
                 max_agent_runs=max_agent_runs,
                 skipped_agents=skipped_agents,
             ),
+            agent_name=agent_name,
+            timeout_seconds=timeout_seconds,
         )
         executions.append(AgentExecution(agent_name, "specialist-execution", output))
+        _emit_progress(progress_callback, f"[{model_call_index}/{total_model_calls}] {agent_name} specialist-execution finished")
+        model_call_index += 1
 
     final_context = _compact_context(executions, max_chars=24000)
+    _emit_progress(progress_callback, f"[{model_call_index}/{total_model_calls}] ProducerAgent final-summary started")
     final_report = await _run_agent(
         agents["ProducerAgent"],
         _final_prompt(
@@ -467,7 +507,10 @@ async def run_prototype_workflow(
             max_agent_runs=max_agent_runs,
             skipped_agents=skipped_agents,
         ),
+        agent_name="ProducerAgent",
+        timeout_seconds=timeout_seconds,
     )
+    _emit_progress(progress_callback, f"[{model_call_index}/{total_model_calls}] ProducerAgent final-summary finished")
 
     result = PrototypeWorkflowResult(
         task=task,
@@ -496,6 +539,7 @@ def run_prototype_workflow_sync(
     save_memory: bool = True,
     ask_depth: str = "basic",
     max_agent_runs: int = DEFAULT_MAX_AGENT_RUNS,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> PrototypeWorkflowResult:
     return asyncio.run(
         run_prototype_workflow(
@@ -507,5 +551,6 @@ def run_prototype_workflow_sync(
             save_memory=save_memory,
             ask_depth=ask_depth,
             max_agent_runs=max_agent_runs,
+            progress_callback=progress_callback,
         )
     )

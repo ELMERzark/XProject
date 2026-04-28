@@ -136,6 +136,7 @@ def run_prototype(
             save_memory=use_memory,
             ask_depth=ask_depth,
             max_agent_runs=max_agent_runs,
+            progress_callback=lambda message: print(message, flush=True),
         )
     except Exception as exc:
         print(f"MAF prototype workflow failed: {exc}")
