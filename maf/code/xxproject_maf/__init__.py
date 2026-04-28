@@ -1,12 +1,47 @@
 """XXProject MAF workflow package."""
+
 from .agent_catalog import AGENT_SPECS, AgentCategory, AgentSpec, get_agent_spec
-from .mcp_tools import MCP_TOOL_SPECS, MCPToolGateway, ToolRisk
+from .agent_runtime import create_model_agent, run_single_turn, run_single_turn_sync
+from .client_factory import ModelClientConfig, create_chat_client, resolve_model_config
 from .ebus_registry import EBUS_PUBLISHER_AGENT, EBusContractDraft, EBusContractRegistry
+from .editor_mcp_bridge import EditorMCPBridge, EditorMCPPlan, MaterialEditRequest, MaterialPropertyChange
+from .mcp_http_client import MCPHttpClientAdapter, MCPHttpResponse
+from .memory_store import ProjectMemoryStore
+from .mcp_tools import MCP_TOOL_SPECS, MCPToolGateway, ToolRisk
+from .prototype_workflow import DEFAULT_MAX_AGENT_RUNS, PrototypeWorkflowResult, cap_selected_agents, run_prototype_workflow, run_prototype_workflow_sync, select_prototype_agents
 from .workflows import build_blueprint, build_maf_workflow, render_mermaid
 
 __all__ = [
-    "AGENT_SPECS", "AgentCategory", "AgentSpec", "get_agent_spec",
-    "MCP_TOOL_SPECS", "MCPToolGateway", "ToolRisk",
-    "EBUS_PUBLISHER_AGENT", "EBusContractDraft", "EBusContractRegistry",
-    "build_blueprint", "build_maf_workflow", "render_mermaid",
+    "AGENT_SPECS",
+    "AgentCategory",
+    "AgentSpec",
+    "get_agent_spec",
+    "create_model_agent",
+    "run_single_turn",
+    "run_single_turn_sync",
+    "ModelClientConfig",
+    "create_chat_client",
+    "resolve_model_config",
+    "EBUS_PUBLISHER_AGENT",
+    "EBusContractDraft",
+    "EBusContractRegistry",
+    "EditorMCPBridge",
+    "EditorMCPPlan",
+    "MaterialEditRequest",
+    "MaterialPropertyChange",
+    "MCPHttpClientAdapter",
+    "MCPHttpResponse",
+    "ProjectMemoryStore",
+    "MCP_TOOL_SPECS",
+    "MCPToolGateway",
+    "ToolRisk",
+    "DEFAULT_MAX_AGENT_RUNS",
+    "PrototypeWorkflowResult",
+    "run_prototype_workflow",
+    "run_prototype_workflow_sync",
+    "cap_selected_agents",
+    "select_prototype_agents",
+    "build_blueprint",
+    "build_maf_workflow",
+    "render_mermaid",
 ]
