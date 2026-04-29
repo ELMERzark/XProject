@@ -305,3 +305,814 @@
 ---
 
 ** ProducerAgent 工作流启动完毕。** 我已识别出所有依赖关系，分配了任务，并确认了高风险点和阻塞问题。请上述Agent根据路由表开始工作。对于非阻塞问题，我将采用保守假设直接推进，确保M1原型能快速进入可运行状态。
+## 2026-04-28T13:58:35.909848+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### intake
+
+好的，ProducerAgent 收到。作为一个经验丰富的制作人，我将启动 XXProject 的 MAF + O3DE 工作流，将这个 “soullike” 原型需求与已有的庞大项目记忆体系融合。
+
+以下是详细的分析和执行计划。
+
+### 1. 当前任务和既有项目记忆的关系
+
+当前任务是一个**高度抽象**的原型需求，其核心是“soullike 单机动作游戏，用 Cube 等基本几何体替代所有模型”。这与项目长期记忆中已经非常详细的 M1/M2 规划（包含具体的 `Player_Cube`、`Target_Stake`、`CombatComponent` 等）是**高度兼容的**。
+
+-   **一致性**：新的需求直接复用了项目记忆中的核心设计元素。`Player_Cube` 已经存在，`Target_Stake` 作为占位目标也完全符合“用引擎默认Cude”的要求。
+-   **简化作用**：新需求实际上是对既有设计的**降级和简化**。它要求“所有模型都用 Cube、Sphere”，这免去了寻找或创建自定义模型的需求。这对 M1 阶段是巨大的利好，因为它确保所有代理的工作都能在**纯占位资源**上完成，而不会因为美术资产缺失而阻塞。
+-   **核心差异**：既有记忆强调了一个M2阶段的 `CombatComponent` 和复杂的战斗系统。当前任务更激进，要求尽快做出一个可玩的“soullike”手感原型。因此，我们需要**提前**将战斗系统的核心逻辑（如攻击、闪避、体力管理）纳入 M1 范围，但所有表现层都使用 Cube 和纯色材质。
+
+**兼容方案**：
+-   **命名规则**：完全遵循 `AutomationTestAgent` 的命名约定（`Player_Cube`, `Target_Stake`）。
+-   **组件使用**：`PhysX Character Controller` 用于移动， `PhysX Collider` 用于碰撞，完全符合既定方案。`CombatComponent` 将提前创建，但代码极简化，只包含基础攻击和生命值。
+-   **资产路径**：所有材质仍创建在 `Assets/Materials/Prototype/` 路径下，基于 `StandardPBR.material`。这样在后续阶段替换为正式模型时，只需更新 Prefab 引用即可。
+
+### 2. 原型目标和非目标
+
+**原型目标 (M1 可玩目标):**
+-   **可玩性**：玩家可以控制一个 Cube 在 20x20m 的封闭竞技场内自由移动（WASD+鼠标视角）。
+-   **核心战斗**：按鼠标左键可以攻击一个静止的 `Target_Stake` (Cube) 目标。攻击命中后，目标会“消失”或变色，以示受击。
+-   **基础反馈**：攻击时有0.5秒的硬直动画（Cube缩放变化），目标受击时有反馈（颜色闪烁）。
+-   **性能**：在本地开发机上达到 60FPS 以上。
+
+**非目标 (M1 不实现):**
+-   **不做**：AI 敌人、连招系统、体力条管理、翻滚闪避、背刺、弹反等高级 soullike 特性。
+-   **不做**：任何UI，包括血条、体力条、伤害数字。
+-   **不做**：音效、粒子特效。
+-   **不做**：关卡设计。只有一个孤立的训练场。
+-   **不做**：C++ 之外的游戏逻辑（不涉及 Lua 脚本）。
+
+### 3. 3个以内的首轮里程碑
+
+| 里程碑 | 目标 | 关键交付物 | 验证方式 |
+| :--- | :--- | :--- | :--- |
+| **M1.1: 钢铁擂台** | 完成核心场景与可移动角色。 | 1. 项目成功编译。 <br> 2. 20x20m 封闭竞技场（含地板和墙壁）。 <br> 3. 可移动的 `Player_Cube` 角色。 | EditorToolsAgent 或 QA 手动操作 WASD 在编辑器内移动角色，确认碰撞正常。 |
+| **M1.2: 第一滴血** | 实现基础的近战攻击逻辑与反馈。 | 1. `AttackComponent` 代码。 <br> 2. 玩家Cube在攻击时有缩放动画。 <br> 3. `Target_Stake` 在受击后闪烁/消失。 | 手动操作玩家Cube，移动到 `Target_Stake` 前，攻击。观察目标反应。 |
+| **M1.3: 原型验收** | 端到端验证原型可玩性和性能。 | 1. 自动化测试脚本运行通过（角色移动+攻击一个目标）。 <br> 2. 性能基线报告（空场景+战斗场景）。 <br> 3. 完整的 CI/CD 流水线就绪。 | DevOpsAgent 触发 CI，运行自动化测试。 QA 执行手动测试用例，记录 FPS。 |
+
+### 4. Agent 分工路由表
+
+| Agent 名称 | 分配的任务 | 产出物 | 备注 |
+| :--- | :--- | :--- | :--- |
+| **GameDirectorAgent** | 定义 M1 核心玩法循环和体验目标。 | `CoreLoopSpec.md` (更新版，聚焦基础攻击)。 | 复用既有设计，强调“快”和“手感”。 |
+| **SystemDesignerAgent** | 定义 `CombatBus` 的 EBus 契约。 | `SystemBusContract.md` (更新版，含 `Attack` 事件和 `OnAttackHit` 反馈)。 | 简化到只有 Hit 反馈，无 Miss。 |
+| **GameplayProgrammerAgent** | 编写 `AttackComponent` 和 `PlayerControllerComponent` 的 C++ 代码。 | `AttackComponent` 源码， `PlayerControllerComponent` 更新。 | **关键代码产出**。 集成 `PhysX` 的射线检测或 Overlap 来模拟攻击范围。 |
+| **EngineIntegrationAgent** | 确保项目和 Gems（`PhysX`）配置正确，项目可编译。 | 更新后的 `CMakeLists.txt` 或项目设置。 | 验证编译成功。 |
+| **BuildMasterAgent** | 监督和协调构建过程。 | 构建成功/失败报告。 | 确保代码、配置变更都能通过编译。 |
+| **EditorToolsAgent** | 创建/更新所有占位 Prefab 和材质。 | `M1_TrainingGround` 关卡。 `Player_Cube.prefab` (含 `AttackComponent`), `Target_Stake.prefab`。 四种纯色材质。 | 所有 Prefab 和材质都在 O3DE 编辑器中创建。 |
+| **EnvironmentArtAgent** | 按照布局在关卡中摆放 Prefab 实例。 | 最终关卡文件 `M1_TrainingGround.prefab`。 | 确保是一个封闭的 20x20m 竞技场。 |
+| **UXDesignerAgent** | (M1 不参与，因为没有 UI) | N/A | 等待 M3。 |
+| **BalanceAgent** | 定义攻击伤害、目标血量等数值（可硬编码）。 | 数值配置文档。 | 简化：一次攻击即可“击杀”目标。 |
+| **CombatDesignerAgent** | 定义 M1 的攻击手感（冷却、硬直时间）。 | 设计文档。 | 输出给 GameplayProgrammerAgent。 |
+| **DevOpsAgent** | 提供 CI 配置和性能基线模版。 | `ci_config.yaml`， `PerformanceBaseline.md`。 | 直接复用既有模版，等待 M1.2 完成后填充数据。 |
+| **AutomationTestAgent** | 编写 M1 自动化测试脚本 (C++ 或 Editor Test)。 | `AutoTestPlan.md`，测试用例代码。 | 测试移动和攻击功能。 |
+| **PerformanceAgent** | M1 验收阶段提供性能数据。 | M1 性能基准报告。 | 在 M1.3 阶段手动运行 profiler。 |
+| **QAAgent** | 编写 M1 手动测试用例，执行验证。 | `M1_QATestPlan.md`, 测试报告。 | 与 AutomationTestAgent 协作。 |
+| **NarrativeDesignerAgent** | (M1 不参与) | N/A | 等待 M4。 |
+| **ScriptingAgent** | (M1 不参与，所有逻辑用 C++ 实现) | N/A | 等待 M2。 |
+| **VFXAgent, AudioAgent, LightingAgent, CharacterArtAgent, UIArtAgent, LevelDesignerAgent, AIProgrammerAgent, CreativeDirectorAgent, TechnicalDirectorAgent** | (M1 均不参与，设计角色已由 GameDirector 和 SystemDesigner 覆盖) | N/A | 等待后续里程碑。 |
+
+### 5. 设计/计划产出 vs. MCP 操作
+
+**本轮路线的 Agent 产出物分为两类：**
+
+-   **仅产出设计/计划 (纯文档，无 MCP 操作)**:
+    -   `GameDirectorAgent`: `CoreLoopSpec.md` (更新版)
+    -   `SystemDesignerAgent`: `SystemBusContract.md` (更新版，简化版 CombatBus)
+    -   `BalanceAgent`: 基础数值文档
+    -   `CombatDesignerAgent`: 手感/冷却设计文档
+    -   `DevOpsAgent`: `ci_config.yaml`， `PerformanceBaseline.md` (占位)
+    -   `AutomationTestAgent`: `AutoTestPlan.md`
+    -   `QAAgent`: `M1_QATestPlan.md`
+
+-   **未来需要 MCP 操作 O3DE Editor 或 IDE 的**:
+    -   **`GameplayProgrammerAgent`**: 未来需要 **MCP 操作 IDE** 来创建和修改 C++ 源文件 (`AttackComponent.cpp`, `PlayerControllerComponent.cpp`)。**此操作前必须先生成 `o3de_codegen_spec`**。
+    -   **`EditorToolsAgent`**: 未来需要 **MCP 操作 O3DE Editor** 来创建材质、Prefab、放置实体、挂载组件。**此操作必须在代码编译验证通过后执行**。
+    -   **`EnvironmentArtAgent`**: 未来需要 **MCP 操作 O3DE Editor** 来加载关卡、微调布局。**此操作必须在 Prefab 创建完成后执行**。
+    -   **`BuildMasterAgent`/`DevOpsAgent`**: 未来需要 **MCP 操作 IDE/命令行** 来执行构建命令 (`cmake --build`)。
+
+### 6. 高风险项与阻塞性问题
+
+**当前不能直接执行的高风险项：**
+
+1.  **MCP 操作顺序风险**：如果 `GameplayProgrammerAgent` 先编写了代码但没有生成 `o3de_codegen_spec` 就直接提交，`EditorToolsAgent` 去挂载组件时，组件可能不存在或签名不匹配，导致 Editor 崩溃。
+    -   **缓解措施**：严格遵循 `spec 优先，代码其次，Editor 最后` 的顺序。`BuildMasterAgent` 必须确认编译成功后，才能通知 `EditorToolsAgent` 开始工作。
+
+2.  **“攻击命中”的实现风险**：使用物理射线检测 (CapsuleCast) 模拟攻击范围，但 `Player_Cube` 使用的是 `PhysX Character Controller`，其碰撞体可能与自定义射线检测产生冲突或无法正确重叠。
+    -   **缓解措施**：`GameplayProgrammerAgent` 必须在实现时，明确攻击射线检测的起点（角色前方），以及忽略的实体（忽略自身和 `Character Controller`）。
+
+**阻塞性问题（严格遵循询问深度，最多3个）：**
+
+1.  **(对 GameplayProgrammerAgent) 阻塞 Q1:** “攻击功能”是否可以使用 **一次简单的球体或盒子 Overlap 检测**（而非CapsuleCast）来命中目标，以简化实现并避免与Character Controller的潜在冲突？Overlap 的半径/尺寸可暂定为 2m x 1m。
+
+2.  **(对 SystemDesignerAgent 和 GameplayProgrammerAgent) 阻塞 Q2:** 目标 `Target_Stake` 受击后，反馈机制是 **“消失（隐藏实体）”** 还是 **“变色”（改变 Material 属性）**？前者实现更简单，后者视觉反馈更好。我们需要一个明确的设计决策。
+
+3.  **(对所有 Agent) 阻塞 Q3:** 我们的 soullike 原型是否要求 **锁定视角** (Target Lock)？这是 soullike 的核心体验之一。M1 是否要包含此功能？**保守假设：不包含。** 如果没有明确指示，我们将使用自由鼠标控制视角。
+
+**处理原则**：以上问题将由我（ProducerAgent）在输出时一并提出，等待外部人工裁决。在本轮工作流内部，所有 Agent 必须基于我的**保守假设**继续工作，不得停摆。例如，假设攻击没有视角锁定。
+## 2026-04-28T13:59:14.194082+00:00 / Game Feature Package / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **C++ Gameplay Slice**
+   - status: `applied`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: Workflow found an explicit o3de_codegen_spec and prepared project Gem code changes.
+   - outputs:
+     - `Gem/Source/Gameplay/AttackComponent.h`
+     - `Gem/Source/Gameplay/AttackComponent.cpp`
+   - next gate: Run build validation.
+3. **CMake and Module Registration**
+   - status: `applied`
+   - owner: `EngineIntegrationAgent / BuildMasterAgent`
+   - summary: Codegen plan includes TypeIds, xxproject_files.cmake entries, and XXProjectModule.cpp descriptors.
+   - outputs:
+     - `Source/Gameplay/AttackComponent.h`
+     - `Source/Gameplay/AttackComponent.cpp`
+     - `AttackComponent::CreateDescriptor()`
+   - next gate: Build profile Editor/GameLauncher target.
+4. **Build Validation**
+   - status: `planned`
+   - owner: `BuildMasterAgent`
+   - summary: Build commands are prepared but not executed by this package yet.
+   - outputs:
+     - `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+     - `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+   - next gate: Run the matching command for your platform after codegen is applied.
+5. **Editor MCP Scene Package**
+   - status: `gated`
+   - owner: `BuildMasterAgent / EditorToolsAgent`
+   - summary: Editor MCP output is blocked until codegen is applied and the Editor build passes.
+   - outputs:
+     - `build_status=not-run`
+   - next gate: Apply codegen, build Editor successfully, then rerun with --build-status passed.
+6. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+- `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+
+### Package Notes
+- C++ stage is driven by o3de_codegen_spec and can update files, TypeIds, CMake, and module descriptors.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.
+## 2026-04-28T14:34:34.213843+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### intake
+
+好的，ProducerAgent 已就位。正在解析用户需求并与 XXProject 长期记忆进行对齐。
+
+---
+
+### 1. 当前任务和既有项目记忆的关系
+
+**关系评估：高度兼容，无需重构。**
+
+用户在本次请求中表达的“第三人称魂like单机动作游戏，主角是一个cube”与 XXProject 项目记忆中的 **M1 原型（The Endless Arena）** 在核心精神上完全一致：
+- **“cube”角色**：与 `Player_Cube`（原始原型）和 `Target_Stake`（基准桩）的设定完美契合。
+- **“第三人称”**：是 M1 原型中“玩家控制一个立方体”的自然演化。M1 的核心是攻击循环，第三人称视角是实现该循环的默认选择。
+- **“魂like”**：是对 M1 核心玩法（攻击、闪避/移动、耐力管理）的抽象定义。这比“动作游戏”更具体，且与 `GameDirectorAgent` 之前提出的“B 类提案（耐力消耗 + 攻击/闪避）”完全对齐。
+
+**兼容性发现：**
+- 项目记忆中的所有数据结构、模块规划（`core_loop`, `stats_balance` 是 M1）、命名规范（`Player_Cube`, `Target_Stake`）直接可用。
+- `NarrativeDesignerAgent` 的“无尽演算场”世界观为“初始圆盘竞技场”提供了充分的叙事合理性。
+- `BalanceAgent` 的 `0.5s 攻击冷却` 和 `100 生命值` 等基础数值可以继续沿用。
+- `GameplayProgrammerAgent` 的 `CombatComponent` 和 `auto-exposed` 材质属性修改方案正是实现目标变色的核心。
+- `AutomationTestAgent` 的自动化测试框架（`TestComponent`）可以直接用于验证核心攻击循环。
+
+**结论**：本次任务可以视为 **M1 原型的精确启动和执行**，所有设计资产和系统规划都已就绪，无需推倒重来。
+
+---
+
+### 2. 原型目标和非目标
+
+#### **原型目标（M1 交付物）**
+1.  **可玩的核心循环**：玩家控制一个立方体（`Player_Cube`）在一个 20x20m 的圆盘竞技场中，面对一个木桩（`Target_Stake`）。玩家可以移动、攻击，木桩被击中后会变色并减少生命值。
+2.  **基础耐力系统**：攻击消耗 20 耐力，攻击冷却 0.5s，耐力需待机恢复。
+3.  **最小可行视觉反馈**：攻击命中时，木桩从灰色变为红色，同时播放一个简单的命中特效（例如位置闪白或纯色粒子爆发）。
+4.  **自动化测试**：可以运行的自动化测试，验证攻击冷却、命中检测和耐力消耗。
+5.  **性能基线**：记录初始性能数据，确保在 M1 硬件目标（`RTX 3060`）上流畅运行（> 120 FPS）。
+
+#### **非目标（M1 阶段绝不实现）**
+- 任何种类的敌人 AI（属于 M3 的 `enemy_ai` 模块）。
+- 武器系统、装备、道具（属于 M2 的 `weapons` 模块）。
+- 叙事对话、UI 菜单、HUD（属于 M3/M4 模块）。
+- 角色动画、骨骼蒙皮（主角是 Cube，没有骨骼）。
+- 复杂的音效或 VFX 粒子系统（除了命中视觉反馈外）。
+- 存档/读档功能。
+- 多人联网。
+
+---
+
+### 3. 3 个以内的首轮里程碑
+
+考虑到项目已经过了多轮设计，我们直接进入**实现阶段**。
+
+| 里程碑编号 | 名称                                                | 核心产出 (Agent)                                                               | 验证方式                                                                                                                                     |
+| :------- | :-------------------------------------------------- | :------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| **M1.1** | **核心循环实现与基础资产**                          | - `GameplayProgrammerAgent`: 完整的 `AttackComponent`, `PlayerControllerComponent`  C++ 代码。 <br> - `EngineIntegrationAgent`: 将代码编译为 launcher。 <br> - `EditorToolsAgent`: 创建基础场景和 Prefab。 <br> - `BalanceAgent`: 最终敲定数值。 | - 游戏启动后玩家可以控制 Cube 移动。 <br> - 攻击按键触发 `CombatBus::OnAttackHit` 事件，目标变色。 <br> - `cmake --build` 通过，无编译错误。             |
+| **M1.2** | **强化反馈与自动化测试**                            | - `VFXAgent`: 实现命中特效（位置闪白粒子）。 <br> - `AudioAgent`: 实现基础攻击/命中音效（使用引擎内置音效合成）。 <br> - `AutomationTestAgent`: 完成 `TestComponent` 编译并可通过 PIE 模式运行。 | - 攻击目标时能看到明显的视觉和听觉反馈。 <br> - 自动化测试覆盖攻击冷却（0.5s）、耐力消耗（-20）、攻击命中检测。                                        |
+| **M1.3** | **性能验证与最终交付**                              | - `PerformanceAgent`: 完成性能基线报告。 <br> - `QAAgent`: 执行完整的 M1 验收测试，包括自动化测试和手动测试。 <br> - `DevOpsAgent`: 确保 CI 配置能稳定运行测试。 | - 平均 FPS > 120，攻击反馈延迟 < 50ms。 <br> - 所有自动化测试通过。 <br> - 性能基线报告填写完整。 <br> - 无红色级别的阻塞 bug。                  |
+
+---
+
+### 4. Agent 分工路由表
+
+| 设计代码模块      | 负责 Agent(s)                                                             | 产出物类型                                    | 备注                                                  |
+| :---------------- | :------------------------------------------------------------------------ | :------------------------------------------------ | :---------------------------------------------------- |
+| **核心玩法**    | `GameplayDesignerAgent`, `GameDirectorAgent`, `SystemDesignerAgent`       | **设计文档**：`CoreLoopSpec.md` (最终版), `SystemBusContract.md` (最终版) | 确认攻击、移动、耐力的最终体验。                |
+| **数值平衡**    | `BalanceAgent`                                                          | **设计文档**：`StatsBalanceSpec.md` (M1 版)     | 最终敲定耐力消耗/恢复速度、攻击力、生命值等。      |
+| **C++ 实现**    | `GameplayProgrammerAgent`, `EngineIntegrationAgent`                      | **源代码**：`AttackComponent`, `PlayerControllerComponent`, `CombatBus` | **最繁忙的 Agent**，负责所有核心功能代码。              |
+| **场景搭建**    | `EditorToolsAgent`                                                     | **Prefab & 场景**：`M1_TrainingGround.prefab`, `Player_Cube.prefab`, `Target_Stake.prefab` | 使用引擎默认 Material，不创建自定义纹理。           |
+| **自动化测试**  | `AutomationTestAgent`, `DevOpsAgent`                                     | **源代码 & 配置文件**：`TestComponent.cpp`, `ci_config.yaml` | 测试框架编译 + CI 集成。                               |
+| **视觉/听觉反馈** | `VFXAgent`, `AudioAgent`, `LightingAgent`                               | **设计文档 + Engine 设置**：`FeedbackSpec.md`, `VFX/重载层级` | 使用引擎内置或程序化生成的音视频，避免外部资产。          |
+| **项目管理**    | `ProducerAgent`, `BuildMasterAgent`                                      | **报告**：里程碑状态报告，构建报告。                     | 协调、追踪、验证。                                      |
+| **质量保证**    | `QAAgent`, `PerformanceAgent`, `TelemetryAgent`                          | **报告**：验收报告，性能基线报告，遥测日志。             | 负责最终质量把关。                                      |
+| **支持性工作**  | `TechnicalDirectorAgent`                                                | **技术指导**：确认 `NullRenderer` 和 EBus 性能。    | 解决技术瓶颈。                                          |
+
+**未被路由的 Agent** (本轮不参与)：`AIProgrammerAgent`, `CharacterArtAgent`, `EnvironmentArtAgent`, `NarrativeDesignerAgent`, `CombatDesignerAgent` (M1 动作已完成), `UXDesignerAgent`, `UIArtAgent`, `LightingAgent` (除非需要，否则默认引擎光照), `CreativeDirectorAgent` (只有需要决策时才参与)。
+
+---
+
+### 5. 哪些工作只产出设计/计划，哪些工作未来需要 MCP 操作 O3DE Editor
+
+#### **只产出设计/计划 (无 MCP 操作)**
+- **GameDirectorAgent, GameplayDesignerAgent, SystemDesignerAgent**: 输出最终版设计文档（如 `CoreLoopSpec.md`）。
+- **BalanceAgent**: 输出最终数值文档。
+- **PerformanceAgent, TelemetryAgent**: 输出性能基线报告和遥测框架文档（占位）。
+- **QAAgent**: 产出测试计划。
+- **ProducerAgent**: 产出本里程碑计划。
+
+#### **需要 MCP 操作 O3DE Editor (或 IDE)**
+- **GameplayProgrammerAgent, EngineIntegrationAgent**:
+  - **MCP 操作**: 创建/修改 C++ 源代码文件 (`AttackComponent.cpp`, `PlayerControllerComponent.cpp` 等)。
+  - **MCP 操作**: 在 O3DE Editor 的`CMakeLists.txt` 中添加新源文件和依赖。
+  - **MCP 操作**: 运行 `cmake --build` 命令。**（高风险，需要审批）**
+- **EditorToolsAgent**:
+  - **MCP 操作**: 在 O3DE Editor 中创建场景 (`M1_TrainingGround`)、创建实体、挂载组件、保存 Prefab。**（高风险，需要审批）**
+- **AutomationTestAgent**:
+  - **MCP 操作**: 在 IDE 中创建 `TestComponent.cpp` 文件。
+  - **MCP 操作**: 在 O3DE Editor 的 `CMakeLists.txt` 中添加测试源文件。
+- **VFXAgent, AudioAgent**:
+  - **MCP 操作**: 在 O3DE Editor 的资源管理器或材质编辑器中创建程序化粒子 VFX，或创建程序化音效。**（中风险，需要审批）**
+
+---
+
+### 6. 当前不能直接执行的高风险项和需要人工确认的点
+
+**询问深度限定为 3 个问题。以下是我认为是阻塞性的前置问题，其余将做保守假设。**
+
+1.  **【关键技术阻塞】无头模式 (`-NullRenderer`) 和 Editor PIE 模式的兼容性：**
+    - **问题**：`AutomationTestAgent` 和 `DevOpsAgent` 指出，在 `-NullRenderer` 模式下测试可能不可用。我们需要确认，**对于 M1 原型，我们是否必须依赖 `-NullRenderer` 进行自动化测试，还是可以接受仅在 Editor PIE 模式下运行测试？** 如果是前者，则需要 `TechnicalDirectorAgent` 给出具体解决方案。
+    - **假设**：我们保守假设 **优先使用 Editor PIE 模式** 进行自动化测试。CI 中测试命令改为启动 Editor 并加载场景，然后通过命令行参数自动进入 PIE 模式。`DevOpsAgent` 需提供此方案的具体命令（例如 `Editor.exe -BatchMode -RunAutomationSuite M1`）。
+
+2.  **【设计确认】核心玩法体验分歧：**
+    - **问题**：用户说“第三人称魂like”，而 `GameDirectorAgent` 和 `GameplayDesignerAgent` 的设计（耐力 + 攻击/闪避）与此高度吻合。但是，用户没有明确要求“翻滚”或“格挡”。**M1 原型中，除了“攻击”和“移动”外，你是否需要“闪避”（翻滚）？如果需要，闪避的耐力消耗是多少？（假设为 30，与攻击一致）**
+    - **假设**：我们保守假设 **M1 包含“闪避”功能**（翻滚），消耗 20 耐力，冷却时间 0.3s。这是魂like的基础。`BalanceAgent` 需据此调整数值，`GameplayProgrammerAgent` 需实现一个 `DodgeState`。如果用户确认不要，则删除。
+
+3.  **【资产约束】视觉反馈的实现依赖：**
+    - **问题**：`VFXAgent` 和 `AudioAgent` 需要实现“命中反馈”。我们假设所有反馈**不依赖外部资产**（如 `.fbx` 粒子模型，`.ogg` 音效文件），而是使用 O3DE 引擎内部工具（如程序化粒子系统、音效合成器）生成。**此假设是否被接受？如果允许，`VFXAgent` 需要明确输出一个“纯引擎实现”的 VFX 技术方案，并在 M1.2 开始时由 `TechnicalDirectorAgent` 确认其可行性。**
+    - **假设**：接受此假设。所有反馈使用引擎内置能力实现。
+
+**其他潜在风险（不做为阻塞问题）**：
+- **性能风险**：`PerformanceAgent` 的基线报告已考虑。我们相信 `GameplayProgrammerAgent` 的代码设计（`OnTick` 中无高开销操作）能维持高帧率。
+- **编译风险**：`BuildMasterAgent` 会负责构建流程。如果代码无法编译，将回退到 `GameplayProgrammerAgent` 进行修复。
+- **协作风险**：`EditorToolsAgent` 创建的 Prefab 命名必须与 `AutomationTestAgent` 的 `FindEntityByName` 完全一致。我们将通过文档（`指定命名表`）进行约束。
+
+**ProducerAgent 本轮输出结束。请各 Agent 根据分工路由表开始工作。我将等待 M1.1 的编译完成报告后，路由下一阶段任务。**
+## 2026-04-28T15:04:06.889132+00:00 / Game Feature Package / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **Dynamic Module Coverage**
+   - status: `completed`
+   - owner: `ProducerAgent / ModuleRouter`
+   - summary: The request was expanded into dynamic game-system modules before code and Editor stages.
+   - outputs:
+     - `core_loop [M1]: Core Loop and Player Verbs`
+     - `stats_balance [M1]: Stats, Progression, and Balance`
+     - `combat_skills [M2]: Skill and Combat System`
+     - `enemy_ai [M3]: Enemy and AI System`
+     - `level_world [M1]: Level, Encounter, and World Structure`
+     - `inventory_items [M3]: Inventory and Item System`
+     - `weapons [M2]: Weapon System`
+     - `avatar_character [M2]: Avatar and Character System`
+     - `narrative_dialogue [M4]: Narrative and Dialogue System`
+     - `ui_hud [M3]: UI, HUD, and Menus`
+     - `feedback_audio_vfx [M2]: Feedback, Audio, and VFX`
+     - `quest_progress [M4]: Quest and Progress System`
+     - `save_persistence [M4]: Save, Progression Persistence, and Runtime Data`
+   - next gate: Every selected module should be mapped to design agents and code-output agents.
+3. **C++ Gameplay Slice**
+   - status: `applied`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: Workflow found an explicit o3de_codegen_spec and prepared project Gem code changes.
+   - outputs:
+     - `Gem/Source/CoreLoop/CombatBus.h`
+     - `Gem/Source/CoreLoop/StatsBus.h`
+     - `Gem/Source/CoreLoop/PlayerControllerComponent.h`
+     - `Gem/Source/CoreLoop/PlayerControllerComponent.cpp`
+     - `Gem/Source/CoreLoop/CombatComponent.h`
+     - `Gem/Source/CoreLoop/CombatComponent.cpp`
+     - `Gem/Source/CoreLoop/StatsComponent.h`
+     - `Gem/Source/CoreLoop/StatsComponent.cpp`
+     - `Gem/Source/CoreLoop/AttackComponent.cpp`
+     - `Gem/Source/StatsBalance/BalanceComponent.h`
+     - `Gem/Source/StatsBalance/BalanceComponent.cpp`
+     - `missing module code spec: combat_skills`
+     - `missing module code spec: enemy_ai`
+     - `missing module code spec: level_world`
+     - `missing module code spec: inventory_items`
+     - `missing module code spec: weapons`
+     - `missing module code spec: avatar_character`
+     - `missing module code spec: narrative_dialogue`
+     - `missing module code spec: ui_hud`
+     - `missing module code spec: feedback_audio_vfx`
+     - ... 2 more
+   - next gate: Run build validation.
+4. **CMake and Module Registration**
+   - status: `applied`
+   - owner: `EngineIntegrationAgent / BuildMasterAgent`
+   - summary: Codegen plan includes TypeIds, xxproject_files.cmake entries, and XXProjectModule.cpp descriptors.
+   - outputs:
+     - `Source/CoreLoop/PlayerControllerComponent.h`
+     - `Source/CoreLoop/PlayerControllerComponent.cpp`
+     - `Source/CoreLoop/CombatComponent.h`
+     - `Source/CoreLoop/CombatComponent.cpp`
+     - `Source/CoreLoop/StatsComponent.h`
+     - `Source/CoreLoop/StatsComponent.cpp`
+     - `Source/CoreLoop/CombatBus.h`
+     - `Source/CoreLoop/StatsBus.h`
+     - `Source/CoreLoop/AttackComponent.cpp`
+     - `Source/StatsBalance/BalanceComponent.h`
+     - `Source/StatsBalance/BalanceComponent.cpp`
+     - `XXProject::PlayerControllerComponent::CreateDescriptor()`
+     - `XXProject::CombatComponent::CreateDescriptor()`
+     - `XXProject::StatsComponent::CreateDescriptor()`
+     - `PlayerControllerComponent::CreateDescriptor()`
+     - `AttackComponent::CreateDescriptor()`
+     - `BalanceComponent::CreateDescriptor()`
+   - next gate: Build profile Editor/GameLauncher target.
+5. **Build Validation**
+   - status: `planned`
+   - owner: `BuildMasterAgent`
+   - summary: Build commands are prepared but not executed by this package yet.
+   - outputs:
+     - `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+     - `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+   - next gate: Run the matching command for your platform after codegen is applied.
+6. **Editor MCP Scene Package**
+   - status: `gated`
+   - owner: `BuildMasterAgent / EditorToolsAgent`
+   - summary: Editor MCP output is blocked until codegen is applied and the Editor build passes.
+   - outputs:
+     - `build_status=not-run`
+   - next gate: Apply codegen, build Editor successfully, then rerun with --build-status passed.
+7. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+- `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+
+### Package Notes
+- C++ stage is driven by o3de_codegen_spec and can update files, TypeIds, CMake, and module descriptors.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.
+## 2026-04-28T16:09:49.757297+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### intake
+
+好的，ProducerAgent 已就位。我正在分析这个“第三人称Soulslike单机动作游戏”原型大需求，并结合既有项目记忆进行规划。
+
+---
+
+### 1. 当前任务和既有项目记忆的关系
+
+**核心发现：高度兼容，但需要方向性调整。**
+
+既有项目记忆为“XXProject”构建了一个非常坚实的技术和流程骨架，包括：
+- **项目结构**: 资产目录、CMakeLists、CI/CD 配置。
+- **核心玩法循环**: 基于 `CombatBus` 的攻击/命中/冷却系统，以及 `PlayerControllerComponent`。
+- **性能与质量基线**: 详细的性能预算（FPS、延迟、内存）和自动化测试框架。
+- **“无尽演算场”叙事**: 为最终产品提供了独特的赛博朋克/演算世界观的叙事钩子。
+- **明确的依赖关系**: 各 Agent 之间的工作流、阻塞点和接口定义清晰。
+
+**当前任务与此记忆的关系是：**
+- **兼容性 90%**: 既有记忆中的M1原型（立方体攻击木桩）可以无缝作为新游戏“战斗手感验证”的最小原型。`CombatBus`、`AttackComponent`、耐力系统、冷却系统、混合空间动画等设计方案与Soulslike游戏核心机制高度吻合。
+- **需要调整的 10%**:
+    1.  **游戏身份**: 从“无尽演算场”的抽象测试调整为“第三人称Soulslike”的具体游戏。叙事和美术方向需要重新定位，但底层机制不需要改变。
+    2.  **主角和场景**: 从“测试立方体”调整为“可扮演的角色立方体/胶囊体”，从“测试场地”调整为“战斗竞技场或小型关卡”。这主要由 `LevelDesignerAgent` 和 `CharacterArtAgent`（未来）负责，不影响核心代码。
+    3.  **战斗系统焦点**: Soulslike 强调“时机、耐力管理、硬直、韧性”。既有代码的“攻击木桩”是基础，但需要快速加入“闪避”和“格挡”作为M1核心动词，以体现Soulslike特征。
+
+**结论：** 本次原型任务是“XXProject”的 **M1.5**，核心是复用并扩展M1的工程成果，快速构建一个可玩的Soulslike战斗基础版本。
+
+---
+
+### 2. 原型目标和非目标
+
+| 项目 | 内容 |
+| :--- | :--- |
+| **原型目标 (M1.5 必须完成)** | 1. **核心战斗循环**: 玩家立方体可以在一个封闭竞技场内，对一个静态目标（木桩/立柱）执行攻击，并消耗/回复耐力。 |
+| | 2. **玩家基本控制**: 第三人称视角跟随、移动、翻滚闪避。 |
+| | 3. **基础反馈**: 命中目标时有视觉反馈（目标颜色闪烁，若可能则加入简单受击动画/位移）和听觉反馈（命中音效）。 |
+| | 4. **单机关卡**: 一个可加载的、有基础光照和地形的竞技场场景。 |
+| | 5. **跨模块集成**: C++ 代码、场景、资产、构建配置能协同工作，在Editor PIE模式下可运行。 |
+| | 6. **性能基线**: 在M1.3基线基础上，确认Soulslike原型在目标硬件上的帧率和内存占用是否符合预期（>60fps, <1.5GB内存）。 |
+| **原型非目标 (M1.5 绝对不做)** | 1. **任何UI系统**: 血条、耐力条、菜单、图标等。 |
+| | 2. **敌人AI**: 目标无AI，不会攻击或移动。 |
+| | 3. **复杂的武器/技能系统**: 只有一种基础攻击（轻击）和闪避。 |
+| | 4. **角色自定义、装备、道具系统**。 |
+| | 5. **动画系统**: 使用引擎默认的简单位移/旋转模拟，不引入骨骼动画。 |
+| | 6. **粒子/复杂VFX**: 除命中闪白外，无其他特效。 |
+| | 7. **网络/多人功能**。 |
+
+---
+
+### 3. 3个以内的首轮里程碑
+
+我将 **M1.5** 拆解为3个连贯、可验证的子里程碑：
+
+| 里程碑 | 名称 | 核心目标 | 产出物与验证方式 |
+| :--- | :--- | :--- | :--- |
+| **M1.5.1** | **Soulslike核心框架搭建与代码编译** | 所有核心 C++ 组件（`SoulsCharacterController`，`StaminaComponent`，`ComboAttackComponent`）完成设计、编码，并通过`cmake --build`编译。**这是所有后续工作的硬阻塞。** | *   `SystemBusContract.md` (更新)`SoulsCharacterController`接口定义。<br>*   C++ 代码编译通过，无链接错误。<br>*   基础的`Player_Cube`和`Target_Stake`预制体存在。 |
+| **M1.5.2** | **可玩战斗循环集成与内部验证** | 完成所有代码、场景和资产的集成。玩家可以在Editor PIE模式下控制立方体，攻击一个静态目标，命中后有反馈，耐力系统正常工作。 | *   完整的集成场景 `Soulslike_Arena.prefab`。<br>*   内部QA/开发团队在Editor PIE模式下运行，确认核心循环可达。<br>*   CI 构建通过。 |
+| **M1.5.3** | **性能基线建立与发布候选** | 制定并验证M1.5原型的性能基线。确认所有性能指标在预算内，归档发布候选版本。 | *   `PerformanceBaseline_M1.5.md` (填充实际FPS, 延迟, 内存)。<br>*   自动化测试套件 `M1_5_SmokeTest` 通过。<br>*   构建产物归档为一个可发布的候选版本。 |
+
+---
+
+### 4. Agent 分工路由表
+
+基于动态模块计划，我将核心 Agent 分配到各个里程碑和任务中：
+
+| 模块/任务 | 设计负责人 | 代码/实现负责人 | 验证/集成/基建负责人 | 备注 |
+| :--- | :--- | :--- | :--- | :--- |
+| **核心循环与玩家动词 (core_loop)** | `GameplayDesignerAgent`, `SystemDesignerAgent` | `GameplayProgrammerAgent`, `EngineIntegrationAgent` | `DevOpsAgent`, `AutomationTestAgent` | 定义闪避、攻击、移动的输入和逻辑。 | 
+| **属性与平衡 (stats_balance)** | `BalanceAgent`, `SystemDesignerAgent` | `GameplayProgrammerAgent` | `PerformanceAgent` | 定义耐力消耗、攻击伤害、冷却时间。 |
+| **战斗技能 (combat_skills)** | `CombatDesignerAgent`, `GameplayDesignerAgent` | `GameplayProgrammerAgent` | `QAAgent` | 实现基础攻击连段逻辑。 |
+| **关卡与场景 (level_world)** | `LevelDesignerAgent` | `EditorToolsAgent` | `EnvironmentArtAgent`, `LightingAgent` | 创建 `Soulslike_Arena.prefab`。 |
+| **反馈 (feedback_audio_vfx)** | `CreativeDirectorAgent`, `CombatDesignerAgent` | `ScriptingAgent` | `AudioAgent`, `VFXAgent` | 实现命中的闪光反馈和简单命中音效。 |
+| **叙事 (narrative_dialogue)** | **`NarrativeDesignerAgent` (跳过/后置)** | **N/A** | **N/A** | M1.5无叙事需求。其产出物 (`Narrative_M1_Contextualization.md`) 已存档，未来M4阶段使用。 |
+| **UI (ui_hud)** | **`UXDesignerAgent`, `UIArtAgent` (跳过/后置)** | **N/A** | **N/A** | M1.5无UI需求。其资产计划已存档。 |
+| **角色 (avatar_character)** | `GameplayDesignerAgent`, `SystemDesignerAgent` | `GameplayProgrammerAgent` | `EditorToolsAgent` | 主角仍为Cube (M2时更换为正式模型)。 |
+| **角色美术/环境美术** | `CharacterArtAgent`, `EnvironmentArtAgent`| `EditorToolsAgent` | `LightingAgent` | 制作基础的环境资产和灯光。 |
+| **敌人AI (enemy_ai)** | **`AIProgrammerAgent` (跳过/后置)** | **N/A** | **N/A** | M1.5无AI。 |
+| **物品/武器 (inventory_items / weapons)** | **`CombatDesignerAgent` (后置)** | **N/A** | **N/A** | M1.5无复杂武器。 |
+| **整体整合与构建** | `BuildMasterAgent` | `DevOpsAgent` | `EngineIntegrationAgent` | 确保CI/CD流水线就绪。 |
+| **质量与测试** | `AutomationTestAgent`, `QAAgent` | `TelemetryAgent` | `PerformanceAgent` | 定义并执行自动化测试和性能监控。 |
+
+---
+
+### 5. 产出物与 MCP 操作划分
+
+| 产出物类型 | 包含内容 | 当前操作/未来MCP |
+| :--- | :--- | :--- |
+| **纯设计/计划文档** | `SystemBusContract.md`, `AutoTestPlan.md`, `PerformanceBaseline_M1.5.md` (初始占位), 所有设计文档、接口规范等。 | **仅限文本编辑/文件系统操作。** 无需MCP。 |
+| **C++ 代码** | `SoulsCharacterController.cpp`, `StaminaComponent.cpp`, `ComboAttackComponent.cpp` 及其头文件。 | **当前: 设计草案。未来M1.5.1: 需要MCP操作** (`o3de_codegen_spec` -> 创建/修改源文件 -> 请求审批进行编译)。 |
+| **场景/预制体** | `Soulslike_Arena.prefab`, `Player_Cube.prefab`, `Target_Stake.prefab`。 | **未来M1.5.2: 需要MCP操作** (在O3DE Editor中创建实体、配置组件、保存预制体)。此为高风险编辑操作，需审批。 |
+| **配置文件** | `CMakeLists.txt`, `ci_config.yaml`, `perf_budget_config.yaml`。 | **当前: 设计草案。未来集成: 需要MCP操作** (修改项目文件)。 |
+| **CI/CD 配置** | `.github/workflows/XXProject.CI.yml`。 | **未来: 需要MCP操作** (创建/修改GitHub Actions配置文件。需要审批)。 |
+| **测试代码** | `GameplaySmokeTest.cpp` (用于CI)。 | **未来M1.5.3: 需要MCP操作** (创建/修改测试源文件和CMakeLists.txt。需要审批)。 |
+| **构建/报告** | 建筑日志、性能数据报告、自动化测试报告。 | **非MCP操作。** 由CI或手动运行产生。 |
+
+---
+
+### 6. 高风险项与待确认问题
+
+为了遵守“询问深度：basic”，我仅提出3个真正阻塞执行的核心问题。这些问题是我制定M1.5.1详细计划前，必须由人类确认的。
+
+**问题 1 (阻塞): 游戏核心调性的最终确认？**
+- **背景**: 既有记忆暗示了一个“无尽演算场”的抽象、数据向风格。但新任务要求“第三人称Soulslike”。这会产生以下具体冲突：
+    - **碰撞体**: Soulslike需要精确的碰撞和受击判定盒（Capsule/Bounding Box），而“演算场”可能用简单球体。
+    - **移动**: Soulslike使用“行走-跑步”混合移动，而“演算场”可能是无重力滑动。
+    - **视觉反馈**: Soulslike强调“硬直帧、霸体、弹反”等，而原计划只是“材质颜色变化”。
+- **我的假设**: 我假设以 **“Soulslike”** 为最高优先级。所有代码、物理、设计都将围绕此展开。原有的“演算场”叙事将被降级为背景故事彩蛋，不影响游戏性。
+- **需要您确认**: **是否同意我的假设？即，我们是否完全以“第三人称Soulslike”作为唯一的设计和开发目标？** 如果“是”，我将立即开始为此进行代码模块设计。
+
+**问题 2 (阻塞): 主角控制模型定性？**
+- **背景**: 没有正式模型时，我们使用Cube。但Cube的碰撞模型和视觉表现对游戏手感影响巨大。Cube是否需要旋转来模拟“面向”？Cube是否需要改变颜色来代表不同的“角色状态”？
+- **保守假设**: 我假设主角Cube在M1.5阶段是一个**灰色、不旋转、使用默认Capsule碰撞体**的实体。玩家的“面向”由摄像机方向决定。这可以实现最基本的第三人称移动和闪避。
+- **需要您确认**: **是否接受这个保守假设？** (如果接受，我可以立即开始 `SoulsCharacterController` 的设计，它将以Capsule碰撞体为基础)。
+
+**问题 3 (阻塞/高优先级): 闪避的机制实现细节？**
+- **背景**: 闪避是Soulslike的核心动词。但实现方式有多种：
+    - **类型A (无碰撞)**: 闪避过程中，玩家与所有物理对象无碰撞。
+    - **类型B (不可选中)**: 闪避过程中，玩家无法被攻击选中。
+    - **类型C (无碰撞+无敌帧)**: 结合A和B，有短暂的无敌时间。
+    - **类型D (快速位移)**: 仅进行快速位移，但碰撞和受击判定依然存在。
+- **我的建议**: 我建议采用 **类型C (无碰撞+无敌帧)**。这最符合玩家对Soulslike的普遍期待，且实现复杂度适中。无敌帧长度为0.3秒（18帧在60fps下）。
+- **需要您确认**: **是否同意采用类型C？如果同意，无敌帧时长0.3秒是否合理？**
+
+**我的输出结束。** 以上三个问题直接关系到M1.5.1的设计和编码能否启动。等待您的回复后，我将立即启动所有Agent并进行详细拆解。
+## 2026-04-28T16:09:49.815156+00:00 / Game Feature Package / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **Dynamic Module Coverage**
+   - status: `completed`
+   - owner: `ProducerAgent / ModuleRouter`
+   - summary: The request was expanded into dynamic game-system modules before code and Editor stages.
+   - outputs:
+     - `core_loop [M1]: Core Loop and Player Verbs`
+     - `stats_balance [M1]: Stats, Progression, and Balance`
+     - `combat_skills [M2]: Skill and Combat System`
+     - `enemy_ai [M3]: Enemy and AI System`
+     - `level_world [M1]: Level, Encounter, and World Structure`
+     - `inventory_items [M3]: Inventory and Item System`
+     - `weapons [M2]: Weapon System`
+     - `avatar_character [M2]: Avatar and Character System`
+     - `narrative_dialogue [M4]: Narrative and Dialogue System`
+     - `ui_hud [M3]: UI, HUD, and Menus`
+     - `feedback_audio_vfx [M2]: Feedback, Audio, and VFX`
+     - `quest_progress [M4]: Quest and Progress System`
+     - `save_persistence [M4]: Save, Progression Persistence, and Runtime Data`
+   - next gate: Every selected module should be mapped to design agents and code-output agents.
+3. **C++ Gameplay Slice**
+   - status: `waiting`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: No valid o3de_codegen_spec was emitted, so no C++ files can be created.
+   - outputs:
+     - `This is expected when the agent output is still a design plan only.`
+     - `C++ generation must come from GameplayProgrammerAgent/EngineIntegrationAgent structured output.`
+   - next gate: Rerun after agents emit a complete o3de_codegen_spec, or ask GameplayProgrammerAgent for a code slice.
+6. **Editor MCP Scene Package**
+   - status: `gated`
+   - owner: `BuildMasterAgent / EditorToolsAgent`
+   - summary: Editor MCP output is blocked until codegen is applied and the Editor build passes.
+   - outputs:
+     - `build_status=not-run`
+   - next gate: Apply codegen, build Editor successfully, then rerun with --build-status passed.
+7. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- none
+
+### Package Notes
+- C++ stage has no work because o3de_codegen_spec was missing or invalid.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.
+## 2026-04-29T02:02:22.489829+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### intake
+
+好的，ProducerAgent 已启动。我正在解析你的大需求和项目长期记忆，并将它们整合到 XXProject 的 MAF + O3DE 工作流中。
+
+基于你提供的所有信息，我的输出如下。
+
+---
+
+### 1. 当前任务和既有项目记忆的关系
+
+**结论**: 当前任务与项目记忆高度兼容，可直接在 M1.5 原型基础上加速推进。
+
+- **目标一致**: 项目记忆中的“第三人称Soulslike”是当前任务的直接起点。`M1.5_TrainingGround` 场景（即“校准穹顶”）和 `Target_Stake` 敌人完全可以用默认的 Cube 和 Sphere 实现。
+- **资产兼容**: 默认几何体 (`cube`, `sphere`) 与项目记忆的 `M1_TrainingGround` 和 `Target_Stake` 定义完美匹配，无需任何特殊模型。
+- **系统对齐**: 所有已定义的 M1.5 系统（`SoulsCharacterController`, `StaminaComponent`, `ComboAttackComponent`）直接服务于“第三人称soullike”的核心体验，无需重构。
+- **叙事零成本**: `NarrativeDesignerAgent` 的“校准穹顶”框架为默认几何体提供了完美的世界观解释，解决了“为什么是Cube”的沉浸感问题。
+- **风险已预见**: 项目记忆已明确指出 `-BatchMode` 下事件不触发、测试组件命名冲突等风险，并有缓解方案，可将这些风险纳入新里程碑。
+
+**兼容性冲突**: **无**。当前任务就是在既有 M1.5 设计上进行**首次可玩原型集成**。
+
+---
+
+### 2. 原型目标和非目标
+
+**目标**: 构建并验证一个**最小可行、可玩的原型**，证明核心游戏循环在 O3DE 中正确工作。
+
+- **目标 1 (核心循环)**: 玩家控制一个 Cube 角色，在一个平坦的灰色场景中，能够进行：
+    - **移动**: WASD 控制角色前后左右移动。 (WASD controls)
+    - **攻击**: 鼠标左键挥出白色小 Cube（攻击判定位），击中红色 Sphere（Target_Stake）后，Target 颜色变化（如变灰/缩小），并播放一个简单的状态动画。
+    - **闪避**: 按下空格键，角色向前翻滚一段距离，期间有无敌帧，并消耗耐力。
+    - **耐力管理**: 攻击和闪避消耗耐力（初始值 100）；耐力在未消耗时缓慢回复。耐力耗尽时，攻击/闪避无法执行。
+    - **反馈**: 攻击/闪避/受伤有屏幕闪红、简单的音效和屏幕震动反馈。
+
+- **目标 2 (可验证)**: 原型必须能在 O3DE Editor 的 PIE 模式下运行，并且核心调试信息（耐力值、攻击状态）能在屏幕上以 `DebugText` 形式显示。
+- **目标 3 (基线建立)**: 产出一个可在 CI 上编译通过的项目，并为性能指标（如 CPU 帧时间）建立基线。
+
+**非目标**:
+- **非目标**: 任何 UI 系统、菜单、HUD 或像素完美的图标。所有调试信息用 `DebugText` 或 `AZ_TracePrintf`。
+- **非目标**: 复杂的敌人 AI、多个敌人、Boss 战。场景中只有 Target_Stake 这一个静态交互对象。
+- **非目标**: 动画系统、IK、布娃娃、物理碰撞伤害。所有移动和攻击都基于 `TransformComponent` 的位移和简单的 `OnCollide` 事件。
+- **非目标**: 任何声音、音乐、粒子、动态光影。仅使用默认灯光和简单音效反馈。
+- **非目标**: 成品级性能优化。只确保在 Debug 模式下可以稳定运行在 30fps。
+- **非目标**: 保存/加载、配置菜单、成就系统。
+- **非目标**: 网络、多人、在线功能。
+
+---
+
+### 3. 3 个以内的首轮里程碑
+
+**Milestone 1 (M1.0): 空项目与核心组件 (7-10 天)**
+
+- **目标**: 在 O3DE 中创建一个可以编译、运行的“空”项目，并为核心游戏系统搭建好 C++ 组件框架。
+- **产出**:
+    - `GameplayProgrammerAgent` 提交初始化的 `SoulsCharacterControllerComponent`, `StaminaComponent` 的 `.h/.cpp` 文件（包含核心成员变量和 `Activate()/Deactivate()` 骨架）。
+    - `EngineIntegrationAgent` 确认项目 `CMakeLists.txt` 配置无误，可正常编译 `GameLauncher`。
+    - `SystemDesignerAgent` 输出 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的 EBus 接口定义。
+    - `DevOpsAgent` 配置好基础 CI 编译流水线，并生成第一个可运行的 Editor 包。
+
+**Milestone 2 (M1.1): 核心玩法逻辑 (7-10 天)**
+
+- **目标**: 实现所有玩家操作，并在 PIE 模式下可以玩。
+- **产出**:
+    - `GameplayProgrammerAgent` 完成 `SoulsCharacterController`（WASD移动）、`StaminaComponent`（耐力消耗/回复）、`ComboAttackComponent`（前冲攻击、击中检测）的完整逻辑。
+    - `LevelDesignerAgent` 在 `M1.5_TrainingGround` 场景中放置好 `Player_Cube`, `Target_Stake`（红色Sphere），并设置好基础碰撞和响应。
+    - `TelemetryAgent` 和 `PerformanceAgent` 验证日志埋点就绪。
+    - 一个可用的 PIE 模式原型。
+
+**Milestone 3 (M1.2): 反馈、集成与基线 (7-10 天)**
+
+- **目标**: 加入反馈系统（屏幕震动、闪红、简单音效），完成集成测试，产出性能基线报告。
+- **产出**:
+    - `ScriptingAgent` 使用 Script Canvas 实现屏幕震动和闪红反馈逻辑。
+    - `AudioAgent` 提供极其简单的音效（如空击音效、命中音效）。
+    - `QAAgent` 输出第一个手动测试报告，涵盖核心循环的所有路径。
+    - `AutomationTestAgent` 产出 `M1_5_SmokeTest` PASS/FAIL 结果。
+    - `PerformanceAgent` 产出首份 `PerformanceBaseline_M1.5.md` 报告。
+
+---
+
+### 4. Agent 分工路由表
+
+| Agent | 主要职责 (M1.0 - M1.2) | 产出 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | 实现所有 C++ 组件 (`SoulsCharacterController`, `StaminaComponent`, `ComboAttackComponent`) | C++ 代码, EBus 事件发送 |
+| **SystemDesignerAgent** | 定义 EBus 接口 (`SoulsCombatBus`, `SoulsPlayerDataBus`) | 接口文档 |
+| **EngineIntegrationAgent** | 确保 `CMakeLists.txt` 正确,支持新组件编译 | CMake 配置 |
+| **LevelDesignerAgent** | 创建 `M1.5_TrainingGround` 场景,放置 Player/Target | `.ly` 场景文件 |
+| **GameDirectorAgent** | 验证原型体验是否对齐“Soulslike”核心目标 | 体验验收报告 |
+| **TechnicalDirectorAgent** | 确认技术方案,审批关键代码架构 | 架构确认 |
+| **DevOpsAgent** | 配置 CI, 确保编译通过 | CI 配置文件 |
+| **ScriptingAgent** | (M1.2) 实现屏幕震动/闪红反馈 | Script Canvas 图形 |
+| **AudioAgent** | (M1.2) 提供基础音效 | `.wav` 文件 |
+| **QAAgent** | 手动测试原型, 产出报告 | 测试报告 |
+| **AutomationTestAgent** | 编写并运行自动化测试 | 自动化测试代码/报告 |
+| **PerformanceAgent** | 建立性能基线 | 基线报告 |
+| **TelemetryAgent** | 确保日志埋点就绪 | 日志验证报告 |
+| **ProducerAgent** | 路由任务, 跟踪进度, 处理风险 | 此工作流本身 |
+
+**不参与 M1 阶段的 Agent**: `UIArtAgent`, `UXDesignerAgent`, `CharacterArtAgent`, `VFXAgent`, `LightingAgent`, `EnvironmentArtAgent`, `NarrativeDesignerAgent`, `AIProgrammerAgent`, `CombatDesignerAgent`, `BalanceAgent`, `CreativeDirectorAgent`, `BuildMasterAgent` (除非需要, 已含), `EditorToolsAgent` (除非需要)。
+
+---
+
+### 5. 哪些工作只产出设计/计划，哪些工作未来需要 MCP 操作 O3DE Editor
+
+**只产出设计/计划 (纯文本)**:
+- `SystemDesignerAgent`: EBus 接口定义文档。
+- `GameDirectorAgent`: 原型体验验收文档。
+- `TechnicalDirectorAgent`: 架构确认文档。
+- `QAAgent`: 手动测试计划/报告。
+- `PerformanceAgent`: 性能基线报告 (但 MCP 操作 Profiler 采集数据)。
+- `AutomationTestAgent`: 测试计划文档 (但 MCP 操作代码创建)。
+- `TelemetryAgent`: 遥测框架文档 (但 MCP 操作日志解析脚本)。
+
+**需要 MCP 操作 O3DE Editor**: 这些任务需要实际操作 Editor 或文件系统。
+- **高风险 (需审批)**: `GameplayProgrammerAgent` 创建/修改 C++ 源文件, `EngineIntegrationAgent` 修改 `CMakeLists.txt`。
+- **中风险 (需审批)**: `LevelDesignerAgent` 创建/修改场景 (`.ly`), `DevOpsAgent` 修改 CI 配置。
+- **低风险 (可直接执行或需审批)**: `ScriptingAgent` (M1.2) 创建 Script Canvas 图形, `AudioAgent` 导入音频文件。
+
+**所有需要 MCP 操作的任务, 将在后续的 Agent 呼叫单中, 由我 ProducerAgent 标记为 `dry-run / needs approval` 并附上详细变更清单。**
+
+---
+
+### 6. 当前不能直接执行的高风险项和需要人工确认的点
+
+**高风险项**:
+- **H1 (M1.0 编译阻塞, 高)**: 新引入的 C++ 组件 (如 `SoulsCharacterController`) 是否依赖于尚未在项目中 `find_package` 的 O3DE Gem (如 `AzFramework`, `AzCore`)。**缓解**: 我已要求 `GameplayProgrammerAgent` 在提交代码前, 先在本地 Debug 模式下编译一次, 并附带完整的 CMake 配置示例。我将要求 `EngineIntegrationAgent` 优先验证 Gem 依赖。
+- **H2 (M1.1 功能缺失, 高)**: `ComboAttackComponent` 中的击中检测 (`OnCollide`) 在 PIE 模式下是否按预期触发。**缓解**: `AutomationTestAgent` 已在测试计划中创建了针对此事件的专用测试。如果 PIE 中不触发, 将立即降级为使用 `PhysicsSystemRequestBus` 的手动射线检测进行兜底, 而非修改碰撞架构。
+
+**需要人工确认的点 (基于 `ask_depth = basic`)**
+- **Q1 (架构级, 阻塞)**: M1.0 阶段, 所有移动和攻击是否应通过 **纯 C++ `AzFramework::Entity` 组件** 实现, 还是允许使用 **Script Canvas** 作为主要逻辑层? 考虑到原型的复杂性, 我建议纯 C++ 以获得最佳性能和调试体验, 但需要你最终确认。
+- **Q2 (设计级, 不阻塞)**: M1.2 阶段的屏幕震动/闪红反馈, 是否应直接作为 `SoulsCombatBus` 事件的响应逻辑内嵌在 C++ 中, 还是通过 `ScriptingAgent` 的 Script Canvas 作为独立模块实现? 我建议脚本方式, 便于非程序员调整, 但 C++ 方式更简单。
+- **Q3 (流程级, 不阻塞)**: M1.1 阶段是否允许 `LevelDesignerAgent` 在进行场景布局时, 直接使用 Editor 的“放置”功能 (非程序化创建), 还是所有场景元素必须由代码/脚本生成? 考虑到是原型, 我建议允许手动放置, 但需提供明确的实体命名规范 (`Player_Cube`, `Target_Stake`)。
+
+**以上三个问题, 请直接回答即可。** 你的回复将决定后续所有 Agent 的第一轮具体工作指令。如果无需回答, 我将按照保守假设 (纯 C++、C++内嵌反馈、手动放置) 启动 Milestone 1。
+## 2026-04-29T02:02:22.548136+00:00 / Game Feature Package / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **Dynamic Module Coverage**
+   - status: `completed`
+   - owner: `ProducerAgent / ModuleRouter`
+   - summary: The request was expanded into dynamic game-system modules before code and Editor stages.
+   - outputs:
+     - `core_loop [M1]: Core Loop and Player Verbs`
+     - `stats_balance [M1]: Stats, Progression, and Balance`
+     - `combat_skills [M2]: Skill and Combat System`
+     - `enemy_ai [M3]: Enemy and AI System`
+     - `level_world [M1]: Level, Encounter, and World Structure`
+     - `inventory_items [M3]: Inventory and Item System`
+     - `weapons [M2]: Weapon System`
+     - `avatar_character [M2]: Avatar and Character System`
+     - `narrative_dialogue [M4]: Narrative and Dialogue System`
+     - `ui_hud [M3]: UI, HUD, and Menus`
+     - `feedback_audio_vfx [M2]: Feedback, Audio, and VFX`
+     - `quest_progress [M4]: Quest and Progress System`
+     - `save_persistence [M4]: Save, Progression Persistence, and Runtime Data`
+   - next gate: Every selected module should be mapped to design agents and code-output agents.
+3. **C++ Gameplay Slice**
+   - status: `waiting`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: No valid o3de_codegen_spec was emitted, so no C++ files can be created.
+   - outputs:
+     - `This is expected when the agent output is still a design plan only.`
+     - `C++ generation must come from GameplayProgrammerAgent/EngineIntegrationAgent structured output.`
+   - next gate: Rerun after agents emit a complete o3de_codegen_spec, or ask GameplayProgrammerAgent for a code slice.
+6. **Editor MCP Scene Package**
+   - status: `gated`
+   - owner: `BuildMasterAgent / EditorToolsAgent`
+   - summary: Editor MCP output is blocked until codegen is applied and the Editor build passes.
+   - outputs:
+     - `build_status=not-run`
+   - next gate: Apply codegen, build Editor successfully, then rerun with --build-status passed.
+7. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- none
+
+### Package Notes
+- C++ stage has no work because o3de_codegen_spec was missing or invalid.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.

@@ -532,3 +532,523 @@
 - EditorToolsAgent: 创建墙壁Prefab。墙壁使用相同的Cube模板，后续通过旋转和位置区分方向。
 - EditorToolsAgent: 创建攻击目标Prefab。注意：不添加HealthComponent，M2阶段由GameplayProgrammerAgent添加。
 - EditorToolsAgent: 在Editor中打开/创建新关卡M1_TrainingGround，并按照布局表放置Prefab实例。
+## 2026-04-28T13:58:35.910439+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，GameDirectorAgent 收到。作为游戏总监，我将基于 ProducerAgent 提供的初始拆解和既有项目记忆，定义 M1 原型的玩家体验目标和核心玩法循环。
+
+---
+
+## GameDirectorAgent 交付物
+
+### 1. 理解的目标
+
+**M1 原型体验目标**: 让玩家在 5 分钟内获得“用 Cube 进行一次基础 soullike 战斗”的实质手感反馈。核心是 **出招-命中-反馈** 的闭环，且必须在 **M1.1 钢铁擂台** 和 **M1.2 第一滴血** 两个子里程碑内实现。
+
+**核心玩家目标**:
+-   **Learn**: 玩家在 20x20m 的封闭竞技场内，自由移动并发现唯一的目标 `Target_Stake`。
+-   **Act**: 玩家按下鼠标左键，角色 `Player_Cube` 执行一次攻击动作。
+-   **Feedback**: 攻击命中后，目标立即变色（如从灰色变为红色）或闪烁，并在 0.5 秒后恢复。玩家自身角色在攻击时有一个 0.3 秒的硬直（无法移动）。
+-   **Repeat**: 玩家可以连续攻击，但每次攻击后必须等待 0.5 秒冷却。目标被“击杀”后（假设一次攻击致死），会在 3 秒后重生（重新出现），供玩家继续练习。
+
+**关键体验指标 (Experience KPI)**:
+1.  **意图到反馈延迟** < 100ms (从鼠标点击到玩家看到目标变色)。
+2.  **攻击硬直时长** = 0.3s (清晰可感，但不过度拖沓)。
+3.  **目标重生时间** = 3s (让玩家有时间调整站位，准备再次攻击)。
+
+### 2. 与既有项目记忆的兼容分析
+
+**高度兼容**: 当前 M1 原型是既有 `Player_Cube`、`Target_Stake`、`PhysX Character Controller` 和 `CombatComponent` 设计的直接应用实例。所有既有组件和 Prefab 命名 (`Player_Cube`, `Target_Stake`) 完全复用。
+
+**关键兼容点**:
+-   **战斗系统简化**: 既有 `SystemDesignerAgent` 定义的 `CombatBus` 将被简化。M1 的 EBus 契约仅包含:
+    -   `CombatBus::Attack(EntityId sourceEntityId)` (不需要 targetId，因为 M1 只有一个目标，假设攻击命中最近的敌人或使用 Overlap 检测)。
+    -   `CombatBus::OnAttackHit(EntityId targetEntityId, float damage)` (事件广播，用于触发目标变色)。
+    -   `CombatBus::OnAttackComplete(EntityId sourceEntityId)` (事件广播，用于触发玩家角色硬直结束)。
+-   **生命周期管理**: `Target_Stake` 的“重生”机制，将由目标自身的 `TickBus` 或一个简单的时间组件控制，而非复杂的状态机，以保持 M1 代码最小化。重生时只需隐藏/显示实体即可。
+-   **性能基线**: 目标 `< 10 Draw Calls` 和 `< 7 Colliders` 的基线已经完全满足。M1 战斗场景（玩家+一个目标）不会突破此阈值。
+
+**无冲突**: 既有内存中的 “道具”、“背包”、“交互系统” 属于 **M3/M4 的 `inventory_items` 和 `quest_progress` 模块**，M1 完全不涉及，不会产生冲突。
+
+### 3. 具体交付清单
+
+我的交付物是一份更新后的核心玩法循环定义文档 `CoreLoopSpec.md`，聚焦于“攻击-反馈-重生”的闭环。我将产出此文档的初稿。
+
+**交付物路径**: `/doc/game_design/CoreLoopSpec.md`
+
+**交付物内容概要**:
+```markdown
+# Core Loop Specification - M1 Prototype
+
+## 1. 核心循环 (Core Loop)
+
+**Lobby** -> **Player Exploration** -> **Player Attacks** -> **Target Hit Feedback** -> **Target Respawn** -> **Repeat** (Player moves to next target position)
+
+## 2. 玩家操作映射 (Player Verbs - M1)
+
+| 玩家输入 | 游戏动作 | 效果 |
+| :--- | :--- | :--- |
+| WASD | 移动 | 控制 `Player_Cube` 在 20x20m 场地内移动。速度: 5m/s。 |
+| 鼠标移动 | 视角旋转 | 控制第三人称视角围绕 `Player_Cube` 旋转。 |
+| 鼠标左键 (按下) | 攻击 | 触发 `CombatBus::Attack` 事件。**限制**: 攻击冷却 0.5s。攻击时 `Player_Cube` 进入“攻击态”，不可移动 0.3s。 |
+| 鼠标左键 (在冷却中) | 无法攻击 | 按左键无响应 (或播放一个简短的“不能攻击”的缩放动画)。 |
+
+## 3. 攻击命中与反馈 (M1 版本)
+
+-   **命中判定**: 使用 `GameplayProgrammerAgent` 实现的 **盒子 Overlap 检测**（非 CapsuleCast）。Overlap 盒位于角色前方 2m 处，尺寸 1m x 0.5m x 1m。只检测层级为 `Target` 的碰撞体。
+-   **命中结果**: 一旦 Overlap 检测到 `Target_Stake` 的碰撞体，立即广播 `CombatBus::OnAttackHit` 事件。
+-   **目标反馈**:
+    -   当 `Target_Stake` 接收到 `OnAttackHit` 事件，立即执行 **材质颜色闪烁** (从灰色变红色，持续 0.2s，然后恢复)。
+    -   目标本身不会被销毁或隐藏（保持可见），代表它作为“练习桩”一直存在。
+-   **玩家反馈**:
+    -   攻击动作开始时（即鼠标左键按下瞬间），`Player_Cube` 的 Mesh 沿 Y 轴进行 0.1 秒的缩放动画（从 1.0 -> 0.8 -> 1.0）以模拟攻击冲击感。
+    -   攻击硬直期间（0.3s），`Player_Cube` 被标记为 `Busy`，`PlayerControllerComponent` 忽略 WASD 移动输入。
+
+## 4. 目标“重生”逻辑 (M1 版本)
+
+-   由于 M1 目标不会被“击杀”，而是作为永久练习桩，所以没有重生逻辑。如果未来需要，可以在 M2 实现“击杀后 3 秒重生”。
+-   **保守设计**: M1 的 `Target_Stake` 是一个**永久存活的练习桩**。每次 `OnAttackHit` 都会触发变色反馈。玩家可以无限次攻击它。
+
+## 5. 体验指标 (Experience KPI)
+
+| 指标 | 目标值 | 测量方法 | 负责人 |
+| :--- | :--- | :--- | :--- |
+| 攻击操作->命中反馈延迟 | < 100ms | 使用 Profiler 追踪 `PlayerController::OnTick` 到 `CombatComponent::OnHit` 的耗时 | PerformanceAgent / GameplayProgrammerAgent |
+| 攻击硬直时长 | 0.3s (±0.05s) | 手动计时或使用自动化测试的 Tick 事件 | AutomationTestAgent / QA |
+| 攻击冷却时长 | 0.5s (±0.05s) | 同上 | AutomationTestAgent / QA |
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | 需要其基于我的 `CoreLoopSpec.md` 输出正式的 `SystemBusContract.md`，明确 `CombatBus::Attack` 和 `CombatBus::OnAttackHit` 的函数签名和参数。这是 `GameplayProgrammerAgent` 编写代码的先决条件。 |
+| **CombatDesignerAgent** | **高 (阻塞)** | 需要其细化攻击手感的数值（攻击范围、冷却时间、硬直时长等），输出给 `BalanceAgent` 和 `GameplayProgrammerAgent`。我的设计给出了目标值，但需要其确认。 |
+| **BalanceAgent** | **中** | 需要确认攻击伤害数值（M1 中目标无血量，所有攻击都算命中，所以不涉及伤害数值，只需确认“每次攻击都触发OnAttackHit”）。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 需要其实现 `PlayerControllerComponent` 的更新（加入攻击态和硬直逻辑）和 `CombatComponent`（实现 Overlap 检测和 `CombatBus` 事件广播）。 |
+| **TechnicalDirectorAgent** | **低** | 需要其确认我的体验指标（如 <100ms 延迟）在 O3DE 的 Profile 构建中是可测量的。 |
+
+**O3DE/MCP 能力**: 本轮 **不需要 MCP 操作**。我产出的 `CoreLoopSpec.md` 是纯设计文档。所有需要在 Editor 或 IDE 中进行的操作（如编写代码、创建 Prefab）都由其他 Agent 在后续步骤执行。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): 攻击硬直导致“无法移动”与玩家预期冲突，产生负面体验**。
+    -   **验证方式**: M1.2 交付后，由 QA 执行一次“攻击后立即移动”的测试，记录等待硬直结束的时间。如果 0.3s 的延迟让玩家感到反应迟钝（尤其是在快速战斗中），则在 M2 中减少或移除硬直。
+    -   **缓解措施**: 在 `CoreLoopSpec.md` 中明确标注“攻击硬直为 M1 手感实验，M2 可根据反馈调整”。
+
+-   **风险2 (中): Overlap 检测的盒子尺寸（1m x 0.5m x 1m）可能太小，导致攻击难以命中**。
+    -   **验证方式**: M1.2 交付后，由 QA 或玩家手动测试：站在目标正前方 1.5m 和 2.5m 处分别攻击，记录命中结果。如果 1.5m 处也频繁失误，则需要增大 Overlap 盒子尺寸（如 1.5m x 0.8m x 1.5m）或延长检测距离。
+    -   **缓解措施**: 将 Overlap 尺寸定义为可配置参数（如在编辑器或数据文件中），而非硬编码，以便快速迭代。
+
+-   **风险3 (低): 攻击反馈延迟（目标变色）在 Profiler 中可能接近 100ms，但通过手动测试感觉不到延迟**。
+    -   **验证方式**: 无需特殊缓解。只要功能正常（攻击后目标会变色），就符合 M1 目标。延迟的精确优化是 M2 的事情。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出上述 `/doc/game_design/CoreLoopSpec.md`。
+    2.  **等待输入**: 等待 **SystemDesignerAgent** 输出 `SystemBusContract.md`，并等待 **CombatDesignerAgent** 确认数值。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent** 和 **BalanceAgent** 我的设计已就绪，可以开始工作。
+    4.  **初始执行**: 在 M1.1 完成后（即关卡和玩家移动工作完毕后），由 EditorToolsAgent 在关卡中放置一个 `Target_Stake` 实例以供初期测试。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为设计文档。如果我需要修改 Editor 内的实体或组件配置，我会在后续步骤中标记为 `dry-run / needs approval`。
+
+---
+
+**GameDirectorAgent 本轮输出结束。** 我已定义了 M1 原型的核心玩家体验和操作映射。等待 `SystemBusContract.md` 和 `CombatDesignerAgent` 的确认后，`GameplayProgrammerAgent` 即可开始编码。
+## 2026-04-28T14:34:34.214133+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，GameDirectorAgent 已就位。我已接收到 ProducerAgent 的 M1 启动计划和上游上下文，现在开始执行 GameDirector 职责。
+
+---
+
+## GameDirectorAgent - M1 阶段交付
+
+### 1. 我理解的目标
+
+我的核心目标是确保 M1 原型的交付物——一个可玩的、第三人称魂like核心循环——在**玩家体验**上及格，并且所有 Agent 的工作都对齐到一致的**体验目标**。
+
+具体来说，M1 的核心体验目标是：
+1.  **基础移动与攻击**：玩家（Cube）在竞技场中移动、转向、攻击（鼠标左键），操作响应灵敏（延迟 < 50ms），无卡顿或延迟。
+2.  **清晰的攻击反馈**：玩家攻击动作一旦命中目标（`Target_Stake`），必须在视觉上（目标变红）和（未来 M1.2 的）听觉上得到**即时、明确**的确认。
+3.  **耐力管理**：玩家攻击消耗耐力（-20），耐力不足时攻击无效。玩家能通过（待机）恢复耐力。这是魂like的基础决策成本。
+4.  **闪避动作（保守假设）**：玩家可以通过按键（如空格）执行闪避动作，消耗耐力（假设 20），获得短暂的无敌帧或位移。这是魂like生存的核心操作。
+
+**非体验目标**：M1 不追求任何形式的沉浸感、叙事、角色魅力或深度策略。只追求“能玩，反馈对，能死不了”（目标永久存活，耐力耗尽后只是无法攻击/闪避，不会被杀死）。
+
+### 2. 当前需求如何兼容已有系统
+
+我的交付物（体验目标、验收标准）将直接引用和约束已有系统的产出。
+
+| 已有系统/设计 | 我的约束/对齐方式 |
+| :--- | :--- |
+| **`CoreLoopSpec.md` (GameplayDesignerAgent)** | 我会要求其在“玩家状态机”中明确 `Idle`, `Move`, `Attack`, `Dodge` 状态，并确保攻击状态无法叠加（0.5s冷却）。我的验收标准会检查玩家在攻击后 0.5s 内不能再次攻击。 |
+| **`SystemBusContract.md` (SystemDesignerAgent)** | 我会要求其确认 `CombatBus::OnAttackHit` 事件在攻击判定的**同一帧**立即广播，不能延迟到下一帧。这会直接影响我的“攻击反馈延迟 < 50ms”的验收标准。 |
+| **`StatsBalanceSpec.md` (BalanceAgent)** | 我会引用其最终的耐力消耗（20）和恢复速度（假设 5/秒）作为默认体验参数。如果耐力恢复过快或过慢（导致玩家无法体验耐力管理），我会提出调整要求（例如，初始恢复速度设为 3/秒，让玩家感到压力）。 |
+| **`Player_Cube` / `Target_Stake` (EditorToolsAgent)** | 我会要求其确保 `Player_Cube` 的物理碰撞体大小适中（如 0.5m x 1m x 0.5m），使其攻击范围（`AttackComponent` 中的 Box Overlap）的手感符合直觉。攻击框太大（1.5m）或太小（0.5m）都会导致体验问题。我会建议为 **1m x 0.5m x 1m** 的攻击框。 |
+| **`AttackComponent` / `PlayerControllerComponent` (GameplayProgrammerAgent)** | 我的验收标准需要其代码实现支持：<br>1. 攻击时角色不能移动（或移动速度大幅降低，如降至 50%）。<br>2. 闪避动作不可由另一个闪避打断（即闪避有后摇，不允许连续翻滚）。<br>3. 耐力耗尽时，攻击/闪避按键不产生任何效果（不能有攻击动画或音效提前播放）。 |
+| **`TestComponent` (AutomationTestAgent)** | 我会要求其至少测试两个关键体验：<br>1. **攻击冷却不可绕过**：在 0.5s 冷却时间内，重复按下攻击键，`OnAttackHit` 事件只触发一次。<br>2. **耐力耗尽无法攻击**：当耐力为 0 时，按下攻击键不会触发 `OnAttackHit`。 |
+| **`NarrativeHook_M1.md` (NarrativeDesignerAgent)** | 其世界观（无尽演算场）与我的战斗循环设计完全兼容，无冲突。 |
+
+
+### 3. 你要交付的具体清单
+
+我的交付物是一份**轻量级体验验收标准文档**，用于在 M1.3 阶段指导 QA 进行最终验收。此文档也用于在 M1.1 开始前，约束所有 Agent 的设计必须满足的体验门槛。
+
+**交付物路径**: `/doc/director/M1_ExperienceCriteria.md`
+
+**交付物内容概要**:
+
+```markdown
+# M1 Prototype Experience Acceptance Criteria
+
+## 1. Core Loop: Attack / Dodge / Stamina
+
+### Criterion 1.1: Attack Initiation is Instant
+- **Accept**: Pressing the left mouse button (or fire key) triggers `CombatBus::OnAttackStart` within < 2 frames (< 33ms at 60fps).
+- **Reject**: There is a noticeable delay (> 100ms) between key press and the start of the attack state.
+- **Test Method**: Frame profiler capturing `AttackComponent::OnTick` processing time.
+
+### Criterion 1.2: Attack Cooldown is Enforceable
+- **Accept**: After `OnAttackStart`, the player cannot trigger another `OnAttackStart` for a minimum of 0.5 seconds (game time). The player model (Cube) does not perform another attack animation/state transition.
+- **Reject**: Player is able to cancel/hold-to-attack to bypass the 0.5s cooldown.
+- **Test Method**: Automation test: Record timestamps of `OnAttackHit` events; ensure gap >= 0.5s. Manual test: Try to mash attack button rapidly.
+
+### Criterion 1.3: Stamina is Consumed & Regenerates
+- **Accept**: Each successful `OnAttackHit` (if we track it) or each `OnAttackStart` consumes 20 stamina. After spending, stamina regenerates at a constant rate (from `BalanceAgent` spec, e.g., 5/s). Player can attack again once stamina >= 20.
+- **Reject**: Stamina regen is instant, or attack does not cost stamina.
+- **Test Method**: Automation test: Check `PlayerStatsBus::GetStamina()` before and after attack. Wait 5 seconds, check it has regenerated 25.
+
+### Criterion 1.4: Dodge (if implemented) is Functional
+- **Accept**: Pressing spacebar (or assigned key) triggers a `DodgeState`. Player moves a fixed distance (e.g., 2m) in the current input direction. Cannot be interrupted by another dodge for 0.3s. Costs 20 stamina.
+- **Reject**: Dodge can be spammed to move faster than normal movement speed. Dodge provides iframes (not testable in M1, but code should not complain).
+- **Test Method**: Manual test: Confirm distance traveled. Spam dodge key and observe cooldown.
+
+## 2. Visual Feedback
+
+### Criterion 2.1: Target Hits Flash Red
+- **Accept**: When `OnAttackHit` is broadcast, the `Target_Stake`'s material color changes from `[Grey]` to `[Red]` (defined by `auto-exposed` parameter on its material) within < 1 frame of the event.
+- **Reject**: Color change is delayed, flickers, or never occurs.
+- **Test Method**: Manual observation in Editor PIE. Visual verification by QA.
+
+### Criterion 2.2: Visual Hit Effect (if any)
+- **Accept**: (Future M1.2) A simple particle burst (e.g., white sphere) spawns at the Hit location.
+- **Reject**: No VFX, or VFX is offset from the target's location.
+- **Test Method**: Manual observation.
+
+## 3. Performance & Stability
+
+### Criterion 3.1: Frame Rate is Stable
+- **Accept**: Average FPS > 120, minimum FPS > 60 on target hardware (e.g., RTX 3060). No frame drops > 50ms.
+- **Reject**: FPS drops below 60 when performing attack or dodge.
+- **Test Method**: PerformanceAgent baseline report.
+
+### Criterion 3.2: No Crashes or Hangs
+- **Accept**: The launcher or Editor PIE session does not crash during 10 minutes of gameplay involving continuous attacking, dodging, and moving.
+- **Reject**: Any unhandled exception or crash to desktop.
+- **Test Method**: QA manual stress test.
+
+## 4. Acceptance Pass/Fail Status
+(To be filled by QAAgent during M1.3)
+```
+
+**遵守约束**：
+- 此文档**不是设计文档**，不描述如何实现（如不写“需要在 `AttackComponent` 中添加 cooldown timer”）。
+- 它只定义“什么算体验好”和“什么算 bug”，供所有 Agent 共同对齐。
+- 它不包含任何 MCP 操作要求。
+
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 我需要其完成 `AttackComponent` 和 `PlayerControllerComponent` 的代码，才能验证我的验收标准（如攻击冷却、耐力消耗）。**没有代码，我的标准无法被验证。** |
+| **BalanceAgent** | **中** | 需要其最终确认耐力数值，我才能在验收标准中引用具体的耐力消耗值（20）。如果数值在 M1.1 后发生变化，我需要更新我的文档。 |
+| **EditorToolsAgent** | **中** | 需要其创建的 `Player_Cube` 和 `Target_Stake` 的尺寸和位置符合我的假设（攻击框 1m x 0.5m x 1m）。如果尺寸偏差过大，我的手感验收可能失败。 |
+| **AutomationTestAgent** | **高** | 需要其编写测试用例来覆盖我的部分验收标准（如 Criterion 1.2: 攻击冷却; 1.3: 耐力消耗）。如果它没有编写，这些标准只能通过手动测试，效率低。 |
+| **DevOpsAgent** | **低** | 我的体验标准中的性能部分（Criterion 3.1）将直接引用其 CI 生成的性能基线数据。 |
+| **QAAgent** | **高** | **最终依赖**。我的验收标准文档需要在 M1.3 由 QAAgent 手动或通过测试套件执行。QAAgent 需要理解并应用此文档。 |
+
+**O3DE/MCP 能力**:
+- **本轮不需要任何 MCP 操作**。我的交付物是纯文本设计文档。没有需要创建、修改或配置的 Editor 资源、C++ 代码或项目文件。
+
+### 5. 风险、验证方式、下一步执行建议
+
+- **风险1 (高): 保守假设的“闪避”不被用户或 Producer Agent 接受，导致 M1 范围和验收标准需要缩小**。
+    - **验证方式**: 在 M1.1 启动前，此风险已被 ProducerAgent 标记为问题 #2。如果用户确认不需要闪避，我需要更新 `M1_ExperienceCriteria.md`，删除所有关于 `DodgeState` 的验收标准（Criterion 1.4）。
+    - **缓解措施**: 将闪避相关的验收标准放在文档的**可选/待确认**章节。一旦确认，即可移除或改为核心标准。
+
+- **风险2 (中): `CombatBus::OnAttackHit` 的广播时机不是在攻击判定帧，而是在物理模拟的下一帧，导致视觉反馈延迟 > 50ms**。
+    - **验证方式**: 在 `GameplayProgrammerAgent` 提交代码后，我（或 QAAgent）需要通过 Profiler 手动测量从鼠标按下到 `OnAttackHit` 事件到目标变色之间的帧率延迟。如果延迟超过 50ms，需要要求 `GameplayProgrammerAgent` 将事件广播位置提前到 `Overlap` 函数体内，而不是在 `PhysicsCallback` 中。
+    - **缓解措施**: 在 `M1_ExperienceCriteria.md` 中明确标注 Criterion 2.1 的延迟要求为“< 1 frame of the event”，并注明如果 `GameplayProgrammerAgent` 无法实现此延迟，则需接受 `OnAttackHit` 事件发生在 `Physics::NextFixedUpdate` 的回调中，但视觉反馈必须在同帧更新。
+
+- **风险3 (低): 攻击框的范围（1m）太小，导致玩家难以命中比 Cube 还小（或移动中的）目标**。
+    - **验证方式**: 在 M1.1 完成后，由我或 QA 手动测试：站在目标 1.5m 处攻击，观察是否命中。如果无法命中，需要增大攻击框至 1.2m。
+    - **缓解措施**: 在 `M1_ExperienceCriteria.md` 中增加一条“**手感标准**”：攻击框应确保玩家在目标 1m 范围内攻击时，**100% 命中**。如果无法达到，需要 `GameplayProgrammerAgent` 调整 `OverlapBox` 的尺寸。
+
+
+- **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/director/M1_ExperienceCriteria.md`。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 完成 `AttackComponent` 和 `PlayerControllerComponent` 的开发，并等待 **BalanceAgent** 最终确认数值。
+    3.  **启动下游**: 通知 **QAAgent** 我的验收标准已就绪，可以作为其手动测试的依据。通知 **AutomationTestAgent** 我期望其测试覆盖的验收标准编号。
+    4.  **初始执行**: 在 M1.1 编译完成后，由我或 QAAgent 根据此文档手动进行一次“手感验收”测试。
+
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。我的所有交付物为纯文本文件。未来在 M1.3 阶段，如果需要我在 O3DE Editor 中演示或验证某个验收标准，我会在相应请求中标记。
+
+---
+
+**GameDirectorAgent 本轮输出结束。** 我已输出 M1 原型的体验验收标准，明确了所有 Agent 必须对齐的体验目标（攻击冷却、耐力消耗、视觉反馈和性能）。此文档将在 M1.3 阶段由 QAAgent 执行验收。当前无阻塞问题，等待上游 Agent 的代码和场景产出。
+## 2026-04-28T16:09:49.757803+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，GameDirectorAgent 已就位。
+
+根据 ProducerAgent 的初始拆解和项目长期记忆，我对当前原型任务的理解和规划如下。
+
+---
+
+### 1. 我理解的目标
+
+**核心游戏体验目标**: 在 M1.5 阶段，创建一个可玩的第三人称 Soulslike 战斗原型，其核心体验是“基于耐力管理的、有节奏的攻击与闪避循环”。玩家必须管理有限的耐力资源，在攻击与闪避之间做出决策，而不是无脑连击。
+
+**验收标准 (对 Producer 计划的增强)**:
+- **玩家角色 (Cube)** 必须能够执行以下动作：
+    - **移动**: 基于摄像机方向的第三人称移动。
+    - **攻击**: 一个需要消耗耐力、有前摇动作的轻击。
+    - **闪避**: 一个消耗耐力、提供短暂无敌帧的翻滚。
+- **目标 (Stake)** 必须对攻击有明确的视觉反馈（如颜色闪烁或小幅度后退）。
+- **耐力系统** 必须对玩家行为产生可感知的约束：
+    - 耐力必须缓慢自然回复。
+    - 耐力耗尽时，玩家无法攻击或闪避。
+    - 耐力不足时尝试攻击/闪避，应产生视觉或听觉上的“失败”反馈（如一个红色闪光或一个沉闷的音效）。
+- **场景 (Arena)** 必须提供一个清晰的战斗空间，有基础的天空盒、地面和灯光，以支持视觉验证。
+
+### 2. 当前需求如何兼容已有系统
+
+核心原则：**尽量复用、少量扩展**。我不会重写 `CombatBus` 或 `PlayerControllerComponent`，而是基于它们进行扩展，以满足 Soulslike 的需求。
+
+#### 2.1 与 `core_loop` 模块的兼容
+
+-   **复用**: `CombatBus` 是完美的起点。我将为其添加新的事件，而不是创建新的总线。
+-   **扩展 (通过 `SoulsCombatBus`)**: 在 `CombatBus` 基础上，定义一个 `SoulsCombatBus` (作为 `CombatBus` 的子集或增强)。此总线将承载 Soulslike 特有的行为：
+    -   `EBusEvent<PlayerEvaded(const AZ::Vector3& evadeDirection)>`: 当玩家成功执行闪避时触发。其他系统（如未来的敌人AI）可以监听此事件。
+    -   `EBusEvent<DodgeRequest(float staminaCost, float invincibilityDuration)>`: 由输入层触发，通知 `StaminaComponent` 和 `PlayerControllerComponent` 执行闪避逻辑。
+-   **数据契约**: 新增 `SoulsPlayerData` 结构体，作为 `PlayerData` 的扩展。
+    -   `float stamina`: 当前耐力值。
+    -   `float maxStamina`: 耐力上限 (例如: 100)。
+    -   `float staminaRegenRate`: 耐力恢复速率 (例如: 20点/秒)。
+    -   `float dodgeStaminaCost`: 闪避消耗的耐力 (例如: 25)。
+    -   `float attackStaminaCost`: 攻击消耗的耐力 (例如: 15)。
+
+#### 2.2 与其他模块的兼容
+
+-   **`stats_balance`**: `BalanceAgent` 将会定义耐力消耗、回复速率、攻击伤害等具体数值。我将按照 `SystemDesignerAgent` 定义的契约，将这些数值暴露为可配置的属性，而不是硬编码。
+-   **`level_world`**: `LevelDesignerAgent` 的游戏场景需要包含两个关键实体：`Player_Cube`(沿用命名) 和 `Target_Stake`。我可以提供一个预制体清单，明确每个实体需要挂载的组件。
+-   **`feedback_audio_vfx`**: 我将定义简单的反馈事件，如 `OnAttackHit` (目标变白闪烁 0.2秒) 和 `OnDodge` (玩家残影效果，如果 `VFXAgent` 能快速实现)。**注意**: M1.5 阶段，反馈必须极端简单，避免引入复杂 VFX 系统。
+
+#### 2.3 核心架构决策：避免复杂状态机
+
+一个 Soulslike 角色有复杂的战斗状态 (Idle, Walk, Run, Attack, Dodge, Hit, Dead)。对于 M1.5，为了避免过度工程化，我决定采用**基于事件的有限状态机 (Event-Driven State Machine)**，通过标志位而非完整的嵌套状态机来实现。
+
+-   **状态标志**: `isAttacking`, `isDodging`, `isStaminaExhausted`。
+-   **逻辑**: `PlayerControllerComponent::OnTick` 检查这些标志。
+    -   如果 `isDodging` 为真，则执行闪避动画和物理，忽略移动输入。
+    -   如果 `isAttacking` 为真，则执行攻击动画，允许闪避取消（通过一个可配置的窗口）。
+    -   如果 `isStaminaExhausted` 为真，则禁止任何消耗耐力的操作。
+-   **优势**: 实现简单，易于调试，与 `CombatBus` 事件驱动模型完美契合。缺点是无法处理复杂连招（M2 再说）。
+
+### 3. 交付清单
+
+作为 `GameDirectorAgent`，我的核心交付物是 **`GameExperienceGoal.md`**，它将作为所有设计和开发工作的北极星。
+
+**交付物 1: `/doc/design/GameExperienceGoal.md`**
+
+```markdown
+# M1.5 玩家体验目标 (Game Experience Goals)
+
+**生效范围**: 本文件定义了 M1.5 原型阶段所有开发工作的玩家体验目标。所有设计、代码、资产和测试必须以此为准。
+
+## 1. 核心情感目标
+
+玩家在 M1.5 原型中的核心情感应当是 **“有能力感的挑战”**。玩家感到自己掌控着角色，但必须谨慎管理资源（耐力）才能取胜。
+
+## 2. 核心交互流程
+
+1. **进入状态**: 玩家按下 Start，出现第三人称视角，一个灰色 Cube 站在一个开阔的圆形竞技场中间，对面有一个红色 Cube (木桩)。
+2. **探索控制**: 玩家移动左摇杆，Cube 平稳地沿着摄像机方向移动。右摇杆控制摄像机旋转。
+3. **初次遭遇**: 玩家按下攻击键 (RB/R1)，Cube 执行一个简短的前摇动画 (向左转身)，然后正面撞击木桩。木桩轻微闪烁白色。
+4. **资源管理**: 玩家注意到耐力条 (通过一个简单的 ResourceBar Debug 文本或一个已禁用的 UI 组件，但**M1.5 不要求 UI**) 减少了一点。他们等待耐力回复。
+5. **应对威胁**: 玩家按下闪避键 (Circle/B)，Cube 向前翻滚一小段距离，可以穿过木桩。
+6. **失败与学习**:
+    - **情景 A**: 玩家在耐力为 5 时尝试攻击。攻击失败，Cube 发出一声沉闷的碰撞声或一个红色 X 粒子。
+    - **情景 B**: 玩家连续攻击 3 次，耐力耗尽。木桩变红，Cube 进入缓慢复活状态。
+7. **完成循环**: 玩家通过不断攻击，成功将木桩“摧毁”（木桩变为透明或消失，类似于原 `Target_Stake` 的行为）。场景重置或提示胜利。
+
+## 3. 具体的体验指标
+
+| 指标 | 目标值 | 验证方法 |
+| :--- | :--- | :--- |
+| 从按下攻击键到命中反馈的延迟 | < 150ms | 通过 `TelemetryAgent` 的日志记录 |
+| 闪避的无敌帧感受 | 0.2-0.4秒 | QA 内部手动测试，感觉“合理” |
+| 耐力耗尽时的惩罚感 | 明显 | QA 测试，确认玩家在耐力为0时无法操作 |
+| 目标被摧毁的满足感 | 有 | 视觉反馈 (消失/透明) + 简单地裂开效果 |
+| 每次攻击的决策成本 | 明显 | 玩家必须等待耐力回复才能再次操作 |
+
+## 4. 明确的排除项 (不会影响体验)
+
+- 没有 UI 血条/耐力条 (体验目标：完全依赖角色行为和反馈来传达信息)
+- 没有连招系统
+- 没有敌人 AI
+- 没有死亡/重生系统 (目标是一击必杀，然后重置)
+```
+
+**交付物 2: 针对 `core_loop` 模块的详细扩展需求文档 (作为输入给 `GameplayDesignerAgent` 和 `SystemDesignerAgent`)**
+
+此文档不会独立输出，而是以 `GameExperienceGoal.md` 中的详细描述为准。我将与 `GameplayDesignerAgent` 一起工作，确保他们理解核心循环的需求。
+
+**交付物 3: 最终验收时的确认**
+
+在 M1.5.2 阶段，我将与 QA 一起执行上述体验指标的验证。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayDesignerAgent** | **高 (阻塞)** | 必须由其定义 `SoulsCharacterController`、`StaminaComponent` 和 `ComboAttackComponent` 的详细输入输出逻辑。没有他的设计，代码无法实现。 |
+| **SystemDesignerAgent** | **高 (阻塞)** | 必须由其定义 `SoulsCombatBus` 的 EBus 契约、新增的 `SoulsPlayerData` 数据结构，并确保它们与既有 `CombatBus` 系统兼容。 |
+| **BalanceAgent** | **中** | 需要其提供数值定义。但在 M1.5.1 阶段，我可以使用占位数值 (如 100 耐力, 20 消耗/次)，待其输出后再更新。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 需要其实现所有 C++ 组件。 |
+| **LevelDesignerAgent** | **中** | 需要其创建 `Soulslike_Arena.prefab`。但此工作可以稍后进行，只要最终的场景文件在 M1.5.2 集成前就位。 |
+| **CreativeDirectorAgent** | **低** | 需要其批准“Cube vs Cube”的审美方向。 |
+
+**O3DE/MCP 能力**: **本轮不需要 MCP 操作**。我的所有交付物都是纯文本设计文档。如果我需要查看或修改 O3DE 场景文件来验证我的设计，那将是在 M1.5.2 阶段，我会标记为 `dry-run / needs approval`。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): “耐力管理”在无 UI 的情况下不可玩**。玩家可能无法直观地感知耐力值，导致挫败感。
+    -   **验证方式**: M1.5.2 阶段，由 QA 进行时长 15 分钟的试玩。如果玩家无法准确判断耐力值并做出合理决策，则证明此风险发生。
+    -   **缓解措施 (立即)**: 在 `GameExperienceGoal.md` 中明确要求：角色在执行消耗耐力的动作时，必须有一个清晰的、可感知的反馈（如一次沉重的喘息声，或一个屏幕边缘的红色闪烁）。同时，耐力耗尽时，角色的移动速度应显著降低，以提供持续的负面反馈。
+
+-   **风险2 (低): 闪避实现为“无碰撞 + 无敌帧”可能太强，导致玩家无脑闪避**。
+    -   **验证方式**: QA 测试，看玩家是否倾向于用闪避来代替走位。
+    -   **缓解措施**: 依赖 `BalanceAgent` 的数据。如果闪避的耐力消耗太高，玩家无法频繁使用；如果无敌帧太短，玩家无法依赖。此风险由平衡性负责，而非设计缺陷。
+
+-   **风险3 (低): 核心体验文档被误解**。
+    -   **验证方式**: 在 M1.5.1 开始前，与 `GameplayDesignerAgent` 及 `SystemDesignerAgent` 进行一次简短会议，共同审阅 `GameExperienceGoal.md`。
+    -   **缓解措施**: 文档本身就是缓解措施。明确、无歧义的文字描述。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/design/GameExperienceGoal.md`。
+    2.  **等待输入**: 等待 **GameplayDesignerAgent** 和 **SystemDesignerAgent** 开始工作。我将与他们同步，确保其设计符合我的体验目标。
+    3.  **启动下游**: 将我的 `GameExperienceGoal.md` 通知给 **ProducerAgent**、**GameplayDesignerAgent**、**SystemDesignerAgent** 和 **CreativeDirectorAgent**。让他们在制定更详细的模块级规范时以此为参考。
+    4.  **初始执行**: 在 M1.5.1 的 `SystemBusContract.md` 设计评审中，我作为关键利益相关者参与。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。
+
+---
+
+**GameDirectorAgent 本轮输出结束。** 我已为 M1.5 原型定义了清晰、与既有系统兼容的玩家体验目标。我的设计完全基于“第三人称 Soulslike”的假设，并已明确了所有依赖和风险。等待下一轮的设计工作启动。
+## 2026-04-29T02:02:22.490167+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，GameDirectorAgent 已启动。我已收到上游 ProducerAgent 的初始拆分和动态模块计划，现在基于我的职责，针对 M1.x 阶段（core_loop + level_world）的输出进行定义。
+
+---
+
+## 1. 我理解的目标
+
+我的核心职责是确保 M1.x 阶段产出的原型**在体验层面对齐“第三人称Soulslike”的核心目标**。具体来说：
+
+- **目标 1 (核心循环验收)**: 验证玩家使用默认 Cube 进行的移动、攻击、闪避、耐力管理这四组操作，是否共同构成了一个**有紧张感、有资源管理深度**的最小循环。这不是功能测试（那是QA的职责），而是体验测试：攻击和闪避是否感觉有重量？耐力耗尽是否带来了惩罚性压力？
+- **目标 2 (场景对齐)**: 验证 `M1.5_TrainingGround` 平面场景是否在视觉和布局上支持了“校准穹顶”叙事框架（即，这是一个被剥离了一切装饰的纯粹交互界面）。
+- **目标 3 (基线定义)**: 产出一个清晰的“可接受最低体验”文档，作为后续 M2.x 阶段（武器、敌人等）的体验基准。
+
+## 2. 当前需求如何兼容已有系统
+
+**结论: 完全兼容，无冲突。**
+
+我已审查了项目记忆和 ProducerAgent 的拆分。所有 M1.x 系统（`SoulsCharacterController`, `StaminaComponent`, `ComboAttackComponent`）的设计初衷就是服务于这个“最小可玩原型”。
+
+- **道具和背包 (Inventory/Items)**: M1.x 阶段**不涉及**。我的验收范围不包含任何物品获取或使用。因此，与 `inventory_items` 模块的 EBus 契约无交集。
+- **交互 (Interaction)**: M1.x 阶段只有攻击击中 `Target_Stake` 这一种交互方式。这是通过 `OnCollide` 事件直接触发的，**不涉及**任何 `InteractBus` 或 `PlayerInteractComponent`。这与项目记忆中的“无复杂AI”目标一致。
+- **数据 (SoulsPlayerData)**: M1.x 阶段只使用 `SoulsPlayerData` 结构体的一个最小子集：
+    - `currentStamina`, `maxStamina` (耐力值)
+    - `currentHP`, `maxHP` (生命值 - 可能仅有受击减血逻辑)
+    - `attackState`, `evadeState` (状态标志位)
+    这些数据完全由 `GameplayProgrammerAgent` 的 C++ 组件内部管理，**不通过 `SoulsPlayerDataBus` 暴露给外部模块**（因为 M1.x 没有 UI 或其他模块需要读取）。这与项目记忆中的“M1.5 无 UI”完全一致。
+- **EBus 契约**: 我的验收工作将引用 `SystemDesignerAgent` 即将输出的 `SoulsCombatBus` 定义。例如，我会确认 `OnAttackHit` 事件应发送给一个全局处理者（用于触发屏幕反馈），而不是发送给特定目标。这与 M1.2 阶段 `ScriptingAgent` 的反馈逻辑兼容。
+
+**兼容性检查**: 我唯一需要确认的点是，`SoulsCombatBus` 事件是否也计划在 `-BatchMode` (无头模式) 下触发。如果 `AutomationTestAgent` 需要在无头模式下运行测试，则游戏循环必须不依赖渲染线程。这与项目记忆中的风险 H2 直接相关。**这是一个阻塞项吗？不是。** 我已经在“风险”部分提出了替代方案（手动射线检测兜底），因此我可以保守假设 `OnCollide` 在 PIE 模式下工作正常，并将无头模式问题作为已知风险记录。
+
+## 3. 交付清单
+
+我的交付物是纯文本验收文档，不涉及任何代码、场景或资产修改。
+
+1.  **`/doc/game_director/M1_Experience_Goals.md`**
+    - **内容**: 为 M1.x 原型定义的、具体的、可测量的玩家体验目标。这些目标将作为后续所有 Agent 的北极星。
+    - **关键条目示例**:
+        - **E1. 移动反馈**: 玩家 Cube 从静止到全速移动的加速时间应小于 0.2 秒，感觉灵敏而非漂浮。
+        - **E2. 攻击重量**: 攻击键按下到攻击判定位出现的延迟应在 0.1 ~ 0.15 秒之间，以模拟武器挥动的“起手帧”重量感。
+        - **E3. 惩罚压力**: 当耐力值低于 20% 时，耐力回复的延迟（`staminaRegenDelay`）应从不攻击/闪避后的 1 秒增加到 3 秒，以惩罚资源滥用的玩家。
+        - **E4. 闪避无敌**: 闪避无敌帧的持续时间应精确为 0.3 秒 (±0.05 秒)，使玩家有明确且可感知的“躲避窗口”。
+        - **E5. 场景纯净**: `M1.5_TrainingGround` 场景不应包含任何装饰性元素（如照明道具、粒子效果），以确保“校准穹顶”的叙事纯净感。
+
+2.  **`/doc/game_director/M1_Acceptance_Criteria.md`**
+    - **内容**: 针对 M1.x 每个里程碑 (M1.0, M1.1, M1.2) 的明确通过/失败标准。
+    - **关键条目示例**:
+        - **M1.0 验收**: `GameplayProgrammerAgent` 提交流出；必须包含 `StaminaComponent` 的 `Activate()/Deactivate()` 骨架和 EBus 事件 `OnStaminaChanged` 的声明。
+        - **M1.1 验收**: 在 PIE 模式下，按下空格键必须观察到 Cube 移动，且耐力值在 `DebugText` 中正确减少。
+        - **M1.2 验收**: 当 `Target_Stake` 被击中时，屏幕必须出现可观察到的闪红（通过 `ScriptingAgent` 或 C++ 实现）。所有 M1.x 周期结束。
+        - **拒绝条件**: 如果 `OnCollide` 事件在 PIE 模式下完全不触发（即使手动射线检测兜底也无法工作），则 M1.1 阶段**不得标记为完成**。
+
+3.  **`/doc/game_director/M1_Scope_Corrections.md` (最终版本)**
+    - **内容**: 当 QA、PerformanceAgent 或 AutomationTestAgent 报告问题时，我的反应文档。例如，如果耐力消耗过快导致玩家无法完成一次攻击后立即闪避（即“攻击后摇”不可中断），我会提出修改 `staminaRegenDelay` 或攻击动画持续时间。**此文档在 M1.2 结束时更新。**
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 没有其实作的 `SoulsCharacterController` 和 `StaminaComponent`，我无法进行任何体验验收。我需要等待其代码提交并编译通过后，才能运行 PIE 模式。 |
+| **SystemDesignerAgent** | **高 (阻塞)** | 我需要其输出的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的最终接口定义，来确认我的体验目标（如 `OnStaminaChanged` 事件）是否与代码实现匹配。 |
+| **LevelDesignerAgent** | **中** | 我需要其创建的 `M1.5_TrainingGround` 场景，并在其中布置 `Player_Cube` 和 `Target_Stake`。这是我在 PIE 模式下测试的前提。 |
+| **EngineIntegrationAgent** | **低** | 其确保的编译成功，是我能运行任何内容的前提。 |
+| **TechnicalDirectorAgent** | **低** | 其审批的架构方案（如纯 C++ 实现）是我确认体验目标可实现的基础。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有工作都是纯文本文档。我不需要操作 Editor 或文件系统。 |
+
+## 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): GameplayProgrammerAgent 实现的耐力消耗/回复数值与我定义的体验目标 (E3) 严重不符**。
+    -   **验证方式**: 在 M1.1 代码提交后，我手动在 PIE 模式下运行，进行“连续攻击三次后闪避”的操作。如果耐力无法支持两次操作，或回复太慢，则标记为体验不达标。
+    -   **缓解措施**: 我将在 M1.2 阶段初期与 `BalanceAgent` 协作，通过调整 `staminaRegenDelay` 和 `dodgeCost` 等数值，而非修改代码逻辑，来达到体验目标。这是一个“微调”而非“重构”问题。
+
+-   **风险2 (中): 场景布局 (Player_Cube 和 Target_Stake 的距离) 导致攻击判定无法命中**。
+    -   **验证方式**: 在 M1.1 集成后，手动进行攻击测试。如果 `OnCollide` 事件从未触发，则问题可能是距离或碰撞体设置。
+    -   **缓解措施**: 这不是我直接修复的问题。我将通知 `LevelDesignerAgent` 和 `GameplayProgrammerAgent`。降级方案是：我将要求 `GameplayProgrammerAgent` 在 `ComboAttackComponent` 中添加一个调试选项，使其在按下攻击键时，在玩家前方 2 米处生成一个白色的、临时的攻击判定位 Cube（与 Target_Stake 位置无关），以隔离问题是出在碰撞检测还是攻击判定位生成逻辑上。
+
+-   **风险3 (低): 闪避无敌帧 (0.3秒) 与攻击的“起手帧” (0.2秒) 重叠，导致玩家可以“无敌拼刀”**。
+    -   **验证方式**: 在 M1.2 集成后，手动执行操作：闪避 -> 立即攻击。如果闪避无敌帧覆盖了整个攻击起手帧，则这是一个需要调整的设计问题。
+    -   **缓解措施**: 这是设计问题，不是 bug。我将在 `M1_Experience_Goals.md` 中更新，要求“闪避无敌帧结束时间”必须在“攻击起手帧开始时间”之前至少 0.05 秒，以防止“无敌拼刀”。我会将此事通知 `GameplayDesignerAgent` 和 `CombatDesignerAgent`。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 在收到 `SystemDesignerAgent` 的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 接口定义后，**输出 `/doc/game_director/M1_Experience_Goals.md`**。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 提交代码，并等待 **LevelDesignerAgent** 完成场景布局。
+    3.  **启动下游**: 将我的 `M1_Experience_Goals.md` 通知给 **GameplayProgrammerAgent** 和 **BalancerAgent**，让他们提前了解我的体验验收标准，以便在编码和数值调整时参考。
+    4.  **初始执行**: 在我收到可运行的原型后（M1.1 或 M1.2），我将手动进行至少 15 分钟的 Demo 测试，验证所有体验目标。
+
+## 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+---
+
+**GameDirectorAgent 本轮输出结束。** 我已为 M1.x 阶段定义了基于项目记忆和上游拆分的体验目标、验收标准和风险。我的工作不阻塞任何现有 Agent，且完全在纯文本领域内。等待 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的交付物就绪后，我将产出具体的体验验收文档。

@@ -463,3 +463,790 @@ enum class MovementState : AZ::u8
 3.  **确认Q3 (阻塞级): 使用背包道具是否会与攻击共用按键？**
     -   **保守假设**: 我假设使用道具使用独立的按键（例如 'Q' 键），不会与攻击键（鼠标左键）冲突。这避免了复杂的状态机。
     -   **需要确认**: 请 **GameplayDesignerAgent** 确认输入映射，确保在 `PlayerControllerComponent` 的输入处理中加入 `UseItem` 动作的绑定。
+## 2026-04-28T13:58:35.912269+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，SystemDesignerAgent 收到。作为系统设计师，我将基于 ProducerAgent 的初始拆解、GameDirectorAgent 的核心玩法定义以及既有项目记忆，定义 M1 原型所需的系统数据结构和 EBus 契约。
+
+---
+
+## SystemDesignerAgent 交付物
+
+### 1. 理解的目标
+
+根据 ProducerAgent 和 GameDirectorAgent 的输入，我的目标是：
+- **简化并定义 M1 所需的 EBus 契约**：主要为 `CombatBus`，用于玩家攻击、命中反馈以及攻击冷却/硬直控制。由于 M1 只有一个目标和简单的攻击逻辑，契约需要极度精简。
+- **定义 M1 原型的核心数据模型**：这包括玩家状态、攻击数据以及目标的状态数据。所有数据模型必须与 O3DE 的 Component 架构兼容，并且不引入任何 `inventory_items` 或 `quest_progress` 相关结构（因为 M1 不使用这些系统）。
+- **确保与既有项目记忆的兼容性**：所有命名（如 `Player_Cube`, `Target_Stake`）和组件使用方式（`PhysX Character Controller`, `PhysX Collider`）必须严格遵循已有规范。新定义的 EBus 或数据模型不得与既有记忆中的未来规划（如 M2 的 `inventory_items` 数据结构）产生命名或类型冲突。
+
+### 2. 当前需求如何兼容已有系统
+
+**核心兼容点：**
+- **道具 (Inventory/Items) 和背包系统**：M1 原型不涉及任何道具或背包功能。因此，我将 **明确声明 `inventory_items` 模块的所有数据结构和 EBus 在 M1 阶段不可用**。`CombatBus` 中不包含任何与物品或消耗品相关的参数。
+- **交互系统**：M1 不存在通用交互（如拾取、对话）。玩家与 `Target_Stake` 的交互完全通过 `CombatBus::Attack` 触发，不涉及单独的 `InteractionBus`。
+- **数据模型**：
+    - **玩家数据**：保留既有 `Player_Cube` 的 `PhysX Character Controller` 相关数据（移动速度、跳跃力等），这些已由 `GameplayProgrammerAgent` 在 `PlayerControllerComponent` 中管理。我将新增一个 **`AttackState`** 枚举（`Idle`, `Attacking`, `Cooldown`）供 `AttackComponent` 使用。
+    - **目标数据**：`Target_Stake` 保留既有 `PhysX Collider` 和 `Mesh`。为了实现受击反馈，我将在目标上新增一个 **`TargetState`** 组件，包含一个 `hit_color_timer`（用于控制颜色闪烁的持续时间）和 `is_hit` 标志。该组件不涉及血量或伤害数值。
+- **EBus 契约**：我将基于 `core_loop` 模块设计 `CombatBus`。其事件和函数签名如下：
+
+```yaml
+# CombatBus (M1 Version)
+# 优先级：高于 PhysX Character Controller 的移动输入，低于系统 Tick。
+# 函数：
+Attack: 
+  parameter: EntityId sourceEntityId   # 攻击者实体ID
+  description: 由 PlayerControllerComponent 在鼠标左键按下时调用。如果 PlayerController 处于 Idle 状态，则触发攻击状态机切换。
+# 事件：
+OnAttackHit:
+  parameter: 
+    EntityId targetEntityId   # 被击中的目标实体ID
+    float    damage           # 固定为 1.0，但预留为浮点型以便 M2 扩展。
+  description: 当 AttackComponent 的 Overlap 检测命中目标时广播。目标实体上的 TargetState 组件监听此事件并触发颜色闪烁。
+OnAttackComplete:
+  parameter: EntityId sourceEntityId   # 攻击者实体ID
+  description: 当攻击硬直（0.3s）结束时广播。PlayerControllerComponent 监听此事件，将自身状态从 `Attacking` 切换回 `Idle`。
+```
+
+### 3. 具体交付清单
+
+我的交付物是两份核心系统设计文档：
+
+| 交付物 | 文件名 | 路径 | 内容 |
+| :--- | :--- | :--- | :--- |
+| **EBus 契约定义** | `SystemBusContract.md` | `/doc/system_design/SystemBusContract.md` | 明确定义 `CombatBus` 的函数、事件、参数类型和触发条件。包含与 `GameDirectorAgent` 和 `CombatDesignerAgent` 协调的攻击硬直和冷却数值。 |
+| **数据结构定义** | `DataModelMapping.md` | `/doc/system_design/DataModelMapping.md` | 定义 `AttackState` 枚举、`TargetState` 组件的属性，以及这些数据如何映射到 O3DE 反射系统（`AZ_TYPE_INFO` 和组件属性）。确保与既有的 `progression_economy` 等未来模块不冲突。 |
+
+#### 交付物 1: `/doc/system_design/SystemBusContract.md` (节选)
+
+```markdown
+# System Bus Contract - XXProject M1 Prototype
+
+## 1. 总览
+本文件定义 M1 原型中 `CombatBus` 的 EBus 契约。所有 C++ 组件应基于此契约实现。
+
+## 2. 核心 EBus: CombatBus
+
+### 2.1. CombatBus (Addressable by EntityId)
+- **地址**:  `CombatBus` 的地址是攻击者实体的 EntityId。这使得每个玩家（或未来的 AI 敌人）拥有独立的攻击状态机。
+- **实现者**: `AttackComponent` (将由 `GameplayProgrammerAgent` 编写)。
+
+#### 函数
+
+##### `Attack(EntityId sourceEntityId)`
+- **返回值**: `void`
+- **描述**: 由 `PlayerControllerComponent` 在鼠标左键按下时调用。如果 `AttackComponent` 当前处于 `Idle` 状态，则将其状态机切换至 `Attacking`。
+- **调用条件**:
+    1.  `PlayerControllerComponent` 必须处于 `Idle` 状态（既非 `Attacking` 也未处于 `Cooldown` 中）。
+    2.  攻击冷却时间 (0.5s) 必须已过。
+- **行为**:
+    1.  触发 `OnAttackStart` 事件（如果未来需要）。
+    2.  开始 0.3s 硬直计时器（在 `OnTick` 中倒计时）。
+    3.  在硬直开始时，执行一次 **盒子 Overlap 检测**（位于角色前方 2m，尺寸 1.5m x 0.8m x 1.5m），仅检测层级为 `Target` 的碰撞体。
+    4.  如果 Overlap 命中 `Target_Stake`，则广播 `OnAttackHit` 事件。
+    5.  0.3s 硬直结束后，广播 `OnAttackComplete` 事件。
+
+#### 事件
+
+##### `OnAttackHit(const CombatAttackHitEvent& event)`
+- **参数**: `CombatAttackHitEvent` 结构体：
+    - `EntityId m_targetId`  : 被击中的目标实体ID。
+- **监听者**: `TargetStateComponent` (目标实体上的组件)。
+- **触发时机**: 当 `Attack()` 中的 Overlap 检测命中目标时。
+
+##### `OnAttackComplete(const CombatAttackCompleteEvent& event)`
+- **参数**: `CombatAttackCompleteEvent` 结构体：
+    - `EntityId m_sourceEntityId` : 攻击者实体ID。
+- **监听者**: `PlayerControllerComponent`。
+- **触发时机**: 当攻击硬直计时器归零时。
+
+### 3. 与既有项目的兼容性声明
+- **`CombatBus` 仅用于 M1 原型。**
+- **所有 `inventory_items`、`quest_progress` 相关的 EBus 在 M1 阶段不存在。**
+- **未来（M2+）的 `CombatBus` 将会扩展以支持连招、武器和伤害数值。**
+```
+
+#### 交付物 2: `/doc/system_design/DataModelMapping.md` (节选)
+
+```markdown
+# Data Model Mapping - XXProject M1 Prototype
+
+## 1. 总览
+本文件定义 M1 原型中核心游戏对象（玩家、目标）的 O3DE 组件数据模型。
+
+## 2. 玩家数据模型 (Player_Cube)
+
+**主组件**: `PlayerControllerComponent`
+- **属性**:
+    - `MoveSpeed` (float, 默认 5.0): WASD 移动速度。
+    - `RotationSpeed` (float, 默认 90.0): 视角旋转速度（度/秒）。
+
+**新增子组件**: `AttackComponent`
+- **属性**:
+    - `AttackCooldown` (float, 默认 0.5): 攻击之间的最小间隔（秒）。
+    - `StunDuration` (float, 默认 0.3): 攻击硬直持续时间（秒）。
+    - `OverlapBoxSize` (Vector3, 默认 1.5, 0.8, 1.5): 攻击检测盒子的尺寸。
+    - `OverlapDistance` (float, 默认 2.0): 攻击检测盒子距玩家中心的距离。
+- **内部状态 (非反射属性)**:
+    - `m_currentState` (enum `AttackState`):
+        - `Idle`: 可以攻击。
+        - `Attacking`: 正在硬直中。
+        - `Cooldown`: 攻击冷却中（硬直结束后立即进入此状态，持续 `AttackCooldown - StunDuration` 秒）。
+
+## 3. 目标数据模型 (Target_Stake)
+
+**主组件**: `TargetStateComponent`
+- **属性**:
+    - `ColorChangeDuration` (float, 默认 0.2): 受击后颜色闪烁的持续时间（秒）。
+    - `HitColor` (Color, 默认 Red): 受击时闪烁的颜色。
+    - `DefaultColor` (Color, 默认 LightGray): 目标默认颜色。
+- **内部状态**:
+    - `m_isHit` (bool): 是否处于“受击”状态。
+    - `m_hitTimer` (float): 受击剩余计时。
+
+## 4. 与既有系统兼容性
+- **`inventory_items` 数据结构**: 不在 M1 范围内。本文件不定义任何与道具、背包、武器相关的字段。
+- **`stats_balance` 模块**: 本文件定义的 `AttackComponent` 的数值（冷却、硬直）将作为 `CombatDesignerAgent` 和 `BalanceAgent` 的输入，最终可能迁移到数据驱动的配置文件中。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **高 (已满足)** | 我产出的 `SystemBusContract.md` 和 `DataModelMapping.md` 直接响应了其 `CoreLoopSpec.md` 中的攻击和反馈设计。无需额外确认。 |
+| **CombatDesignerAgent** | **高 (阻塞)** | 需要其确认我定义的 `AttackCooldown` (0.5s) 和 `StunDuration` (0.3s) 数值是否符合预期的手感和平衡性。如果其有调整，我需更新 `DataModelMapping.md`。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 我产出的 EBus 契约和数据模型是其编写 `AttackComponent`、`TargetStateComponent` 和更新 `PlayerControllerComponent` 的直接技术规范。其必须严格遵循此契约。 |
+| **EngineIntegrationAgent** | **中** | 需要其确认我使用的 O3DE 数据类型（如 `Vector3`, `Color`, `EntityId`）在反射系统中可用，并且 `OnAttackHit` 事件的结构体能被 `AZStd::any` 正确序列化（如果未来需要脚本化）。 |
+| **TechnicalDirectorAgent** | **低** | 需要其确认我的 `CombatBus` 是单播 (AddressableByEntityId) 还是广播 (Broadcast)。基于攻击功能（每个玩家独立），单播是正确选择。我需要其最终的审计。 |
+
+**O3DE/MCP 能力**:
+- **本轮不需要 MCP 操作**。我的交付物 `SystemBusContract.md` 和 `DataModelMapping.md` 都是纯文本设计文档。它们将在 `GameplayProgrammerAgent` 开始编写代码时作为输入。
+
+### 5. 风险、验证方式、下一步执行建议
+
+- **风险1 (高): `CombatBus::Attack` 的 Overlap 检测与 `PhysX Character Controller` 的碰撞体产生意外交互（如检测到自身或穿透地板）**。
+    - **验证方式**: 在 M1.2 代码交付后，由 `QAAgent` 执行手动测试：站在目标旁边但不对准、站在目标前 3m（超出攻击范围）、站在场地边缘攻击。记录每次测试是否只精确命中 `Target_Stake`。
+    - **缓解措施**: 在 `SystemBusContract.md` 中明确要求 `GameplayProgrammerAgent` 在 Overlap 检测时 **过滤掉攻击者自身的碰撞体**（通过 `entityId` 进行比较），并且 **只检测 `Target` 碰撞层**（这需要 `EditorToolsAgent` 在创建 `Target_Stake` Prefab 时为其碰撞体分配 `Target` 层）。
+
+- **风险2 (中): `TargetStateComponent` 的颜色闪烁在性能分析中消耗了不成比例的 GPU 资源（尽管 Draw Calls 很低）**。
+    - **验证方式**: M1.3 验收时，由 `PerformanceAgent` 在 Profiler 中检查 `GPU Frame Time`。如果频繁的颜色闪烁（每次攻击一次）导致 GPU 时间显著增加（超过 0.5ms），则需要优化。
+    - **缓解措施**: 在 `DataModelMapping.md` 中建议 `TargetStateComponent` 使用简单的材质属性覆盖（`SetFloat3`）而非完整的材质替换，以减少 GPU 开销。这由 `GameplayProgrammerAgent` 实现。
+
+- **风险3 (低): `CombatBus` 的事件参数结构体（`CombatAttackHitEvent`）在向其他 Agent 传递时，可能因为 `EntityId` 的序列化问题导致无法跨 DLL 边界使用**。
+    - **验证方式**: 在 `EngineIntegrationAgent` 检查 `Codegen` 生成的反射代码时，确认 `CombatAttackHitEvent` 结构体被正确标记为 `AZ_TYPE_INFO` 并且包含在 `SerializeContext` 中。
+    - **缓解措施**: 要求 `EngineIntegrationAgent` 添加注释确认该结构体已在 Gem 的 `Serialization` 上下文中注册。
+
+- **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/system_design/SystemBusContract.md` 和 `/doc/system_design/DataModelMapping.md` 的初始版本。
+    2.  **等待输入**: 等待 **CombatDesignerAgent** 确认攻击数值，以及 **GameplayProgrammerAgent** 开始实现。
+    3.  **启动下游**: 将本输出通知 **GameplayProgrammerAgent**（使其开始编码）、**CombatDesignerAgent**（使其确认数值）、**EditorToolsAgent**（提醒其为 `Target_Stake` 设置碰撞层）。
+    4.  **初始执行**: 当 `GameplayProgrammerAgent` 开始实现后，我无需参与。我只需在 M1.2 验收时确认 `CombatBus` 的实现是否与我的契约一致。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。如果我在未来步骤中需要修改 O3DE 项目配置（如修改 `*.assetinfo` 文件以定义碰撞层），我会标记为 `dry-run / needs approval`。
+
+---
+
+**SystemDesignerAgent 本轮输出结束。** 我已经定义好了 M1 原型的 EBus 契约和核心数据模型。所有设计均严格兼容既有项目记忆，避免了与未来 `inventory_items` 或 `quest_progress` 模块的冲突。等待 CombatDesignerAgent 和 GameplayProgrammerAgent 的响应。
+## 2026-04-28T14:34:34.215083+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，SystemDesignerAgent 已就位。我已完整理解上游 ProducerAgent 的拆分、项目长期记忆，以及当前 M1 原型“第三人称魂like单机动作游戏”的上下文。
+
+我的定位是：设计游戏系统层面的数据结构、EBus 契约、模块间依赖关系，确保所有系统（核心循环、数值、交互、未来模块）在数据层面无缝协同。
+
+---
+
+## 1. 我理解的目标
+
+- **M1 核心**：为“可玩的核心循环”设计系统契约和数据模型。具体来说，我必须产出 `SystemBusContract.md` 和 `StatsBalanceSpec.md`（系统设计部分），明确以下内容的 EBus 接口和数据结构：
+  - `Player_Cube` 的移动、攻击、闪避（假设包含）的行为触发与状态广播。
+  - `Target_Stake` 的健康值（`Health`）和受击反馈。
+  - **耐力系统**（Stamina）的消耗、恢复、锁定（低耐力不允许攻击/闪避）。
+  - **攻击冷却**（`AttackCooldown`）的计时与锁定。
+  - 未来模块（M2/M3/M4）的 EBus 扩展预留点，确保新增模块不破坏 M1 契约。
+- **非目标**：M1 阶段我不设计道具、背包、武器、UI HUD、叙事、AI 等系统。这些属于 M2/M3/M4，但我会在契约中预留扩展位。
+
+## 2. 当前需求如何兼容已有系统
+
+### 2.1 与项目长期记忆的兼容性
+
+- **无冲突**：项目长期记忆中的所有数据结构（如 `CombatBus::OnAttackHit`、`Auto-exposed` 材质参数）、命名规范（`Player_Cube`, `Target_Stake`）、模块规划（`core_loop`, `stats_balance` 属于 M1）、EBus 契约草案（`UIBus` 为 M3 预留，`NarrativeBus` 为 M4 预留，M1 不使用）都直接沿用。
+- **兼容方式**：我定义的 `CombatBus`（攻击命中事件）和 `PlayerStateBus`（玩家状态广播）将与 `BalanceAgent` 的数值、`GameplayProgrammerAgent` 的 C++ 实现、`AutomationTestAgent` 的测试框架对齐。
+
+### 2.2 与道具、背包、交互、数据和 EBus 契约的兼容
+
+- **当前（M1）**：不涉及道具、背包、交互系统。所有设计围绕实体交互（玩家 → 目标）和状态管理（耐力、攻击冷却）展开。
+- **未来（M2/M3/M4）**：我将在 `CombatBus` 和 `PlayerStateBus` 中预留事件槽位（如 `OnItemUsed`, `OnWeaponEquipped`, `OnQuestProgress`），但这些事件在 M1 阶段**不绑定任何处理函数**。新增的模块只需监听或广播这些预留事件，即可实现扩展，而不需要修改 M1 的 EBus 结构。
+- **数据模型**：M1 的所有状态（`Health`, `Stamina`, `AttackCooldown`, `DodgeCooldown`）都是基础数值型，存储在独立的 C++ 组件（`PlayerStateComponent`, `EnemyStateComponent`）中。这些组件的数据字段是**原子级别**的，未来道具/武器模块可以安全地**读取**这些字段（例如武器攻击消耗读取 `m_stamina`），但修改必须通过 EBus 事件进行，以防止竞态条件。
+
+## 3. 你要交付的具体清单
+
+**交付物路径**: `/doc/system/SystemBusContract.md` (M1 最终版)
+
+**交付物内容概要** (以下为文件的核心内容，我将以结构化方式呈现)：
+
+```markdown
+# System Bus Contract - M1 (The Endless Arena)
+
+## 1. 概述
+本文档定义了 M1 原型（核心攻击循环 + 耐力管理）所有 EBus 事件、数据结构以及模块间交互契约。所有 C++ 代码实现、自动化测试、未来模块扩展都必须遵循本文档。
+
+## 2. EBus 定义
+
+### 2.1 `CombatBus` - 战斗/攻击模块
+- **接口类型**: `EBus`
+- **归属模块**: `core_loop`, `combat_skills` (M1 仅使用 `core_loop` 部分)
+- **事件**:
+  - `Attack(float attackPower, float staminaCost)`:
+    - **描述**: 玩家实体发起一次攻击。
+    - **发送者**: `PlayerControllerComponent` (当玩家按下攻击键时)。
+    - **接收者**: 无（M1 中攻击动作由 `AttackComponent` 直接触发物理检测，不通过 EBus 通知目标）。
+    - **参数**:
+      - `attackPower`: 攻击力（M1 固定为 10，由 `BalanceAgent` 定义）。
+      - `staminaCost`: 耐力消耗（M1 固定为 20）。
+    - **返回值**: `bool` (是否成功发起攻击，取决于耐力是否足够 / 攻击是否在冷却中)。
+  - `OnAttackHit(EntityId targetId, float damage)`:
+    - **描述**: 攻击命中一个目标。这是一个 **广播事件**，用于通知 UI、VFX、叙事、测试等模块。
+    - **发送者**: `AttackComponent` (当 `PhysX Overlap` 检测成功后)。
+    - **接收者**:
+      - `Target_Stake` 上的 `EnemyStateComponent` (用于扣血)。
+      - `VFXAgent` / `AudioAgent` (未来 M1.2 使用，用于触发反馈)。
+      - `AutomationTestAgent` (用于测试验证)。
+      - `NarrativeAgent` (M4 预留，例如监听攻击次数)。
+    - **参数**:
+      - `targetId`: 被击中实体的 ID。
+      - `damage`: 实际造成的伤害（M1 固定为 10）。
+  - `OnTargetDefeated(EntityId targetId)`:
+    - **描述**: 目标生命值降至 0。
+    - **发送者**: `EnemyStateComponent` (当 `m_health <= 0` 时)。
+    - **接收者**:
+      - `Player_Cube` (M1 用于触发胜利/重置逻辑，但在 M1 原型中，目标不重生，所以此事件可忽略)。
+      - `NarrativeAgent` (M4 预留)。
+    - **参数**:
+      - `targetId`: 被击败实体的 ID。
+
+### 2.2 `PlayerStateBus` - 玩家状态模块
+- **接口类型**: `EBus`
+- **归属模块**: `core_loop`, `stats_balance`, `avatar_character` (M1 仅使用 `core_loop` 部分)
+- **事件**:
+  - `GetStamina()`:
+    - **返回值**: `float` (当前耐力值)。
+  - `GetMaxStamina()`:
+    - **返回值**: `float` (最大耐力值)。
+  - `OnStaminaChanged(float newStamina, float maxStamina)`:
+    - **描述**: 耐力值变更后的广播事件。
+    - **发送者**: `PlayerStateComponent` (当耐力被消耗或恢复时)。
+    - **接收者**: 
+      - `PlayerControllerComponent` (用于禁用攻击/闪避输入)。
+      - `UIAgent` (M3 预留，用于更新 HUD)。
+      - `AutomationTestAgent` (用于测试验证)。
+    - **参数**:
+      - `newStamina`: 新的耐力值。
+      - `maxStamina`: 最大耐力值。
+  - `IsAttackOnCooldown()`:
+    - **返回值**: `bool` (攻击是否在冷却中)。
+  - `IsDodgeOnCooldown()`:
+    - **返回值**: `bool` (闪避是否在冷却中)。 (假设包含闪避)
+  - `OnDodgeExecuted(float staminaCost)`:
+    - **描述**: 闪避成功执行后广播。
+    - **参数**:
+      - `staminaCost`: 此次闪避消耗的耐力（M1 假设为 20）。
+
+### 2.3 `EnemyStateBus` - 敌方/目标状态模块
+- **接口类型**: `EBus`
+- **归属模块**: `core_loop`, `enemy_ai` (M1 仅使用核心部分)
+- **事件**:
+  - `GetHealth()`:
+    - **返回值**: `float` (当前生命值)。
+  - `GetMaxHealth()`:
+    - **返回值**: `float` (最大生命值)。
+  - `TakeDamage(float damage)`:
+    - **描述**: 目标受到伤害。
+    - **参数**:
+      - `damage`: 受到的伤害值。
+    - **调用者**: `AttackComponent` (M1)。
+  - `OnHealthChanged(float newHealth, float maxHealth)`:
+    - **描述**: 生命值变更后广播。
+    - **发送者**: `EnemyStateComponent`。
+    - **接收者**: 
+      - `VFXAgent` (用于触发变色)。
+      - `UI/UXAgent` (M3 预留)。
+    - **参数**:
+      - `newHealth`: 新的生命值。
+      - `maxHealth`: 最大生命值。
+
+## 3. 数据模型定义
+
+### 3.1 `PlayerStateComponent` 数据
+```cpp
+class PlayerStateComponent : public Component {
+    float m_health = 100.0f;          // 玩家生命值 (M1 不消耗，仅预留)
+    float m_maxHealth = 100.0f;
+    float m_stamina = 100.0f;         // 当前耐力值
+    float m_maxStamina = 100.0f;
+    float m_staminaRegenRate = 20.0f; // 每秒恢复耐力 (BalanceAgent 给出精确值)
+    float m_staminaRegenDelay = 1.0f; // 消耗后多久开始恢复
+    float m_attackCooldown = 0.5f;    // 攻击冷却时间 (秒)
+    float m_dodgeCooldown = 0.3f;     // 闪避冷却时间 (秒) (假设包含)
+    float m_staminaCostAttack = 20.0f; // 攻击消耗耐力
+    float m_staminaCostDodge = 20.0f;  // 闪避消耗耐力 (假设)
+    bool m_isAttacking = false;       // 是否正在攻击 (用于锁定)
+    bool m_isDodging = false;         // 是否正在闪避 (用于锁定)
+    // 未来可扩展字段 (M2/M3/M4)
+    // float m_poise;                 // 韧性 (M2)
+    // float m_runSpeedMultiplier;    // 跑步速度 (M2)
+};
+```
+
+### 3.2 `EnemyStateComponent` 数据
+```cpp
+class EnemyStateComponent : public Component {
+    float m_health = 100.0f;          // 目标生命值 (M1: Target_Stake 使用此值)
+    float m_maxHealth = 100.0f;
+    // 未来可扩展字段 (M2/M3/M4)
+    // float m_poise;                 // 韧性 (M2)
+    // float m_armor;                 // 护甲 (M3)
+    // bool m_isStaggered;            // 是否被击倒 (M3)
+};
+```
+
+## 4. 模块间交互图 (文字)
+
+```mermaid
+graph TD
+    PlayerInput[Player Input] -->|Attack/Dodge 按键| PlayerControllerComponent
+    PlayerControllerComponent -->|检查 Stamina & Cooldown| PlayerStateComponent
+    PlayerStateComponent -->|广播 OnStaminaChanged| AllListeners[UI/VFX/Test/...]
+    PlayerControllerComponent -->|调用 CombatBus::Attack| AttackComponent
+    AttackComponent -->|Trigger PhysX Overlap| Physx[PhysX World]
+    Physx -->|Overlap Result| AttackComponent
+    AttackComponent -->|广播 OnAttackHit| EnemyStateComponent
+    EnemyStateComponent -->|调用 TakeDamage| EnemyStateComponent
+    EnemyStateComponent -->|广播 OnHealthChanged| AllListeners[VFX/UI/Test/...]
+    Physx -->|碰撞/位移| PlayerControllerComponent
+```
+
+## 5. EBus 扩展预留位 (M2+)
+- `ItemBus::OnItemUsed`: 预留，监听道具使用。
+- `WeaponBus::OnWeaponEquipped`: 预留，监听武器切换。
+- `QuestBus::OnQuestProgress`: 预留，监听任务进展。
+- `AIBus::OnDecision`: 预留，AI 行为决策广播。
+- **规则**: 在 M1 阶段，任何代码都**不能**绑定这些预留事件的处理函数。这些事件仅在对应的 M2+ 模块中被广播和监听。
+
+```
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent             | 依赖等级 | 原因                                                                                                                              |
+| :---------------- | :------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| **BalanceAgent**  | **高 (阻塞)** | 我需要其最终敲定 `Stamina` 消耗/恢复速度、攻击力、冷却时间等数值，才能将数值填入数据模型的默认值字段。如果数值未确定，我将在文档中使用占位符（如 `10.0f`），并标注 `// TODO: BalanceAgent to define`。 |
+| **GameplayProgrammerAgent** | **高**   | 我的 EBus 定义和数据模型是其实现 C++ 组件的基础。我必须确保事件签名与其 `AttackComponent`、`PlayerControllerComponent`、`EnemyStateComponent` 的实现完全一致。 |
+| **AutomationTestAgent** | **中**   | 我的 `CombatBus::OnAttackHit` 和 `PlayerStateBus::OnStaminaChanged` 事件是其 `TestComponent` 监听的关键信号。我需要确认事件 ID 和参数与其预期一致。 |
+| **TechnicalDirectorAgent** | **低**   | 我需要其确认 `CombatBus` 和 `PlayerStateBus` 的设计（特别是事件广播的性能特征）是否能在 Profile 构建中保持低开销。如果其不认可，我需要调整事件结构（例如，从广播改为点对点通知）。 |
+| **GameDirectorAgent** | **低**   | 其 `CoreLoopSpec.md` 中的设计输入（如攻击是否允许连击、闪避的无敌帧是否存在）将影响我 EBus 事件的粒度（例如是否需要额外的 `OnAttackStart` 事件）。但其基本设计已足够明确。 |
+
+**O3DE/MCP 能力**: 本轮**不需要任何 MCP 操作**。我的交付物是纯文本设计文档。
+
+## 5. 风险、验证方式、下一步执行建议
+
+### 风险1 (高): EBus 事件签名与 GameplayProgrammerAgent 的 C++ 实现不一致
+
+- **描述**: 我的 `OnAttackHit` 定义为 `OnAttackHit(EntityId targetId, float damage)`，而 GameplayProgrammerAgent 的 `AttackComponent` 代码中可能错误地使用了不同的签名（例如 `OnAttackHit(AZ::Vector3 hitLocation, float damage)`）。
+- **验证方式**: 在 M1.1 构建成功后，由 **AutomationTestAgent** 在其 `TestComponent` 中监听 `CombatBus::OnAttackHit`，并检查其接收到的参数类型与我的定义是否一致。如果测试失败，则说明签名不匹配。
+- **缓解措施**: 在 `SystemBusContract.md` 发布后，我直接通知 **GameplayProgrammerAgent**“请严格遵循本文档中的 EBus 签名”。在此文档头部添加签名一致性检查清单。如果 GameplayProgrammerAgent 认为需要修改签名，必须通过 `dry-run / needs approval` 提出提案，由我、BalanceAgent 和 AutomationTestAgent 共同审核。
+
+### 风险2 (中): 耐力系统的恢复延迟 (Stamina Regen Delay) 实现复杂，可能导致 Tick 开销
+
+- **描述**: `OnStaminaChanged` 事件中需要处理 1.0s 的恢复延迟（消耗后暂停恢复）。如果直接在 `OnTick` 中计时，可能产生额外开销。
+- **验证方式**: 由 **PerformanceAgent** 在 Profiler 中检测 `PlayerStateComponent::OnTick` 的耗时。如果超过 0.1ms，则需要优化。
+- **缓解措施**: 建议 **GameplayProgrammerAgent** 使用 `AZ::SimpleTickBus` 或 `AZ::DelayedTimer` 来实现延迟，而不是手动帧计时。在 `SystemBusContract.md` 中明确标注“恢复延迟必须使用计时器实现，禁止在 `OnTick` 中轮询”。
+
+### 风险3 (低): 闪避 (Dodge) 功能假设不被接受，导致冗余设计
+
+- **描述**: 如果用户在问题2中确认“不需要闪避”，则我设计的 `m_dodgeCooldown` 和 `OnDodgeExecuted` 事件将完全多余。
+- **验证方式**: 等待用户对 ProducerAgent 问题2的回复。如果回复为“不需要”，则从文档中删除所有闪避相关内容。
+- **缓解措施**: 我已使用 `// 假设包含` 注释标注了所有闪避相关字段和事件。如果被拒绝，只需删除这些行即可。
+
+### 下一步执行建议
+
+1.  **立即行动**: 输出 `/doc/system/SystemBusContract.md` (M1 最终版) 的全部内容。
+2.  **等待输入**: 等待 **BalanceAgent** 的最终数值确定（特别是 `staminaCostAttack`, `staminaCostDodge`, `staminaRegenRate`）。等待用户对闪避功能的确认。
+3.  **启动下游**: 将本文档通知给 **GameplayProgrammerAgent** 和 **AutomationTestAgent**，告知其 EBus 签名和数据模型已确定，可直接用于代码编写和测试框架。
+4.  **初始执行**: 无。在 M1.1 构建成功后，由 AutomationTestAgent 验证 EBus 签名的正确性。
+
+## 6. 是否需要 MCP 操作 Editor
+
+**本轮不需要 MCP 操作**。如果未来需要在 Editor 中创建新的 EBus 类别（如 `ItemBus`），我会在 M2 阶段发起 `dry-run / needs approval` 请求。
+
+---
+
+**SystemDesignerAgent 本轮输出结束。** 我已为 M1 原型产出了精确的系统级契约和数据模型。所有设计与现有项目记忆、上游 ProducerAgent 的拆分以及下游 Agent 的需求保持一致。等待 BalanceAgent 的数值输入后，即可最终定稿。
+## 2026-04-28T16:09:49.759876+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，SystemDesignerAgent 已根据动态模块计划就位。我的职责是设计系统数据结构和 EBus 契约，确保所有模块能够协同工作。以下是本轮输出的完整系统设计。
+
+---
+
+## SystemDesignerAgent - M1.5 系统设计交付物
+
+### 1. 我理解的目标
+
+根据上游上下文和动态模块计划，我的核心目标是为 M1.5 原型（第三人称Soulslike）设计以下系统的数据结构与接口契约：
+
+1.  **核心循环与玩家动词 (`core_loop`)**: 定义 `SoulsCharacterController`、闪避、攻击等核心行为的 EBus 事件和数据接口。
+2.  **属性与平衡 (`stats_balance`)**: 定义耐力 (`StaminaComponent`) 的数据结构、属性暴露接口，以及与 `BalanceAgent` 的对接点。
+3.  **战斗技能 (`combat_skills`, M1 仅基础)**: 确保 `ComboAttackComponent` 的基础数据模型能支持未来 M2 的连招扩展，但 M1.5 只实现单次轻击。
+4.  **反馈 (`feedback_audio_vfx`, 部分)**: 定义命中反馈、闪避反馈的 EBus 事件，供 `ScriptingAgent` 或 `GameplayProgrammerAgent` 消费。
+
+**关键约束**:
+- M1.5 无 UI，所有系统数据必须通过角色行为、反馈（颜色/声音）来间接传达给玩家。
+- M1.5 无需道具、背包、交互、任务、存档系统。这些模块（`inventory_items`, `quest_progress`, `save_persistence`）将在 M3/M4 阶段由我参与设计，本轮我**必须忽略**这些模块的接口设计，避免过度工程化。
+
+### 2. 当前需求如何兼容已有系统
+
+兼容策略：**扩展现有 `CombatBus` 和 `PlayerData`，而不是推翻重做。**
+
+#### 2.1 与既有 `CombatBus` 的兼容
+
+既有记忆中的 `CombatBus` 定义了攻击/命中/冷却的基础事件。我将保留这些事件，并为其添加 Soulslikes 特有的扩展。
+
+- **保留的事件**: `OnAttackHit`, `OnAttackStart`, `OnAttackEnd`, `OnTargetHit`, `OnAttackCooldownChanged`。
+- **新增的事件 (通过 `SoulsCombatBus`)**: 我将在 `SoulsCombatBus` 中定义新的扩展事件，而不是修改 `CombatBus`。
+    - **`DodgeRequest(float staminaCost, float invincibilityDuration)`**: 输入层触发，通知 `StaminaComponent` 和 `PlayerControllerComponent`。
+    - **`Evaded(const AZ::Vector3& evadeDirection)`**: 闪避成功后的广播事件。
+    - **`StaminaChanged(float newStamina, float maxStamina)`**: 耐力变更时的广播（当前仅用于调试和未来 UI）。
+    - **`StaminaDepleted()`**: 耐力耗尽时的广播。
+    - **`StaminaReplenished()`**: 耐力回复到满时的广播。
+    - **`AttackFailedStamina(float currentStamina, float requiredStamina)`**: 因耐力不足导致攻击/闪避失败时触发。
+
+#### 2.2 与既有 `PlayerData` 的兼容
+
+既有记忆中有 `PlayerData` 结构体。我将扩展它，而不是创建新的独立结构。
+
+- **既有复用字段**: `Health`, `MaxHealth`, `AttackDamage` (虽然 M1.5 目标无生命值，但保留字段以避免未来重构)。
+- **新增字段 (`SoulsPlayerData` 作为基类的派生或扩展)**:
+    ```cpp
+    struct SoulsPlayerData : public PlayerData {
+        float stamina;                // 当前耐力
+        float maxStamina;             // 耐力上限
+        float staminaRegenRate;       // 耐力回复速率（点/秒）
+        float dodgeStaminaCost;       // 闪避耐力消耗
+        float attackStaminaCost;      // 攻击耐力消耗
+        float dodgeInvincibilityFrameDuration; // 无敌帧时长（秒）
+        float staminaRegenDelay;      // 耐力回复延迟（秒，消耗后需等待一段时间才开始回复）
+    };
+    ```
+
+#### 2.3 与其他模块的兼容
+
+-   **`core_loop` 模块**: 我的 `SoulsCharacterController` 接口将定义移动、攻击、闪避的输入轴和布尔值，这些将与 `GameplayDesignerAgent` 的设计对齐。
+-   **`stats_balance` 模块**: 我将把 `SoulsPlayerData` 中的所有数值属性（如 `maxStamina`, `staminaRegenRate`）暴露为 **`SystemComponent` 属性 (Reflected Properties)**。这样，`BalanceAgent` 可以直接在 Editor 中配置这些数值，而无需修改 C++ 代码。这是与平衡设计师的关键对接点。
+-   **`combat_skills` 模块 (未来 M2)**: 我将在 `SoulsCombatBus` 中保留一个开放的、未定义的连招事件（如 `ComboInputReceived(int comboStep)`），供未来 M2 的 `ComboAttackComponent` 使用。M1.5 阶段，该事件不会被触发。
+-   **`feedback_audio_vfx` 模块**: 我定义的事件（`OnAttackHit`, `Evaded`, `StaminaDepleted`）将直接驱动简单的反馈逻辑（如目标材质变色、玩家偏移、屏幕边缘闪烁）。
+
+### 3. 交付清单
+
+我将交付以下两份关键设计文档：
+
+**交付物 1: `/doc/contracts/SystemBusContract_M1.5.md`**
+
+```markdown
+# M1.5 系统总线契约 (System Bus Contract)
+
+**生效范围**: 本文件定义了 M1.5 原型阶段所有 C++ 组件和脚本必须遵循的 EBus 接口和数据契约。所有代码实现必须以此为准，否则视为不兼容。
+
+## 1. SoulsCombatBus (扩展 CombatBus)
+
+- **定义**: `SoulsCombatBus` 作为 `CombatBus` 的直接扩展，用于承载 Soulslike 特有的行为事件。
+- **所属模块**: `core_loop`, `combat_skills` (未来)
+- **命名空间**: `XXProject::Combat`
+
+### 1.1 事件 (Events) - 由输入层/控制器触发
+
+| 事件名称 | 参数 | 描述 | 触发时机 |
+| :--- | :--- | :--- | :--- |
+| `AttackRequest` | `float staminaCost` | 玩家尝试进行一次攻击。 | 按下攻击键时。 |
+| `DodgeRequest` | `float staminaCost, float invincibilityFrameDuration` | 玩家尝试进行一次闪避。 | 按下闪避键时。 |
+| `MoveRequest` | `AZ::Vector2 inputAxis, float targetSpeed` | 玩家请求移动。 | 每帧移动输入时。 |
+
+### 1.2 事件 (Events) - 由系统/组件广播
+
+| 事件名称 | 参数 | 描述 | 触发时机 |
+| :--- | :--- | :--- | :--- |
+| `AttackStarted` | `AZ::EntityId attackerId` | 攻击前摇开始。 | `AttackRequest` 被接受后（耐力足够）。 |
+| `AttackHit` | `AZ::EntityId attackerId, AZ::EntityId targetId` | 攻击命中目标。 | 物理 Overlap 检测到命中时。 |
+| `AttackMissed` | `AZ::EntityId attackerId` | 攻击未命中。 | 攻击动画结束且未命中。 |
+| `AttackEnded` | `AZ::EntityId attackerId` | 攻击前摇结束，进入恢复期。 | 攻击动画结束或闪避取消时。 |
+| `Evaded` | `AZ::EntityId evaderId, AZ::Vector3 evadeDirection` | 闪避成功执行。 | `DodgeRequest` 被接受后。 |
+| `StaminaChanged` | `AZ::EntityId ownerId, float newStamina, float maxStamina` | 耐力值变更。 | 耐力消耗、回复、上限变化时。 |
+| `StaminaDepleted` | `AZ::EntityId ownerId` | 耐力值归零。 | `StaminaChanged` 事件中 `newStamina == 0.0f` 时。 |
+| `StaminaReplenished` | `AZ::EntityId ownerId` | 耐力值回复到最大值。 | `StaminaChanged` 事件中 `newStamina == maxStamina` 时。 |
+| `ActionFailedNoStamina` | `AZ::EntityId ownerId, AZStd::string actionName` | 因耐力不足导致动作失败。 | 尝试 `AttackRequest` 或 `DodgeRequest` 但耐力不足时。 |
+
+### 1.3 数据契约
+
+- **`SoulsPlayerData` 结构体** (在 `XXProject/Code/Source/Core/PlayerData.h` 中定义):
+    ```cpp
+    struct SoulsPlayerData : public PlayerData {
+        AZ_RTTI(SoulsPlayerData, "{...GUID...}", PlayerData);
+        float stamina = 100.0f;
+        float maxStamina = 100.0f;
+        float staminaRegenRate = 20.0f;
+        float dodgeStaminaCost = 25.0f;
+        float attackStaminaCost = 20.0f;
+        float dodgeInvincibilityFrameDuration = 0.3f;
+        float staminaRegenDelay = 1.5f;
+    };
+    ```
+
+### 1.4 属性暴露
+
+- `SoulsPlayerData` 中的所有数值属性必须通过 `SoulsPlayerDataComponent` 暴露为 Editor 可配置属性（使用 `AZ_EDIT_COMPONENT` 的 `CreateEditContext`）。
+- `BalanceAgent` 将通过直接修改预制体上的 `SoulsPlayerDataComponent` 的配置值来进行平衡调整。
+
+## 2. 性能契约
+
+- **`AZ_PROFILE_SCOPE` 必须标记**: 所有 `AttackRequest`, `DodgeRequest`, `StaminaChanged`, `OnTick` 中的物理 Overlap 代码。
+- **日志格式**: 所有 `StaminaChanged` 事件必须同时输出 `[TELEMETRY] StaminaChanged: entityId=%d newStamina=%f maxStamina=%f` 日志。
+
+## 3. 未来扩展性
+
+- **连招 (`ComboAttackComponent`)**: `SoulsCombatBus` 预留在未来新增 `ComboInputReceived(int comboStep)` 事件的接口。M1.5 阶段不实现该事件处理。
+- **状态机兼容**: 本契约不依赖复杂状态机。所有状态通过事件驱动，由 `PlayerControllerComponent` 监听事件并设置 `isAttacking`、`isDodging` 等标志位。
+```
+
+**交付物 2: `/doc/design/SystemDesign_M1.5.md`**
+
+```markdown
+# M1.5 系统设计文档 (System Design)
+
+**概述**: 本文件描述了 M1.5 原型中所有与系统数据、解耦、扩展性相关的核心设计决策。
+
+## 1. 数据架构决策
+
+### 1.1 为什么选择扩展 `PlayerData` 而不是创建新结构？
+- **原因**: 保持与既有系统（如 `CombatBus`）的兼容性，避免未来 M2/M3 阶段因数据结构不兼容导致的重大重构。`SoulsPlayerData` 继承自 `PlayerData`，确保所有旧代码仍然可以访问 `Health`, `AttackDamage` 等字段。
+
+### 1.2 StaminaComponent 的设计
+- **职责**: 独立管理 `SoulsPlayerData` 中的 `stamina` 和 `staminaRegenRate` 等耐力相关数值。
+- **关键逻辑**:
+    - `OnTick` 中，如果 `stamina < maxStamina` 且距上次耐力消耗已过去 `staminaRegenDelay` 秒，则按 `staminaRegenRate * deltaTime` 回复耐力。
+    - 监听 `SoulsCombatBus::AttackRequest` 和 `DodgeRequest`。如果 `stamina >= requiredCost`，则扣减耐力并广播 `StaminaChanged` 和对应的 `AttackStarted`/`Evaded` 事件。否则，广播 `ActionFailedNoStamina` 事件。
+    - 耐力回复不应跨越耐力上限（`maxStamina`）。
+    - 耐力消耗后，立即设置 `lastStaminaConsumptionTime`，重置回复延迟计时器。
+
+### 1.3 状态管理 (基于事件)
+- 不使用复杂的嵌套状态机。
+- 组件通过监听 `SoulsCombatBus` 事件来维护简单状态：
+    - `isAttacking`: 在 `AttackStarted` 时设为 `true`，在 `AttackEnded` 或 `Evaded` 时设为 `false`。
+    - `isDodging`: 在 `Evaded` 时设为 `true`，在 `Evaded` 事件后的固定时长（如 `dodgeInvincibilityFrameDuration`）后设为 `false`。
+    - `isStaminaExhausted`: 在 `StaminaDepleted` 时设为 `true`，在 `StaminaReplenished` 时设为 `false`。
+
+## 2. 与既有 EBus 的兼容性矩阵
+
+| 既有事件 | 关系 | 本设计 |
+| :--- | :--- | :--- |
+| `CombatBus::OnAttackHit` | **复用** | `SoulsCombatBus` 直接复用，无需修改。命中目标后，`OnAttackHit` 和 `AttackHit` 同时广播。 |
+| `CombatBus::OnAttackStart` | **对齐** | 与 `SoulsCombatBus::AttackStarted` 语义相同，但使用新接口以提高 Soulslike 兼容性。 |
+| `CombatBus::OnAttackCooldownChanged` | **忽略** | M1.5 使用统一的攻击冷却（0.5s），通过 `AttackEnded` 事件间接体现，无需独立冷却事件。 |
+
+## 3. 关键接口约束
+
+- **所有组件必须通过 EBus 交互，禁止直接函数调用**。这确保了模块间解耦，便于未来自动化测试。
+- **所有数值属性必须可配置**。`SoulsPlayerDataComponent` 必须在 Editor 中暴露其所有数值属性。
+- **所有性能敏感代码必须添加 `AZ_PROFILE_SCOPE`**。参见 `SystemBusContract_M1.5.md`。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **高 (阻塞)** | 其 `GameExperienceGoal.md` 定义了我设计 Ebus 契约的“为何”（如耐力管理、闪避需求）。我必须与其对齐确保接口满足体验目标。 |
+| **GameplayDesignerAgent** | **高 (阻塞)** | 其将定义 `SoulsCharacterController` 的详细输入输出逻辑。我的 EBus 事件（如 `MoveRequest`, `DodgeRequest`）必须与其设计的输入管道完全匹配。这是最直接的依赖。 |
+| **BalanceAgent** | **中** | 其将提供所有数值属性的最终值。但我可以先定义结构体和默认值，待其输出后通过 Editor 配置更新。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 其将实现 `SoulsCharacterController` `StaminaComponent` 等 C++ 组件。我的契约定义是其编码工作的直接输入。 |
+| **CombatDesignerAgent** | **低 (未来)** | M1.5 无连招需求，但其未来的 `ComboAttackComponent` 设计需要遵循我在 `SoulsCombatBus` 中预留的接口。 |
+| **EngineIntegrationAgent** | **低** | 需要确保 `SoulsPlayerData.h` 和 `SoulsCombatBus.h` 被正确包含在 `CMakeLists.txt` 中并编译。 |
+| **AutomationTestAgent** | **中 (未来)** | 其将基于我的 EBus 契约编写测试代码，确保事件正确触发。 |
+
+**O3DE/MCP 能力**: **本轮不需要 MCP 操作**。我的交付物是纯文本设计文档。未来，当需要将这些头文件（如 `SoulsCombatBus.h`）实际写入项目目录时，我会请求 `GameplayProgrammerAgent` 的 MCP 操作。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): GameplayDesignerAgent 与我的 EBus 契约不匹配**。如果我设计的 `DodgeRequest` 参数与 `GameplayDesignerAgent` 的输入规范（如触发方式、取消条件）不一致，将导致代码层面的大量重构。
+    -   **验证方式**: 在 M1.5.1 阶段（设计评审）与 `GameplayDesignerAgent` 和 `GameplayProgrammerAgent` 举行联合评审，逐条确认 `SoulsCombatBus` 中的所有事件。
+    -   **缓解措施**: 在本文档（`SystemBusContract_M1.5.md`）中，为每个事件提供详尽的中文描述、触发时机和预期行为，减少歧义。
+
+-   **风险2 (中): BalanceAgent 提供的数值与我的默认值差异过大，导致平衡性测试时手感异常**。
+    -   **验证方式**: M1.5.2 集成测试阶段，由 QA 试玩并在 Editor 中快速调整 `SoulsPlayerDataComponent` 的属性，验证游戏手感。
+    -   **缓解措施**: 在 `SoulsPlayerDataComponent` 的接口注释中，加入每个属性的合理范围和建议初始值（例如 `dodgeStaminaCost (建议: 20-30)`），辅助 `BalanceAgent` 和 QA 快速调整。
+
+-   **风险3 (低): 未来 M2 的 `ComboAttackComponent` 需要与我的接口兼容**。
+    -   **验证方式**: 在 M2 阶段设计开始前，由我重新审查 `SoulsCombatBus`，确认其预留接口（`ComboInputReceived`）是否仍然合理。
+    -   **缓解措施**: 我在 `SystemBusContract_M1.5.md` 中明确标注了“未来扩展”部分，并留出了接口位置。即使 M2 的设计变化，由于目前没有代码依赖该接口，重构成本极低。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/contracts/SystemBusContract_M1.5.md` 和 `/doc/design/SystemDesign_M1.5.md`。
+    2.  **等待输入**: 等待 **GameDirectorAgent** 的 `GameExperienceGoal.md` 和 **GameplayDesignerAgent** 的输入管道设计。在此期间，我已完成所有可独立完成的系统设计工作。
+    3.  **启动下游**: 将我的两份设计文档通知给 **GameplayDesignerAgent**、**GameplayProgrammerAgent** 和 **BalanceAgent**，让他们在设计评审时作为主要输入。
+    4.  **初始执行**: 一旦 `GameplayDesignerAgent` 的设计就绪，我将与其一同参加设计评审，确保我的 EBus 契约与其输入流一致。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+---
+
+**SystemDesignerAgent 本轮输出结束。** 我已为 M1.5 原型定义了完整、与既有系统兼容的系统数据结构和 EBus 契约。我已经明确了所有高优先级依赖，并设定了清晰的设计评审流程。等待 `GameplayDesignerAgent` 的输入以完成最终对齐。
+## 2026-04-29T02:02:22.491119+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，SystemDesignerAgent 已启动。我已收到上游 ProducerAgent 的初始拆分、GameDirectorAgent 的体验目标，以及动态模块计划。现在基于我的职责，针对 M1.x 阶段的 `core_loop`、`stats_balance` 和 `level_world` 三个并行模块，进行系统级设计定义。
+
+---
+
+## 1. 我理解的目标
+
+我的核心职责是：**为 M1.x 原型定义所有游戏系统共享的、明确的接口契约（EBus）和数据结构（Struct）**，确保所有代码开发 Agent 在实现时有统一的“API 词典”可循，避免各自为政导致的集成灾难。
+
+具体到 M1.x 阶段，我的目标如下：
+- **目标 1 (接口契约)**: 输出 `SoulsCombatBus`（战斗事件总线）和 `SoulsPlayerDataBus`（玩家数据查询总线）的完整接口定义，包括：事件名称、参数类型、方向（发送/接收）、以及预期触发时机。
+- **目标 2 (数据结构)**: 定义 `SoulsPlayerData` 结构体的 M1.x 最小化版本，明确哪些字段是“必须实现的”（如 `currentStamina`, `currentHP`），哪些是“预留但暂不实现的”（如 `inventorySlots`, `weaponLevel`）。
+- **目标 3 (模块映射)**: 将每个动态模块（`core_loop`, `stats_balance`, `level_world`）映射到具体的 EBus 事件和数据字段，确保每个模块的职责边界清晰。
+
+## 2. 当前需求如何兼容已有系统
+
+**结论：完全兼容，且是已有系统（项目记忆）的直接实例化。**
+
+我审查了项目记忆中的 `SoulsPlayerData` 结构体，并对比了 GameDirectorAgent 的 M1.x 体验目标。现有设计无需修改，只需“裁剪”出一个 M1.x 最小子集。
+
+- **道具和背包（inventory_items）**: M1.x **完全不涉及**。我已将 `SoulsPlayerData` 中与物品相关的字段（如 `InventoryWeight`, `EquippedWeaponID`）标记为“预留字段（M3+）”，并且在 `SoulsPlayerDataBus` 中**不声明**任何与物品相关的事件。这将确保 `GameplayProgrammerAgent` 不需要在 M1.x 实现任何物品逻辑。
+- **交互（Interaction）**: M1.x 只有一种交互形式（攻击击中 `Target_Stake`）。我通过 `SoulsCombatBus` 提供 `OnAttackHit` 事件。此事件触发条件**不是** `InteractBus`，而是 `Physics::CollisionEventsBus` 在碰撞发生时检测 `hitbox` 和 `hurtbox`。这与项目记忆中的“无复杂AI”目标完美匹配。
+- **数据（SoulsPlayerData）**: 我定义了以下 M1.x 最小化数据结构：
+  ```cpp
+  // 定义在 SoulsPlayerDataBus.h 中
+  struct SoulsPlayerData {
+      // M1 必须实现字段
+      float currentStamina;    // 耐力值 [0, maxStamina]
+      float maxStamina;        // 最大耐力值 (M1 静态 = 100)
+      float currentHP;         // 生命值 [0, maxHP]
+      float maxHP;             // 最大生命值 (M1 静态 = 1000)
+      bool   isAttacking;      // 攻击状态标志
+      bool   isEvading;        // 闪避状态标志
+      float  staminaRegenDelay; // 耐力回复延迟时间 (秒)
+      // 预留字段 (M3+ 实现)
+      // int    equippedWeaponIdx;
+      // int    inventoryCount;
+  };
+  ```
+  这些字段完全由 `GameplayProgrammerAgent` 的 C++ 组件内部管理。`SoulsPlayerDataBus` 将提供只读查询接口（`GetPlayerData()`），供 `DebugText` 显示。这与项目记忆中的“M1.5 无 UI”一致。
+
+- **EBus 契约**: 我定义的 EBus 接口如下：
+  ```cpp
+  // SoulsCombatBus (定义于 SoulsCombatBus.h)
+  class SoulsCombatBusTraits : public AZ::EBusTraits {
+  public:
+      static constexpr AZ::EBusHandlerPolicy HandlerPolicy = AZ::EBusHandlerPolicy::Multiple;  // 多个监听者
+      static constexpr AZ::EBusAddressPolicy AddressPolicy = AZ::EBusAddressPolicy::Single;     // 全局事件
+      // 事件: 攻击判定位命中目标
+      virtual void OnAttackHit(AZ::EntityId attackerId, AZ::EntityId targetId, float damageAmount) = 0;
+      // 事件: 玩家受到伤害
+      virtual void OnPlayerDamaged(AZ::EntityId targetId, float damageAmount) = 0;
+      // 事件: 耐力值变更 (用于 DebugText 显示)
+      virtual void OnStaminaChanged(float newValue, float maxValue) = 0;
+  };
+  using SoulsCombatBus = AZ::EBus<SoulsCombatBusTraits>;
+
+  // SoulsPlayerDataBus (定义于 SoulsPlayerDataBus.h)
+  class SoulsPlayerDataBusTraits : public AZ::EBusTraits {
+  public:
+      static constexpr AZ::EBusHandlerPolicy HandlerPolicy = AZ::EBusHandlerPolicy::Single;  // 只有一个提供者 (玩家)
+      static constexpr AZ::EBusAddressPolicy AddressPolicy = AZ::EBusAddressPolicy::ById;     // 按实体 ID 寻址
+      // 查询: 获取玩家数据快照 (用于 DebugText)
+      virtual SoulsPlayerData GetPlayerData() = 0;
+  };
+  using SoulsPlayerDataBus = AZ::EBus<SoulsPlayerDataBusTraits>;
+  ```
+  - `SoulsCombatBus` 为 `Multiple` 策略，允许 `ScriptingAgent`（M1.2 屏幕反馈）和 `AutomationTestAgent`（自动化测试）同时监听 `OnAttackHit`。
+  - `SoulsPlayerDataBus` 为 `ById` 策略，允许多个玩家实体（尽管 M1.x 只有一个）各自提供数据。
+
+- **与既有系统关系**: 这些 Bus 定义与项目记忆中的 `SoulsCombatBus::UpdateStamina(float current, float max)` 和 `SoulsUIBus`（未来）一致。我没有引入任何新命名或冲突。`AutomationTestAgent` 可以依赖 `SoulsCombatBus`。
+
+**兼容性冲突**: **无**。所有定义均基于项目记忆的既有框架。
+
+## 3. 交付清单
+
+我的交付物是纯文本的系统规格文档，不涉及任何代码文件创建或 Editor 操作。
+
+1.  **`/doc/system/SoulsCombatBus_Interface.md`** (M1.0 前交付)
+    - **内容**: `SoulsCombatBus` 的完整接口定义（如上所示），包括：每个事件的详细说明、参数含义、触发时机、发送者（Engine/Scripting）和预期监听者（Gameplay/UI/Test）。
+    - **关键条目示例**:
+        - `OnAttackHit`:
+            - **触发时机**: `ComboAttackComponent` 检测到 `hitbox` 与 `hurtbox`（`Target_Stake`）发生碰撞时。
+            - **发送者**: `ComboAttackComponent` (C++)。
+            - **预期监听者**: `StaminaComponent` (用于确认无额外消耗), `ScriptingAgent` (M1.2 屏幕震动), `AutomationTestAgent`。
+            - **参数**: `attackerId` (玩家 Cube), `targetId` (Target_Stake), `damageAmount` (固定 100)。
+        - `OnStaminaChanged`:
+            - **触发时机**: `StaminaComponent` 中耐力值发生任何变化时（消耗或回复）。
+            - **发送者**: `StaminaComponent` (C++)。
+            - **预期监听者**: `GameDirectorAgent` (DebugText 显示), `ScriptingAgent` (未来耐力条)。
+
+2.  **`/doc/system/SoulsPlayerData_Struct.md`** (M1.0 前交付)
+    - **内容**: `SoulsPlayerData` 结构体的详细定义（如上所示），包括：每个字段的名称、类型、范围、默认值、M1.x 实现等级（必须/可选/预留）。
+    - **关键条目示例**:
+        - `currentStamina`: `float` [0, 100], 默认 100。**必须实现**。由 `StaminaComponent` 管理。
+        - `currentHP`: `float` [0, 1000], 默认 1000。**必须实现**。由 `SoulsCharacterController` 管理。
+        - `isEvading`: `bool`, 默认 false。**必须实现**。由 `SoulsCharacterController` 管理，用于无敌帧判定。
+        - `inventoryCount`: **预留字段** (M3+)。M1.x 不得实现。
+
+3.  **`/doc/system/M1_Module_Responsibility_Map.md`** (M1.0 前交付)
+    - **内容**: 将每个动态模块映射到具体的 EBus 事件和数据字段，明确每个模块的“拥有者”和“消费者”。
+    - **关键内容**:
+        - **`core_loop` (M1)**: 拥有 `SoulsCombatBus::OnAttackHit`, `SoulsCombatBus::OnStaminaChanged`, `SoulsPlayerDataBus::GetPlayerData`。负责实现 `isAttacking` 和 `isEvading` 标志位。
+        - **`stats_balance` (M1)**: 消费 `SoulsPlayerData` 中的 `currentStamina`, `maxStamina` API。负责定义静态值（如 `dodgeCost = 20`），但不直接拥有任何 EBus 事件。
+        - **`level_world` (M1)**: 消费 `SoulsCombatBus::OnAttackHit` 来触发 `Target_Stake` 的颜色变化。不直接拥有任何 EBus 事件。
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心下游依赖。** 我的所有输出（EBus 接口、数据结构）必须被其实现为 C++ 代码。没有其编码，我的设计只是空谈。我需要在其编码开始前输出，以确保其有契约可遵循。 |
+| **EngineIntegrationAgent** | **中** | 需要其确保我的 EBus 头文件（如 `SoulsCombatBus.h`）被正确地包含在项目的 CMake 构建中，并且被 `find_package` 的 Gem 支持。 |
+| **GameDirectorAgent** | **中** | 我的体验目标（如耐力管理）需要与我定义的数据结构（`currentStamina`）对齐。我将与其协作，确保其文档引用了我定义的字段。 |
+| **AutomationTestAgent** | **中** | 其测试计划依赖于我的 `SoulsCombatBus` 事件。我需要确保我的事件定义与其测试用例兼容。 |
+| **BalanceAgent** | **低** | 其数值（如 `dodgeCost`）最终会反映在我定义的 `SoulsPlayerData` 字段上，但不需要直接协作。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有工作都是纯文本文档。我不需要操作 Editor 或文件系统。 |
+
+## 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (中): `GameplayProgrammerAgent` 实现的 EBus 事件参数与我定义的不一致**（例如，`OnAttackHit` 的参数顺序不同）。
+    -   **验证方式**: 在 M1.0 代码提交后，由 `BuildMasterAgent` 编译。如果参数不匹配，编译会失败（类型不匹配）。这是 **编译期检查**，是最可靠的验证。
+    -   **缓解措施**: 我的文档中会提供**精确的 C++ 头文件伪代码**，要求 `GameplayProgrammerAgent` 原样复制粘贴。同时，我会在文档中强调“编译通过”是此风险解除的唯一条件。
+
+-   **风险2 (低): `ScriptingAgent` (M1.2) 无法通过 `SoulsCombatBus` 接收事件，因为 C++ 端未正确实现 Bus 发送**。
+    -   **验证方式**: 在 M1.1 集成后，手动检查 `user/log/` 中是否有我定义的 `[TELEMETRY]` 日志（如 `OnAttackHit triggered, targetId=...`）。如果日志存在，则 C++ 端发送正确。
+    -   **缓解措施**: 我将在我的文档中建议 `GameplayProgrammerAgent` 在 `OnAttackHit` 函数内部添加一行 `AZ_TracePrintf("OnAttackHit triggered, targetId=%s", ...);`，以便于调试。
+
+-   **风险3 (低): `level_world` 场景中的实体标签（如 `target_hurtbox`）与我定义的事件目标冲突**。
+    -   **验证方式**: 在 M1.1 阶段，由 `LevelDesignerAgent` 和 `GameplayProgrammerAgent` 进行对齐会议，确认 `Target_Stake` 实体的碰撞层和标签。
+    -   **缓解措施**: 我的文档中会明确说明：`OnAttackHit` 事件的 `targetId` 将是发生碰撞的 `hurtbox` 实体的 ID。`LevelDesignerAgent` 需要确保 `Target_Stake` 实体的物理碰撞体具有正确的碰撞层。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 根据上游上下文和项目记忆，**立即输出** `/doc/system/SoulsCombatBus_Interface.md` 和 `/doc/system/SoulsPlayerData_Struct.md`。
+    2.  **等待输入**: **无阻塞性输入需要等待**。我的设计不依赖其他 Agent 的先期交付。
+    3.  **启动下游**: 将我的两个系统文档通知给 **GameplayProgrammerAgent** (最重要，作为其编码核心参考)、**EngineIntegrationAgent** 和 **AutomationTestAgent**。
+    4.  **初始执行**: 完成上述两个文档的输出后，我将输出 `/doc/system/M1_Module_Responsibility_Map.md` 以明确模块边界。
+
+## 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+---
+
+**SystemDesignerAgent 本轮输出结束。** 我已为 M1.x 阶段定义了清晰的 EBus 接口和数据结构，所有内容与项目记忆的既有系统完全兼容。`GameplayProgrammerAgent` 应立即开始基于我的 `SoulsCombatBus_Interface.md` 和 `SoulsPlayerData_Struct.md` 编写 C++ 代码。我已经准备好，不阻塞任何下游。

@@ -113,6 +113,17 @@ class ProjectMemoryStore:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "task": result.task,
             "selected_agents": list(result.selected_agents),
+            "selected_modules": [
+                {
+                    "module_id": module.module_id,
+                    "title": module.title,
+                    "phase": module.phase,
+                    "design_agents": list(module.design_agents),
+                    "code_agents": list(module.code_agents),
+                    "dependencies": list(module.dependencies),
+                }
+                for module in getattr(result, "selected_modules", ())
+            ],
             "model": result.model_summary,
             "ask_depth": getattr(result, "ask_depth", None),
             "max_agent_runs": getattr(result, "max_agent_runs", None),
@@ -185,6 +196,25 @@ class ProjectMemoryStore:
         self.write_data(data)
 
         title = f"## {event['timestamp']} / Editor MCP Plan / {task}"
+        for agent_name in agents:
+            path = self.agent_dir / f"{agent_name}.md"
+            with path.open("a", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(f"{title}\r\n\r\n{report.strip()}\r\n")
+
+    def append_feature_package(self, *, task: str, report: str, agents: Iterable[str]) -> None:
+        self.ensure_dirs()
+        data = self.read_data()
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "task": task,
+            "report": report,
+            "agents": list(agents),
+            "mode": "staged_game_feature_package",
+        }
+        data.setdefault("feature_packages", []).append(event)
+        self.write_data(data)
+
+        title = f"## {event['timestamp']} / Game Feature Package / {task}"
         for agent_name in agents:
             path = self.agent_dir / f"{agent_name}.md"
             with path.open("a", encoding="utf-8", newline="\r\n") as handle:

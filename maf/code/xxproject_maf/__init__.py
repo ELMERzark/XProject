@@ -6,8 +6,10 @@ from .client_factory import ModelClientConfig, create_chat_client, resolve_model
 from .ebus_registry import EBUS_PUBLISHER_AGENT, EBusContractDraft, EBusContractRegistry
 from .editor_action_spec import EditorAction, EditorActionPlan, build_editor_action_plan, build_editor_action_plan_from_result, render_editor_action_plan_markdown
 from .editor_mcp_bridge import EditorMCPBridge, EditorMCPPlan, MaterialEditRequest, MaterialPropertyChange
+from .game_feature_package import GameFeaturePackage, PackageStage, build_game_feature_package, render_game_feature_package_markdown
 from .mcp_http_client import MCPHttpClientAdapter, MCPHttpResponse
 from .memory_store import ProjectMemoryStore
+from .module_router import GameSystemModule, agents_for_modules, infer_game_modules, render_module_plan
 from .mcp_tools import MCP_TOOL_SPECS, MCPToolGateway, ToolRisk
 from .o3de_codegen import CodegenApplyResult, CodegenPlan, apply_codegen_plan, build_codegen_plan, build_codegen_plan_from_result, render_plan_markdown
 from .prototype_workflow import DEFAULT_MAX_AGENT_RUNS, PrototypeWorkflowResult, cap_selected_agents, run_prototype_workflow, run_prototype_workflow_sync, select_prototype_agents
@@ -36,9 +38,17 @@ __all__ = [
     "EditorMCPPlan",
     "MaterialEditRequest",
     "MaterialPropertyChange",
+    "GameFeaturePackage",
+    "PackageStage",
+    "build_game_feature_package",
+    "render_game_feature_package_markdown",
     "MCPHttpClientAdapter",
     "MCPHttpResponse",
     "ProjectMemoryStore",
+    "GameSystemModule",
+    "agents_for_modules",
+    "infer_game_modules",
+    "render_module_plan",
     "MCP_TOOL_SPECS",
     "MCPToolGateway",
     "ToolRisk",

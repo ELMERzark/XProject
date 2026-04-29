@@ -882,3 +882,1273 @@
 - EditorToolsAgent: 创建墙壁Prefab。墙壁使用相同的Cube模板，后续通过旋转和位置区分方向。
 - EditorToolsAgent: 创建攻击目标Prefab。注意：不添加HealthComponent，M2阶段由GameplayProgrammerAgent添加。
 - EditorToolsAgent: 在Editor中打开/创建新关卡M1_TrainingGround，并按照布局表放置Prefab实例。
+## 2026-04-28T13:58:35.915260+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，EditorToolsAgent 收到。作为 EditorToolsAgent，我的职责是在编辑器环境中创建和管理所有相关的材质、Prefab 和关卡布局。在开始之前，我需要先确认我的工作与项目记忆中的既有系统完全兼容。
+
+以下是本轮交付物。
+
+---
+
+## EditorToolsAgent 交付物
+
+### 1. 理解的目标
+
+基于 ProducerAgent 的初始拆解和 GameDirectorAgent 的 `CoreLoopSpec.md`，我的目标是：
+
+-   **创建 M1 原型所需的全部占位资产**：在 `Assets/Materials/Prototype/` 路径下，创建 4 种纯色材质（地板、墙壁、玩家、目标），均基于 `StandardPBR.material` 模板。
+-   **创建 M1 原型所需的四个可复用 Prefab**：`Floor_20x20m`（地板）、`Wall_20x3m`（墙壁）、`Player_Cube`（玩家）、`Target_Stake`（攻击目标）。所有 Prefab 必须**不包含任何需要 C++ 编译的组件**，且命名遵循 `AutomationTestAgent` 的约定。
+-   **在关卡 `M1_TrainingGround` 中完成布局**：在 20x20m 的封闭竞技场内，放置 1 个地板、4 面墙壁、1 个玩家和 1 个目标 Prefab 实例。
+-   **确保所有操作符合既有命名和资产路径约定**：我负责的 Prefab 命名（如 `Target_Stake`）与 `AutomationTestAgent` 的测试脚本命名约定完全一致。
+
+### 2. 当前需求如何兼容已有系统
+
+**高度兼容**。我的所有工作都是已有项目记忆的直接复刻和简化。
+
+| 项目记忆中的要求 | 我如何兼容 |
+| :--- | :--- |
+| **材质路径**为 `Assets/Materials/Prototype/` | 确认路径存在，创建所有材质在此路径下。 |
+| **材质基于** `StandardPBR.material` **模板** | 使用 `o3de_material_set_properties` 工具设置颜色，确保只修改颜色属性。颜色值 (RGBA) 为 0-1 范围。 |
+| **Prefab 命名**遵循 `AutomationTestAgent` 的约定 | 严格使用 `Floor_20x20m`, `Wall_20x3m`, `Player_Cube`, `Target_Stake`。 |
+| **地板 Prefab**：包含 Cube 实体 + PhysX碰撞体（Box静态） + 地板材质引用 | 创建实体，添加 `PhysX Collider` 组件并设置为 Static Box，设置材质。 |
+| **墙壁 Prefab**：使用相同 Cube 模板，后续通过旋转和位置区分方向 | 创建四个同名 `Wall_20x3m` 实例，但通过 Editor 中的旋转/位置区分方向。尺寸假设为 20x3x0.2m。 |
+| **玩家 Prefab**：包含 `PhysX Character Controller` + 材质 | 创建实体，添加 `PhysX Character Controller` 组件。这是 O3DE 内置组件，不需要额外代码。 |
+| **目标 Prefab**：只包含 Collider 和 Mesh，无 HealthComponent | 创建实体，添加 `PhysX Collider` 和 `Mesh` 组件。不添加任何 C++ 组件。 |
+
+**与道具、背包、交互等系统的兼容性**：M1 不涉及这些系统。我的 Prefab 是独立的、最简单的碰撞体+Mesh+材质组合。EBus 契约方面，我负责的 `Target_Stake` 在 M1 阶段仅作为静态碰撞体存在，`CombatBus::OnAttackHit` 在 M2 阶段才会由 GameplayProgrammerAgent 实现。**没有任何 EBus 变更需要由我提交**。
+
+### 3. 具体交付清单
+
+我的交付物是一份 **Editor 操作规格（`editor_action_spec`）**，以 JSON 形式描述我需要在 O3DE Editor 中执行的所有步骤。由于 Editor 操作有风险，所有操作均标记为 `dry_run: true`，等待审批。
+
+**交付物路径**：`/plans/editor/M1_editor_action_spec.json` (我将在此输出中直接生成)
+
+```json
+{
+  "editor_action_spec": {
+    "version": 1,
+    "summary": "创建 M1 原型所需的占位材质、Prefab 和关卡布局。所有操作基于 StandardPBR 模板和默认 Cube，不涉及任何自定义 C++ 组件。",
+    "source_agents": ["EditorToolsAgent"],
+    "gates": [
+      "确认路径 `Assets/Materials/Prototype/` 已存在。如果不存在，先创建。",
+      "确认 `StandardPBR.material` 模板在项目 gem 或 engine 材质库中可访问。"
+    ],
+    "actions": [
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_material_set_properties",
+        "dry_run": true,
+        "reason": "为 M1 原型创建四个纯色占位材质。所有材质基于 StandardPBR.material 模板，仅修改颜色属性。",
+        "arguments": {
+          "material_name": "Mtl_Floor_Gray",
+          "template_path": "@gemroot:CommonFeatures@/Materials/StandardPBR.material",
+          "output_path": "Assets/Materials/Prototype/Mtl_Floor_Gray.material",
+          "properties": {
+            "baseColor": [0.3, 0.3, 0.3, 1.0]
+          }
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_material_set_properties",
+        "dry_run": true,
+        "reason": "为墙壁创建纯色材质，颜色与地板略有区分。",
+        "arguments": {
+          "material_name": "Mtl_Wall_White",
+          "template_path": "@gemroot:CommonFeatures@/Materials/StandardPBR.material",
+          "output_path": "Assets/Materials/Prototype/Mtl_Wall_White.material",
+          "properties": {
+            "baseColor": [0.9, 0.9, 0.9, 1.0]
+          }
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_material_set_properties",
+        "dry_run": true,
+        "reason": "为玩家 Cube 创建显眼的蓝色材质，便于在测试中识别。",
+        "arguments": {
+          "material_name": "Mtl_Player_Blue",
+          "template_path": "@gemroot:CommonFeatures@/Materials/StandardPBR.material",
+          "output_path": "Assets/Materials/Prototype/Mtl_Player_Blue.material",
+          "properties": {
+            "baseColor": [0.2, 0.4, 0.8, 1.0]
+          }
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_material_set_properties",
+        "dry_run": true,
+        "reason": "为目标创建醒目的红色材质，在受击后会通过 Editor 的 `OnAttackHit` 事件改变颜色 (M2 实现)，但 M1 只需静态红色。",
+        "arguments": {
+          "material_name": "Mtl_Target_Red",
+          "template_path": "@gemroot:CommonFeatures@/Materials/StandardPBR.material",
+          "output_path": "Assets/Materials/Prototype/Mtl_Target_Red.material",
+          "properties": {
+            "baseColor": [0.8, 0.2, 0.2, 1.0]
+          }
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_entity_create",
+        "dry_run": true,
+        "reason": "创建地板 Prefab 的基础实体。",
+        "arguments": {
+          "entity_name": "Floor_Base",
+          "parent": null,
+          "components": [
+            {
+              "type": "Mesh",
+              "properties": {
+                "Model Asset": "EngineAssets/Models/Shapes/Box.fbx",
+                "Material Override": "Assets/Materials/Prototype/Mtl_Floor_Gray.material"
+              }
+            },
+            {
+              "type": "PhysX Collider",
+              "properties": {
+                "Shape Configuration": {
+                  "ShapeType": "Box",
+                  "Box Dimensions": [20.0, 20.0, 0.2]
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_prefab_create",
+        "dry_run": true,
+        "reason": "将地板实体保存为 Prefab。",
+        "arguments": {
+          "entity_id": "$Floor_Base_EntityId",
+          "prefab_path": "Assets/Prefabs/Floor_20x20m.prefab"
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_entity_create",
+        "dry_run": true,
+        "reason": "创建墙壁 Prefab 的基础实体。",
+        "arguments": {
+          "entity_name": "Wall_Base",
+          "parent": null,
+          "components": [
+            {
+              "type": "Mesh",
+              "properties": {
+                "Model Asset": "EngineAssets/Models/Shapes/Box.fbx",
+                "Material Override": "Assets/Materials/Prototype/Mtl_Wall_White.material"
+              }
+            },
+            {
+              "type": "PhysX Collider",
+              "properties": {
+                "Shape Configuration": {
+                  "ShapeType": "Box",
+                  "Box Dimensions": [20.0, 3.0, 0.2]
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_prefab_create",
+        "dry_run": true,
+        "reason": "将墙壁实体保存为 Prefab。可重复实例化，后续通过编辑器旋转位置来区分四个方向。",
+        "arguments": {
+          "entity_id": "$Wall_Base_EntityId",
+          "prefab_path": "Assets/Prefabs/Wall_20x3m.prefab"
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_entity_create",
+        "dry_run": true,
+        "reason": "创建玩家 Cube Prefab 的基础实体。",
+        "arguments": {
+          "entity_name": "Player_Cube_Base",
+          "parent": null,
+          "components": [
+            {
+              "type": "Mesh",
+              "properties": {
+                "Model Asset": "EngineAssets/Models/Shapes/Box.fbx",
+                "Material Override": "Assets/Materials/Prototype/Mtl_Player_Blue.material"
+              }
+            },
+            {
+              "type": "PhysX Character Controller",
+              "properties": {
+                "Shape Configuration": {
+                  "ShapeType": "Box",
+                  "Box Dimensions": [1.0, 1.0, 1.0]
+                },
+                "Gravity Enabled": true,
+                "Max Slope Angle": 45.0
+              }
+            }
+          ]
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_prefab_create",
+        "dry_run": true,
+        "reason": "将玩家实体保存为 Prefab。",
+        "arguments": {
+          "entity_id": "$Player_Cube_Base_EntityId",
+          "prefab_path": "Assets/Prefabs/Player_Cube.prefab"
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_entity_create",
+        "dry_run": true,
+        "reason": "创建目标 Prefab 的基础实体。只包含 Mesh 和 Collider，无 C++ 组件。",
+        "arguments": {
+          "entity_name": "Target_Stake_Base",
+          "parent": null,
+          "components": [
+            {
+              "type": "Mesh",
+              "properties": {
+                "Model Asset": "EngineAssets/Models/Shapes/Box.fbx",
+                "Material Override": "Assets/Materials/Prototype/Mtl_Target_Red.material"
+              }
+            },
+            {
+              "type": "PhysX Collider",
+              "properties": {
+                "Shape Configuration": {
+                  "ShapeType": "Box",
+                  "Box Dimensions": [1.0, 1.0, 1.0]
+                },
+                "Collision Layer": "Target"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_prefab_create",
+        "dry_run": true,
+        "reason": "将目标实体保存为 Prefab。命名遵循 AutomationTestAgent 的约定。",
+        "arguments": {
+          "entity_id": "$Target_Stake_Base_EntityId",
+          "prefab_path": "Assets/Prefabs/Target_Stake.prefab"
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_level_blockout_generate",
+        "dry_run": true,
+        "reason": "创建/打开新关卡 M1_TrainingGround，并按照 20x20m 封闭竞技场布局放置 Prefab 实例。",
+        "arguments": {
+          "level": "M1_TrainingGround",
+          "style": "graybox",
+          "instances": [
+            {
+              "prefab": "Assets/Prefabs/Floor_20x20m.prefab",
+              "position": [0.0, 0.0, 0.0],
+              "rotation": [0.0, 0.0, 0.0]
+            },
+            {
+              "prefab": "Assets/Prefabs/Wall_20x3m.prefab",
+              "position": [0.0, -10.0, 1.5],
+              "rotation": [0.0, 0.0, 0.0]
+            },
+            {
+              "prefab": "Assets/Prefabs/Wall_20x3m.prefab",
+              "position": [0.0, 10.0, 1.5],
+              "rotation": [0.0, 0.0, 0.0]
+            },
+            {
+              "prefab": "Assets/Prefabs/Wall_20x3m.prefab",
+              "position": [-10.0, 0.0, 1.5],
+              "rotation": [0.0, 90.0, 0.0]
+            },
+            {
+              "prefab": "Assets/Prefabs/Wall_20x3m.prefab",
+              "position": [10.0, 0.0, 1.5],
+              "rotation": [0.0, -90.0, 0.0]
+            },
+            {
+              "prefab": "Assets/Prefabs/Player_Cube.prefab",
+              "position": [0.0, 0.0, 0.5],
+              "rotation": [0.0, 0.0, 0.0]
+            },
+            {
+              "prefab": "Assets/Prefabs/Target_Stake.prefab",
+              "position": [3.0, 0.0, 0.5],
+              "rotation": [0.0, 0.0, 0.0]
+            }
+          ]
+        }
+      }
+    ],
+    "validation_notes": [
+      "所有 Prefab 不包含 C++ 组件（如 AttackComponent、HealthComponent），只有 O3DE 内置组件（Mesh, PhysX Collider, PhysX Character Controller）。",
+      "材质路径和命名与 AutomationTestAgent 的测试脚本命名约定一致。",
+      "20x20m 布局符合 ProducerAgent 和 GameDirectorAgent 的定义。",
+      "性能风险：总 Draw Calls < 10，总 Collider 数 < 7，远低于 M1 性能基线。",
+      "目标 Prefab 的命名 (Target_Stake) 为后续自动化测试脚本通过 `FindEntityByName` 获取实体 ID 提供了稳定的名称。"
+    ]
+  }
+}
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **EngineIntegrationAgent** | **高 (阻塞)** | 必须确认 O3DE 项目已创建并编译过至少一次。我的所有 Editor 操作（创建材质、Prefab、关卡）都依赖于一个可运行的 Editor 和正确的项目环境。**如果项目未编译或处于破损状态，我的操作将无法执行。** |
+| **BuildMasterAgent** | **高 (阻塞)** | 必须确认 `CMake` 配置正确，且编辑器可正常启动。**如果编辑器的构建缓存是脏的（如引用了不存在的 gem），打开编辑器会崩溃。** 我需要一个稳定的 Editor 环境。 |
+| **GameplayProgrammerAgent** | **低** | 对于 M1 来说，我不需要其代码（所有组件是内置的）。但在 M2 阶段，如果其添加了 `AttackComponent`，我需要在 `Player_Cube` Prefab 上挂载该组件。**目前不需要**。 |
+| **EnvironmentArtAgent** | **低** | 我的布局工作完成后，其可以微调。但在 M1，我的布局就是最终布局。 |
+
+**O3DE/MCP 能力**:
+-   本轮我输出了 `editor_action_spec`（见上），这是一个 **dry-run** 计划。
+-   一旦下游 Agent（如 EngineIntegrationAgent）确认项目环境就绪，此 `editor_action_spec` 可由人工审核后执行，或由后续的 **LevelDesignerAgent** 或 **EnvironmentArtAgent** 作为真实 MCP 操作的基础。**我不能自己执行这些操作**，因为当前是 dry-run。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): Editor 在加载创建了 `PhysX Character Controller` 的 Prefab 时崩溃，如果项目配置不正确。**
+    -   **验证方式**: 在部署 `editor_action_spec` 前，由 `EngineIntegrationAgent` 手动打开一次 Editor 并创建一个只有 `Character Controller` 的实体，确认编辑器不会崩溃。如果崩溃，检查 PhysX gem 是否正确启用。
+    -   **缓解措施**: 如果崩溃，我将把 `Player_Cube` Prefab 中的 `Character Controller` 降级为简单的 `PhysX Collider` + 手动控制脚本（不推荐，但安全）。**保守假设：PhysX Gem 已正确启用，Character Controller 可用。**
+
+-   **风险2 (中): 材质文件路径或名称拼写错误，导致 Prefab 加载时资源缺失。**
+    -   **验证方式**: 在 M1 验收时，由 QA 或 AutomationTestAgent 手动检查每个 Prefab 的材质引用是否有效（打开 Prefab 确认网格有材质显示）。
+    -   **缓解措施**: 在 `editor_action_spec` 中，材质路径使用完整的 `Assets/Materials/Prototype/...` 形式，并在创建 Prefab 前先创建材质，确保引用存在。如果创建顺序错误，我会在 `validation_notes` 中记录下来。
+
+-   **风险3 (低): 目标 `Target_Stake` 的 Collision Layer 设置为 `Target`，但游戏玩家的攻击 Overlap 检测可能只检测 `Default` 层。**
+    -   **验证方式**: M1.2 交付后由 QA 测试。
+    -   **缓解措施**: `GameplayProgrammerAgent` 在实现 Overlap 检测时，应指定检测所有碰撞层，或明确设置帧掩码匹配 `Target` 层。我在 spec 中已将其设为 `Target` 层，如果后期冲突，只需在 Editor 中修改该实体的 Collision Layer 属性即可。**不是阻塞问题**。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出上述 `editor_action_spec` JSON。
+    2.  **等待输入**: 等待 **EngineIntegrationAgent** 和 **BuildMasterAgent** 确认项目环境就绪，Editor 可安全启动。
+    3.  **启动下游**: 一旦环境和构建通过，本 `editor_action_spec` 可被用于执行实际的 Editor 操作。通知 **EnvironmentArtAgent** 或 **LevelDesignerAgent** 我的布局已就绪，他们可以在此基础上进行微调。
+    4.  **初始执行**: 在 M1.1 启动前，由我（或其后的人工）按照此 `editor_action_spec` 手动执行一次 Editor 操作，创建所有资产。如果需要，我可以将步骤拆分成一个个小的 MCP 调用。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**我输出了 `editor_action_spec`，这是一个未来需要执行的 MCP 操作计划。当前是 dry-run / needs approval。**
+
+-   **当前权限**: 仅输出文档 (`/plans/editor/M1_editor_action_spec.json`)。
+-   **未来权限**: 一旦 **EngineIntegrationAgent** 确认项目环境就绪，且此计划被人工批准，我可以执行 `o3de_entity_create`, `o3de_prefab_create`, `o3de_material_set_properties`, 和 `o3de_level_blockout_generate` 等工具调用。所有操作需要 `editor_low_risk` 或 `editor_batch` 权限。
+-   **不会执行的操作**: 我不会创建任何需要 C++ 编译的组件，不会修改项目配置文件（如 `project.json`），不会执行构建命令。这些是 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 的职责。
+
+---
+
+**EditorToolsAgent 本轮输出结束**。我已完成 M1 原型的资产和布局规划。等待 EngineIntegrationAgent 确认项目环境就绪后，我的 `editor_action_spec` 即可转化为实际的 MCP 操作。
+## 2026-04-28T13:59:14.194082+00:00 / Game Feature Package / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **C++ Gameplay Slice**
+   - status: `applied`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: Workflow found an explicit o3de_codegen_spec and prepared project Gem code changes.
+   - outputs:
+     - `Gem/Source/Gameplay/AttackComponent.h`
+     - `Gem/Source/Gameplay/AttackComponent.cpp`
+   - next gate: Run build validation.
+3. **CMake and Module Registration**
+   - status: `applied`
+   - owner: `EngineIntegrationAgent / BuildMasterAgent`
+   - summary: Codegen plan includes TypeIds, xxproject_files.cmake entries, and XXProjectModule.cpp descriptors.
+   - outputs:
+     - `Source/Gameplay/AttackComponent.h`
+     - `Source/Gameplay/AttackComponent.cpp`
+     - `AttackComponent::CreateDescriptor()`
+   - next gate: Build profile Editor/GameLauncher target.
+4. **Build Validation**
+   - status: `planned`
+   - owner: `BuildMasterAgent`
+   - summary: Build commands are prepared but not executed by this package yet.
+   - outputs:
+     - `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+     - `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+   - next gate: Run the matching command for your platform after codegen is applied.
+5. **Editor MCP Scene Package**
+   - status: `gated`
+   - owner: `BuildMasterAgent / EditorToolsAgent`
+   - summary: Editor MCP output is blocked until codegen is applied and the Editor build passes.
+   - outputs:
+     - `build_status=not-run`
+   - next gate: Apply codegen, build Editor successfully, then rerun with --build-status passed.
+6. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+- `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+
+### Package Notes
+- C++ stage is driven by o3de_codegen_spec and can update files, TypeIds, CMake, and module descriptors.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.
+## 2026-04-28T14:34:34.217616+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，EditorToolsAgent 已根据 ProducerAgent 的初始拆解和上游上下文，开始执行我的职责。
+
+### 1. 我理解的目标
+
+我的目标是实现 M1.1 里程碑中的**场景搭建**部分。具体来说：
+
+-   在 O3DE Editor 中创建并配置 `M1_TrainingGround` 场景。
+-   创建 `Player_Cube` 和 `Target_Stake` 的 Prefab，使用引擎默认材质和几何体（立方体）。
+-   确保场景、实体和 Prefab 的命名规范与项目长期记忆和 `AutomationTestAgent` 的预期完全一致。
+-   **核心约束**：我的所有操作都必须在 `GameplayProgrammerAgent` 的 C++ 组件（`AttackComponent`, `PlayerControllerComponent`）编译成功并注入 Editor 之后才能生效。在此之前，我产出的 Prefab 上只能挂载引擎标准组件（如 `Mesh`, `PhysX Collider`, `PhysX Character Controller`）。
+
+### 2. 当前需求如何兼容已有系统
+
+我创建的场景和 Prefab 需要与以下系统完美兼容：
+
+-   **命名规范**：实体名称必须严格遵循 `Player_Cube` 和 `Target_Stake`，这是 `AutomationTestAgent` 的 `FindEntityByName` 和任何未来脚本化交互的基础。
+-   **物理系统 (PhysX)**：`Player_Cube` 需要一个 `PhysX Character Controller` 组件来实现移动，`Target_Stake` 需要一个静态的 `PhysX Collider` 组件，以便 `GameplayProgrammerAgent` 的物理 Overlap 检测能正确触发。
+-   **材质系统**：`Target_Stake` 上挂载的材质需要支持 `auto-exposed` 参数（如 `BaseColor`），以便 `GameplayProgrammerAgent` 在代码中通过 `CombatBus` 事件改变其颜色。我将使用 `StandardPBR` 材质，并公开 `BaseColor` 属性。
+-   **场景布局**：20x20m 的圆盘竞技场。为了性能，竞技场由纯色材质的地面和墙壁组成，不引入外部纹理。
+-   **EBus 契约**：我的 Prefab 不直接承载 EBus 逻辑。EBus 的广播和监听责任在 `GameplayProgrammerAgent` 的 C++ 组件中。我只需确保实体结构清晰，便于这些组件在未来挂载。
+
+### 3. 我要交付的具体清单
+
+我的交付物将是一系列 O3DE Editor 的操作计划和最终的 Prefab/场景文件。由于 `GameplayProgrammerAgent` 的代码尚未编译，我不能直接在 Editor 中挂载 C++ 组件。因此，我的交付物将作为 **dry-run 的编辑计划**。
+
+#### 交付物 1: 场景与 Prefab 创建蓝图 (`/editor/M1_ScenePrefabBlueprint.md`)
+
+这份文档详细描述了需要在 Editor 中执行的操作，是 `editor_action_spec` 的基础。
+
+**示例内容**:
+
+```markdown
+# M1.1 场景与 Prefab 创建蓝图
+
+## 1. 目标
+创建用于 M1 原型的核心场景 `M1_TrainingGround`，以及两个核心 Prefab：`Player_Cube.prefab` 和 `Target_Stake.prefab`。
+
+## 2. 依赖与门控
+- **门控条件**: 必须在 `GameplayProgrammerAgent` 的 C++ 组件 (`AttackComponent`, `PlayerControllerComponent`) 首次编译并加载到 Editor 之后，才能执行 `步骤 5` (挂载自定义组件)。
+- **前置依赖**: `EngineIntegrationAgent` 必须确保 `PhysX` Gem 在项目中启用。
+
+## 3. 实体命名表 (AutomationTestAgent 依赖)
+| 实体名称 | 类型 | 作用 |
+| :--- | :--- | :--- |
+| `Player_Cube` | 动态实体 (Character) | 玩家控制的立方体 |
+| `Target_Stake` | 静态实体 | 攻击目标木桩 |
+| `Ground` | 静态实体 | 20x20m 圆形竞技场地面 |
+| `Wall_1` | 静态实体 | 竞技场环形墙壁 (如有) |
+| `DirectionalLight` | 光源 | 场景主光源 |
+
+## 4. 组件挂载表 (M1.1 方案)
+
+### `Player_Cube.prefab`
+| 组件类型 | 属性设置 | 备注 |
+| :--- | :--- | :--- |
+| `Mesh` | Shape: Box, Material: 默认白色 | 代表玩家 |
+| `PhysX Character Controller` | Shape: Box, Dimensions: 1,1,1, Step Height: 0.1 | 用于移动和碰撞 |
+| *(未来)* `PlayerControllerComponent` | (等待 GameplayProgrammerAgent 实现) | 处理输入和移动逻辑 |
+| *(未来)* `AttackComponent` | (等待 GameplayProgrammerAgent 实现) | 处理攻击逻辑 |
+
+### `Target_Stake.prefab`
+| 组件类型 | 属性设置 | 备注 |
+| :--- | :--- | :--- |
+| `Mesh` | Shape: Box, Material: 新材质 `M_Target_Stake` | 目标 |
+| `PhysX Collider` | Shape: Box, Dimensions: 1,1,2, Trigger: true | 用作攻击检测触发器 |
+| *(未来)* `AttackTargetComponent` | (等待 GameplayProgrammerAgent 实现) | 处理被攻击逻辑 |
+| `Mesh` 的材质 `M_Target_Stake` | `BaseColor` 属性: 设置为 `auto-exposed` |  GameplayProgrammerAgent 通过此参数改变颜色 |
+
+## 5. 场景布局草图
+-   地面: 圆形 (半径 10m), 位于世界原点 (0,0,0)。
+-   `Player_Cube`: 位于 (0, 0.5, 5)。
+-   `Target_Stake`: 位于 (0, 1, -5)。
+-   墙壁: 围绕地面外围的圆形矮墙 (高度 1m)，以防止角色掉落。
+```
+
+#### 交付物 2: 干运行 Editor 操作规范 (editor_action_spec)
+
+这是一个符合要求的、具体的 MCP 操作计划，用于指导未来在 Editor 中的实际工作。
+
+```json
+{
+  "editor_action_spec": {
+    "version": 1,
+    "summary": "通过 Editor MCP 工具创建 M1.1 的原型场景和 Prefab。这包括创建实体、挂载标准组件、创建材质并设置属性。",
+    "source_agents": ["EditorToolsAgent"],
+    "actions": [
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_level_blockout_generate",
+        "dry_run": true,
+        "reason": "创建 20x20m 圆盘竞技场的灰色初始布局。这是玩家与目标交互的舞台。",
+        "arguments": {
+          "level": "M1_TrainingGround",
+          "style": "graybox",
+          "asset_path_policy": "Assets/Levels/M1/"
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_entity_create",
+        "dry_run": true,
+        "reason": "在场景中创建 Player_Cube 实体，作为玩家的控制对象。",
+        "arguments": {
+          "parent": "M1_TrainingGround",
+          "name": "Player_Cube",
+          "position": [0.0, 5.0, 0.5],
+          "components": [
+            {"type": "Mesh", "property_overrides": {"Shape": "Box"}},
+            {"type": "PhysX Character Controller", "property_overrides": {"Shape": "Box", "Dimensions": [1.0, 1.0, 1.0]}}
+          ]
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_entity_create",
+        "dry_run": true,
+        "reason": "创建 Target_Stake 实体，作为攻击目标。",
+        "arguments": {
+          "parent": "M1_TrainingGround",
+          "name": "Target_Stake",
+          "position": [0.0, -5.0, 1.0],
+          "components": [
+            {"type": "Mesh", "property_overrides": {"Shape": "Box"}},
+            {"type": "PhysX Collider", "property_overrides": {"Shape": "Box", "Trigger": true}}
+          ]
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_material_set_properties",
+        "dry_run": true,
+        "reason": "为 Target_Stake 创建一个新材质，并将其 BaseColor 属性设为 auto-exposed，以便 GameplayProgrammerAgent 后续能在代码中修改其颜色。",
+        "arguments": {
+          "material_path": "Assets/Materials/M_Target_Stake.material",
+          "material_template": "StandardPBR",
+          "property_overrides": [
+            {"name": "baseColor.enable", "value": true},
+            {"name": "baseColor.color", "value": [0.5, 0.5, 0.5, 1.0]},
+            {"name": "baseColor.useMaterialProperty", "value": false}
+          ],
+          "property_exposed": [
+            {"name": "baseColor.color", "exposed_name": "BaseColor"}
+          ]
+        }
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_prefab_create",
+        "dry_run": true,
+        "reason": "将 Player_Cube 和 Target_Stake 分别保存为 Prefab，以便在编辑器和未来 Agent（如 GameplayProgrammerAgent）中复用。",
+        "arguments": {
+          "entities": ["Player_Cube", "Target_Stake"],
+          "prefab_path_policy": "Assets/Prefabs/M1/"
+        }
+      }
+    ],
+    "validation_notes": [
+      "此方案使用了引擎内置的 PhysX 组件，不依赖自定义 C++ 组件。在 GameplayProgrammerAgent 的代码编译通过前，自定义组件无法挂载。",
+      "Target_Stake 的材质必须按此方案创建，否则 GameplayProgrammerAgent 无法通过 EBus 改变其颜色。",
+      "实体命名与 AutomationTestAgent 的测试脚本预期严格一致，避免后续返工。",
+      "当前所有操作设为 dry_run: true，执行需由 ProducerAgent 在 M1.1 编译通过后批准。"
+    ]
+  }
+}
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+-   **依赖关系**:
+    -   **GameplayProgrammerAgent (高)**: **阻塞依赖**。其 C++ 组件（`PlayerControllerComponent`, `AttackComponent`）是挂载到 Prefab 上的核心，其代码中的材质属性修改方式（`auto-exposed` 参数名）直接影响我创建材质时的 `property_exposed` 设置。
+    -   **EngineIntegrationAgent (中)**: 需要其确认 `PhysX` Gem 已在项目中启用，否则我无法添加 `PhysX Character Controller` 组件。
+    -   **AutomationTestAgent (中)**: 我的实体命名（`Player_Cube`, `Target_Stake`）必须与其 `FindEntityByName` 完全一致。这是一个需要严格对齐的接口。
+    -   **LevelDesignerAgent (低，未来)**: M1 场景非常简单，不需要 LevelDesignerAgent 输入。未来复杂关卡才需要其参与。
+    -   **BuildMasterAgent (低)**: 其报告将反馈 Editor 是否成功加载了我的 Prefab 和场景，以及是否编译了自定义组件。
+
+-   **O3DE/MCP 能力**:
+    -   **本轮需要**: 我输出了 `editor_action_spec`，这是一个**干运行**的 MCP 操作计划。它本身不执行任何 Editor 操作。
+    -   **未来需要**: 当 ProducerAgent 批准执行 M1.1 时，此 `editor_action_spec` 中的操作将被实际调用。届时，操作将被标记为 `dry_run: false` 并执行。这属于 **editor_low_risk** 权限（创建标准实体和材质）。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `GameplayProgrammerAgent` 的自定义组件名称或属性与我在 Prefab 中设计的预留位置不匹配。**
+    -   **验证方式**: 在 M1.1 代码合并后，由 `BuildMasterAgent` 编译并启动 Editor。我（EditorToolsAgent）或 `QAAgent` 加载 `M1_TrainingGround` 场景，检查 `Player_Cube` 和 `Target_Stake` 是否能成功挂载 `AttackComponent` 等组件。如果不能，说明组件命名或依赖有误。
+    -   **缓解措施**: 在 `ScenePrefabBlueprint.md` 中明确写明所有期望的组件名称和属性暴露名。要求 `GameplayProgrammerAgent` 在提交代码前，先与此文档对齐。
+
+-   **风险2 (中): 材质 `auto-exposed` 参数的名称与 `GameplayProgrammerAgent` 代码中使用的字符串不匹配。**
+    -   **验证方式**: 类似风险1。在 Editor 中，尝试通过 Script Canvas 或简单 C++ 组件修改材质的 `BaseColor`，确认其通过 `auto-exposed` 暴露的名称是否为 `BaseColor`。
+    -   **缓解措施**: 在 `ScenePrefabBlueprint.md` 和 `editor_action_spec` 中明确记录暴露参数名为 `BaseColor`，并要求 `GameplayProgrammerAgent` 在 C++ 代码中使用 `materialInstance->SetPropertyValue("BaseColor", ...)`。（根据之前的记忆，这是他计划使用的方案）。
+
+-   **风险3 (低): 自动化测试找不到正确的实体名称。**
+    -   **验证方式**: 在 M1.1 编译通过后，手动运行一次自动化测试（即使未完全通过），检查测试日志中 `FindEntityByName` 的返回值。
+    -   **缓解措施**: 严格执行命名表。我的所有操作都严格遵循 `Player_Cube` 和 `Target_Stake` 的命名。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出本文档（`/editor/M1_ScenePrefabBlueprint.md`）和 `editor_action_spec`。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 完成 C++ 组件代码并提供组件名称和材质参数名。等待 **EngineIntegrationAgent** 确认 `PhysX` Gem 已启用。
+    3.  **启动下游**: 将此 `editor_action_spec` 提交给 **ProducerAgent**，告知其 M1.1 场景搭建的详细计划。通知 **AutomationTestAgent** 实体命名已经确认。
+    4.  **初始执行**: 在 **BuildMasterAgent** 报告 Editor 编译成功后，激活 `editor_action_spec` 中标记为 `dry_run: false` 的步骤，在 Editor 中创建场景和 Prefab。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**需要，但作为干运行计划提交。**
+
+我已提交一个完整的 `editor_action_spec`，其中包含 5 个具体的 `o3de_*` 工具调用。这些操作将被路由到实际执行者（可能是另一个专门执行 Editor 操作的 Agent 或脚本）。所有操作都标记为 `dry_run: true`，这意味着它们处于**待审核**状态。
+
+-   **所需权限**: `editor_low_risk`, `editor_batch`。我的操作不涉及代码修改或高风险配置更改。创建实体、Prefab 和标准材质是编辑器使用的常规部分。
+-   **审批请求**: 一旦 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 的门控条件满足，我将请求 **ProducerAgent** 批准执行此 `editor_action_spec`。
+
+---
+
+**EditorToolsAgent 本轮输出结束。** 我已为 M1.1 的场景搭建制定了详细的干运行计划，并明确了与其他 Agent 的依赖和对接点。等待代码门打开后，我将执行这些计划，为玩家和程序猿搭建起工作的舞台。
+## 2026-04-28T15:04:06.889132+00:00 / Game Feature Package / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **Dynamic Module Coverage**
+   - status: `completed`
+   - owner: `ProducerAgent / ModuleRouter`
+   - summary: The request was expanded into dynamic game-system modules before code and Editor stages.
+   - outputs:
+     - `core_loop [M1]: Core Loop and Player Verbs`
+     - `stats_balance [M1]: Stats, Progression, and Balance`
+     - `combat_skills [M2]: Skill and Combat System`
+     - `enemy_ai [M3]: Enemy and AI System`
+     - `level_world [M1]: Level, Encounter, and World Structure`
+     - `inventory_items [M3]: Inventory and Item System`
+     - `weapons [M2]: Weapon System`
+     - `avatar_character [M2]: Avatar and Character System`
+     - `narrative_dialogue [M4]: Narrative and Dialogue System`
+     - `ui_hud [M3]: UI, HUD, and Menus`
+     - `feedback_audio_vfx [M2]: Feedback, Audio, and VFX`
+     - `quest_progress [M4]: Quest and Progress System`
+     - `save_persistence [M4]: Save, Progression Persistence, and Runtime Data`
+   - next gate: Every selected module should be mapped to design agents and code-output agents.
+3. **C++ Gameplay Slice**
+   - status: `applied`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: Workflow found an explicit o3de_codegen_spec and prepared project Gem code changes.
+   - outputs:
+     - `Gem/Source/CoreLoop/CombatBus.h`
+     - `Gem/Source/CoreLoop/StatsBus.h`
+     - `Gem/Source/CoreLoop/PlayerControllerComponent.h`
+     - `Gem/Source/CoreLoop/PlayerControllerComponent.cpp`
+     - `Gem/Source/CoreLoop/CombatComponent.h`
+     - `Gem/Source/CoreLoop/CombatComponent.cpp`
+     - `Gem/Source/CoreLoop/StatsComponent.h`
+     - `Gem/Source/CoreLoop/StatsComponent.cpp`
+     - `Gem/Source/CoreLoop/AttackComponent.cpp`
+     - `Gem/Source/StatsBalance/BalanceComponent.h`
+     - `Gem/Source/StatsBalance/BalanceComponent.cpp`
+     - `missing module code spec: combat_skills`
+     - `missing module code spec: enemy_ai`
+     - `missing module code spec: level_world`
+     - `missing module code spec: inventory_items`
+     - `missing module code spec: weapons`
+     - `missing module code spec: avatar_character`
+     - `missing module code spec: narrative_dialogue`
+     - `missing module code spec: ui_hud`
+     - `missing module code spec: feedback_audio_vfx`
+     - ... 2 more
+   - next gate: Run build validation.
+4. **CMake and Module Registration**
+   - status: `applied`
+   - owner: `EngineIntegrationAgent / BuildMasterAgent`
+   - summary: Codegen plan includes TypeIds, xxproject_files.cmake entries, and XXProjectModule.cpp descriptors.
+   - outputs:
+     - `Source/CoreLoop/PlayerControllerComponent.h`
+     - `Source/CoreLoop/PlayerControllerComponent.cpp`
+     - `Source/CoreLoop/CombatComponent.h`
+     - `Source/CoreLoop/CombatComponent.cpp`
+     - `Source/CoreLoop/StatsComponent.h`
+     - `Source/CoreLoop/StatsComponent.cpp`
+     - `Source/CoreLoop/CombatBus.h`
+     - `Source/CoreLoop/StatsBus.h`
+     - `Source/CoreLoop/AttackComponent.cpp`
+     - `Source/StatsBalance/BalanceComponent.h`
+     - `Source/StatsBalance/BalanceComponent.cpp`
+     - `XXProject::PlayerControllerComponent::CreateDescriptor()`
+     - `XXProject::CombatComponent::CreateDescriptor()`
+     - `XXProject::StatsComponent::CreateDescriptor()`
+     - `PlayerControllerComponent::CreateDescriptor()`
+     - `AttackComponent::CreateDescriptor()`
+     - `BalanceComponent::CreateDescriptor()`
+   - next gate: Build profile Editor/GameLauncher target.
+5. **Build Validation**
+   - status: `planned`
+   - owner: `BuildMasterAgent`
+   - summary: Build commands are prepared but not executed by this package yet.
+   - outputs:
+     - `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+     - `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+   - next gate: Run the matching command for your platform after codegen is applied.
+6. **Editor MCP Scene Package**
+   - status: `gated`
+   - owner: `BuildMasterAgent / EditorToolsAgent`
+   - summary: Editor MCP output is blocked until codegen is applied and the Editor build passes.
+   - outputs:
+     - `build_status=not-run`
+   - next gate: Apply codegen, build Editor successfully, then rerun with --build-status passed.
+7. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+- `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+
+### Package Notes
+- C++ stage is driven by o3de_codegen_spec and can update files, TypeIds, CMake, and module descriptors.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.
+## 2026-04-28T16:09:49.765412+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，EditorToolsAgent 已就位。
+
+根据 ProducerAgent 的初始拆解、GameDirectorAgent 的体验目标以及项目长期记忆，我作为 EditorToolsAgent 的职责是：在 M1.5 阶段，**不对任何 O3DE Editor 场景、实体、预制体进行实际操作**，而是为后续的 `level_world` 模块（M1.5.2）提供详细的 Editor 操作计划。我将确保所有计划与既有系统的命名规范、组件依赖和目录结构完全兼容。
+
+---
+
+### 1. 我理解的目标
+
+我的核心交付物是一个 **`editor_action_spec`** 草案，描述在 M1.5.2 集成阶段，我（或其他 Editor 操作 Agent）将如何创建 Soulslike 原型所需的 Editor 内容。此计划将严格遵循以下前提：
+
+- **依赖阻塞**: 此计划的前提是 `GameplayProgrammerAgent` 已完成所有 C++ 代码（`SoulsCharacterController`, `StaminaComponent`, `ComboAttackComponent`）的编写，且 `BuildMasterAgent` 已报告 `Editor.exe` 编译成功。
+- **设计输入**: 此计划将吸收 `LevelDesignerAgent` 对竞技场布局的设计，以及 `CreativeDirectorAgent` 对“Cube vs Cube”视觉方向的决定。
+- **内容限制**: 所有实体将使用引擎默认的 Cube、Sphere 等基本几何体，**不导入任何外部模型**。所有材质将使用 Editor 内置的默认材质或通过简单参数调整得到。
+
+**当前目标**：输出一个 `dry-run` 状态的 `editor_action_spec`，详细规划了如何创建 `Player_Cube`、`Target_Stake` 和 `Soulslike_Arena` 场景。此计划是纯文本，不执行任何 Editor 操作。
+
+---
+
+### 2. 当前需求如何兼容已有系统
+
+我的计划必须与既有的项目记忆和 M1 成果完全兼容，特别是命名规范、EBus 依赖和预制体结构。
+
+- **命名规范兼容**:
+    - 我继续沿用 `Player_Cube` 和 `Target_Stake` 作为核心实体的命名，这直接匹配 `AutomationTestAgent` 的 `TestComponent` 中 `FindEntityByName` 的查找逻辑。
+    - 场景文件命名为 `Soulslike_Arena.prefab`，这来自 `ProducerAgent` 的拆解，与其他 Agent 的引用一致。
+
+- **组件依赖兼容**:
+    - `Player_Cube` 实体必须挂载 `SoulsCharacterController`、`StaminaComponent`、`ComboAttackComponent` 等自定义 C++ 组件。由于这些组件在 M1.5.1 之前尚未通过编译验证，**我的计划中不会包含任何组件挂载的编辑器操作**。我将把这些组件的挂载需求记录为“依赖项”，等待 `BuildMasterAgent` 的通知。
+    - `Target_Stake` 实体将使用既有的 `Static Mesh` 组件，无需自定义 C++ 组件。其碰撞检测逻辑（触发 `CombatBus::OnAttackHit`）将由 `GameplayProgrammerAgent` 在代码中处理，我不需要为其添加特殊的物理组件。
+
+- **EBus 契约兼容**:
+    - 竞技场内不需要任何 EBus 发布者或监听者。所有交互逻辑（攻击、命中、闪避）都通过 C++ 组件内部的 EBus 通信完成，这些通信不涉及场景中的 Editor 对象。因此，我的计划无需创建任何 EBus 路由或消息处理器。
+
+- **预制体目录结构兼容**:
+    - 所有新创建的预制体将存放在 `Assets/UI/HUD/` 之外（这是 UI 模块的目录），而是遵循 `Assets/Game/` 或 `Assets/Levels/` 的路径。具体来说，`Soulslike_Arena.prefab` 将位于 `Assets/Levels/M1_5/`，而 `Player_Cube.prefab` 和 `Target_Stake.prefab` 将位于 `Assets/Game/Characters/` 和 `Assets/Game/Props/`。这与“资产目录结构”建议中的逻辑一致（将可复用实体预制体化）。
+
+---
+
+### 3. 具体交付清单
+
+**交付物**: `/doc/editor_tools/EditorActionPlan_M1.5.md`
+
+该文档将包含一个完整的 `editor_action_spec` 草案，以及详尽的步骤说明和验证指南。
+
+**交付物内容概要 (核心 JSON 块)**:
+
+```json
+{
+  "editor_action_spec": {
+    "version": 1,
+    "summary": "创建 M1.5 Soulslike 原型所需的 Editor 场景和预制体（仅限引擎默认几何体）。",
+    "source_agents": ["EditorToolsAgent", "LevelDesignerAgent"],
+    "dependencies": [
+      "M1.5.1 代码编译通过且 Editor 可启动",
+      "LevelDesignerAgent 输出竞技场布局图（标注玩家出生点、木桩位置）",
+      "GameplayProgrammerAgent 确认自定义 C++ 组件名称（SoulsCharacterController, StaminaComponent, ComboAttackComponent）"
+    ],
+    "actions": [
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_entity_create",
+        "dry_run": true,
+        "reason": "创建玩家角色预制体。",
+        "arguments": {
+          "parent_prefab": "Assets/Game/Characters/Player_Cube.prefab",
+          "entities": [
+            {
+              "name": "Player_Cube",
+              "components": [
+                {"type": "EditorMeshComponent", "properties": {"mesh_asset": "engine_assets/meshes/unit_cube.fbx", "material": "default_grey"}},
+                {"type": "PhysXColliderComponent", "properties": {"shape": "Capsule", "radius": 0.5, "height": 2.0}}
+              ]
+            }
+          ]
+        },
+        "validation_notes": "玩家实体使用 Capsule 碰撞体以模拟角色体积，使用灰色默认材质。此实体将等待后续挂载自定义 C++ 组件。"
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_entity_create",
+        "dry_run": true,
+        "reason": "创建目标木桩预制体。",
+        "arguments": {
+          "parent_prefab": "Assets/Game/Props/Target_Stake.prefab",
+          "entities": [
+            {
+              "name": "Target_Stake",
+              "components": [
+                {"type": "EditorMeshComponent", "properties": {"mesh_asset": "engine_assets/meshes/unit_cube.fbx", "material": "default_red"}},
+                {"type": "PhysXColliderComponent", "properties": {"shape": "Box", "dimensions": [1.0, 1.0, 2.0]}}
+              ]
+            }
+          ]
+        },
+        "validation_notes": "目标使用红色材质以方便识别。其碰撞体用于物理交互，但攻击判定逻辑由代码处理。"
+      },
+      {
+        "actor": "LevelDesignerAgent",
+        "tool": "o3de_level_blockout_generate",
+        "dry_run": true,
+        "reason": "创建 Soulslike 竞技场的灰盒布局。",
+        "arguments": {
+          "level_name": "Soulslike_Arena",
+          "save_path": "Assets/Levels/M1_5/Soulslike_Arena.prefab",
+          "layout_style": "enclosed_arena",
+          "arena_dimensions": {"radius": 20.0, "floor_height": 0.0, "wall_height": 5.0}
+        },
+        "validation_notes": "一个平坦的圆形竞技场，配有简单的墙壁。玩家出生点在圆心，木桩在圆心前方 5 米处。LevelDesignerAgent 将调整此布局以匹配其设计。"
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_lighting_setup",
+        "dry_run": true,
+        "reason": "为竞技场添加基础光源，确保可见性。",
+        "arguments": {
+          "target_level": "Assets/Levels/M1_5/Soulslike_Arena.prefab",
+          "lighting_preset": "daytime_outdoor",
+          "add_directional_light": true,
+          "add_skybox": true
+        },
+        "validation_notes": "使用预设的户外日间光照，仅用于提供足够的照明。不引入任何复杂的动态光影。"
+      },
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_prefab_create",
+        "dry_run": true,
+        "reason": "将玩家和目标放置到竞技场中，并保存为完整场景。",
+        "arguments": {
+          "target_level": "Assets/Levels/M1_5/Soulslike_Arena.prefab",
+          "instances": [
+            {"prefab_path": "Assets/Game/Characters/Player_Cube.prefab", "transform": {"position": [0, 0, 0]}},
+            {"prefab_path": "Assets/Game/Props/Target_Stake.prefab", "transform": {"position": [0, 5, 0]}}
+          ]
+        },
+        "validation_notes": "玩家在原点，木桩在 Z 轴正方向 5 米处。这是 LevelDesignerAgent 将细化的初始布局。"
+      }
+    ],
+    "post_creation_gate": [
+      "所有自定义 C++ 组件（SoulsCharacterController, StaminaComponent, ComboAttackComponent）已由 GameplayProgrammerAgent 通过 EBus 自动化或手动方式附加到 Player_Cube 实体上。",
+      "GameplayProgrammerAgent 已将 Target_Stake 的材质绑定到 `OnAttackHit` 事件，以实现白色闪烁反馈。"
+    ],
+    "validation_notes": [
+      "上述所有操作均为 dry-run。在 M1.5.1 代码编译通过之前，不得执行任何操作。",
+      "预制体路径需与 DevOpsAgent 和 AutomationTestAgent 的引用一致，避免 CI 测试中断。",
+      "此计划假设 LevelDesignerAgent 的布局设计为简单的圆形竞技场。如果其设计更复杂（如带台阶或障碍物），此计划需要更新。"
+    ]
+  }
+}
+```
+
+**文档附加内容**: 除核心 JSON 块外，文档中还将包含：
+- **组件依赖表**: 明确列出 `Player_Cube` 未来需要挂载的自定义组件及其负责人（`GameplayProgrammerAgent`）。
+- **资产清单**: 列出所有会创建的预制体及其预期路径。
+- **验证步骤**: 在 M1.5.2 阶段，QA 应如何验证场景是否正确加载，以及实体命名是否正确。
+
+---
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 我依赖其产出自定义 C++ 组件。如果组件未就位，我的 Editor 操作（挂载组件）无法进行。这是**阻塞性依赖**。 |
+| **LevelDesignerAgent** | **高 (阻塞)** | 我依赖其输出的竞技场布局设计（大小、形状、障碍物）。没有此设计，我的 `o3de_level_blockout_generate` 操作没有输入参数。 |
+| **CreativeDirectorAgent** | **中** | 我依赖其对“Cube vs Cube”视觉方向的最终确认（例如 Cube 颜色、默认材质选择）。这影响我创建实体时的材质参数。 |
+| **BuildMasterAgent** | **中** | 我依赖其确认 Editor 构建成功，然后我才能启动任何 Editor 操作。没有一个可运行的 Editor，我的所有操作都是空谈。 |
+| **AutomationTestAgent** | **低** | 我需要确认我的实体命名（`Player_Cube`, `Target_Stake`）与其 `TestComponent` 中的 `FindEntityByName` 完全匹配。不匹配将导致 CI 测试失败。 |
+| **DevOpsAgent** | **低** | 我需要了解其 CI 中加载场景的路径，以确保我创建的预制体路径与其预期一致。 |
+
+**O3DE/MCP 能力**: **本轮不需要 MCP 操作**。我的所有交付物都是纯文本设计文档和 JSON 计划。当 M1.5.2 阶段启动且所有依赖满足时，我将提交一个描述上述 `editor_action_spec` 的 MCP 操作请求（标记为 `needs approval`）。
+
+---
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `GameplayProgrammerAgent` 的自定义 C++ 组件名称/接口与我的计划不符**。例如，组件名为 `PlayerController` 而非 `SoulsCharacterController`。
+    -   **验证方式**: 在 M1.5.1 代码提交后，审阅 `GameplayProgrammerAgent` 的 GameComponentDescriptors.h 或类似文件，确认准确的组件类名。
+    -   **缓解措施**: 在我的 `editor_action_spec` 文档中，将组件名称标记为“待确认”，并链接到 `GameplayProgrammerAgent` 的交付物。在 M1.5.2 开始前，与 `GameplayProgrammerAgent` 进行口头或文字确认。
+
+-   **风险2 (中): `LevelDesignerAgent` 的竞技场设计过于复杂，无法用简单的 `o3de_level_blockout_generate` 实现**。例如，设计要求多层平台或复杂的碰撞体。
+    -   **验证方式**: 提前审阅 `LevelDesignerAgent` 的布局草图或概念图。如果其设计超出了我的计划范围，则需要更新计划。
+    -   **缓解措施**: 在与 `LevelDesignerAgent` 沟通时，明确说明 M1.5 阶段只做“灰盒”布局，任何复杂的几何体（如支柱、拱门）都会大幅增加实现复杂度。我们将共同商定一个简化的、可接受的版本。
+
+-   **风险3 (低): 预制体路径与 `AutomationTestAgent` 或 `DevOpsAgent` 的预期不一致**。
+    -   **验证方式**: 在文档中明确列出所有预制体路径，并分享给相关 Agent 进行确认。
+    -   **缓解措施**: 在文档中建立“关键路径表”，要求所有涉及场景加载或实体查找的 Agent（`AutomationTestAgent`, `DevOpsAgent`, `QAAgent`）签字确认。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/editor_tools/EditorActionPlan_M1.5.md`。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 完成 C++ 组件编码，和 **LevelDesignerAgent** 输出竞技场布局设计。
+    3.  **启动下游**: 将我的 Editor 操作计划通知给 **LevelDesignerAgent** 和 **GameplayProgrammerAgent**，以便他们了解我的工作范围和依赖，并确保其交付物与我的计划兼容。
+    4.  **初始执行**: 当 M1.5.2 阶段启动，且 `BuildMasterAgent` 确认 Editor 构建通过后，我将提交一个 `dry-run / needs approval` 的 MCP 操作请求，负责实施上述 `editor_action_spec` 中的步骤。
+
+---
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有工作都是文档编制。在未来的 M1.5.2 阶段，当我实际需要创建 Editor 场景和实体时，我将使用 `needs approval` 标记提交 MCP 操作请求。
+
+---
+
+**EditorToolsAgent 本轮输出结束。** 我已经为 M1.5 原型阶段输出了完整的 Editor 操作计划（`dry-run`），明确了所有依赖和风险，并确保了与既有系统的兼容性。等待 `GameplayProgrammerAgent` 和 `LevelDesignerAgent` 的交付物就绪后，我将启动实际的 Editor 内容创建。
+## 2026-04-28T16:09:49.815156+00:00 / Game Feature Package / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **Dynamic Module Coverage**
+   - status: `completed`
+   - owner: `ProducerAgent / ModuleRouter`
+   - summary: The request was expanded into dynamic game-system modules before code and Editor stages.
+   - outputs:
+     - `core_loop [M1]: Core Loop and Player Verbs`
+     - `stats_balance [M1]: Stats, Progression, and Balance`
+     - `combat_skills [M2]: Skill and Combat System`
+     - `enemy_ai [M3]: Enemy and AI System`
+     - `level_world [M1]: Level, Encounter, and World Structure`
+     - `inventory_items [M3]: Inventory and Item System`
+     - `weapons [M2]: Weapon System`
+     - `avatar_character [M2]: Avatar and Character System`
+     - `narrative_dialogue [M4]: Narrative and Dialogue System`
+     - `ui_hud [M3]: UI, HUD, and Menus`
+     - `feedback_audio_vfx [M2]: Feedback, Audio, and VFX`
+     - `quest_progress [M4]: Quest and Progress System`
+     - `save_persistence [M4]: Save, Progression Persistence, and Runtime Data`
+   - next gate: Every selected module should be mapped to design agents and code-output agents.
+3. **C++ Gameplay Slice**
+   - status: `waiting`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: No valid o3de_codegen_spec was emitted, so no C++ files can be created.
+   - outputs:
+     - `This is expected when the agent output is still a design plan only.`
+     - `C++ generation must come from GameplayProgrammerAgent/EngineIntegrationAgent structured output.`
+   - next gate: Rerun after agents emit a complete o3de_codegen_spec, or ask GameplayProgrammerAgent for a code slice.
+6. **Editor MCP Scene Package**
+   - status: `gated`
+   - owner: `BuildMasterAgent / EditorToolsAgent`
+   - summary: Editor MCP output is blocked until codegen is applied and the Editor build passes.
+   - outputs:
+     - `build_status=not-run`
+   - next gate: Apply codegen, build Editor successfully, then rerun with --build-status passed.
+7. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- none
+
+### Package Notes
+- C++ stage has no work because o3de_codegen_spec was missing or invalid.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.
+## 2026-04-29T02:02:22.493580+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，EditorToolsAgent 已启动。我已收到上游上下文，包括 ProducerAgent 的初始拆分、GameDirectorAgent 的体验目标，以及动态模块计划中 `level_world` (M1) 模块的职责。
+
+---
+
+## 1. 我理解的目标
+
+根据 `level_world` 模块的设计和 `EditorToolsAgent` 的核心职责，我在 M1.x 阶段的目标是：
+
+- **目标 1 (场景基础)**: 为 `M1.5_TrainingGround` 场景提供技术落地方案。我负责规划并执行通过 O3DE Editor 创建场景、放置实体、添加基础组件等操作，而**不是编写 C++ 代码**。
+- **目标 2 (编辑器资产)**: 确保所有基于默认几何体 (`cube`, `sphere`) 的场景元素（玩家、敌人、地面）能正确创建并保存为 Editor 资产。不创建任何自定义模型或材质。
+- **目标 3 (组件清单)**: 为 `LevelDesignerAgent` 提供一份清晰的技术指南，说明如何在场景中配置实体（如 `Target_Stake`），以确保其与 `GameplayProgrammerAgent` 即将实现的碰撞检测逻辑兼容。此阶段我不直接操作场景，而是产出可执行的 `editor_action_spec` 计划。
+- **目标 4 (MCP 操作规划)**: 产出 M1.1 阶段 Editor 操作的 `dry-run` 计划，但代码编译通过后才执行。
+
+## 2. 当前需求如何兼容已有系统
+
+**结论：完全兼容，无冲突。**
+
+- **道具/背包 (Inventory/Items)**: M1.x 阶段不涉及。我的场景创建不需要考虑任何与道具、背包相关的 EBus 或组件。在场景中放置 `Player_Cube` 和 `Target_Stake` 时，不需要添加 `InventoryComponent` 或 `WeaponComponent`。
+- **交互 (Interaction)**: M1.x 阶段只有“攻击击中 Target”这一种交互方式。这完全通过 `OnCollide` 事件实现，**不涉及** `InteractBus`。我在场景中不需要配置任何 `InteractComponent`。
+- **数据 (SoulsPlayerData)**: 我不会在场景中操作 `SoulsPlayerData`。所有数据管理由 C++ 组件 (`StaminaComponent`, `SoulsCharacterController`) 内部处理。场景的 `Player_Cube` 实体只需挂载这些 C++ 组件的占位符（如果有），但更可能是在 M1.1 代码就绪后，由 `GameplayProgrammerAgent` 在 C++ 中动态创建这些组件。
+- **EBus 契约**: 我的场景创建不涉及任何 EBus 事件或处理。`SoulsCombatBus` 和 `SoulsPlayerDataBus` 的接口定义由 `SystemDesignerAgent` 产出，由 `EngineIntegrationAgent` 确保集成，与我的 Editor 操作无关。我唯一需要确认的是：`LevelDesignerAgent` 计划放置的 `Target_Stake` 实体上是否应包含 `PhysicsComponent`（用于触发 `OnCollide` 事件）。答案是肯定的。我将在 `editor_action_spec` 中明确要求添加该组件。
+- **模块映射**: 根据动态模块计划，`level_world` 的设计由 `LevelDesignerAgent`, `GameDirectorAgent`, `CombatDesignerAgent` 负责。我的职责是根据他们的设计，产出 Editor 操作的技术方案。因此，我理解的目标是**技术落地**，而非**设计决策**。
+
+**兼容性检查**: 项目记忆中的 `Assets/UI/...` 和 `Assets/...` 资产结构与我的工作无关。我的场景创建使用的是引擎默认几何体，不需要导入任何外部资产。这与项目记忆中的“使用默认几何体”完全一致。无风险。
+
+## 3. 交付清单
+
+我的交付物是一个 `editor_action_spec` 计划和一个技术指南。
+
+1.  **`/doc/editor/LevelBlockout_Plan_M1.0.md`**
+    - **内容**: 一份详细的技术规划文档，说明在 M1.1 `LevelDesignerAgent` 开始场景创作之前，需要由 `EngineIntegrationAgent` 或通过手动方式完成的 Editor 准备工作。
+    - **关键条目示例**:
+        - **前提条件**: O3DE Editor 必须能够正常打开并加载 `XXProject`。`EngineIntegrationAgent` 确认 `GameLauncher` 编译通过。
+        - **Collider 配置**: 所有参与碰撞检测的实体（`Player_Cube`, `Target_Stake`, 地面）必须显式挂载 `PhysicsColliderComponent`，并启用 `Trigger` 或 `Solid` 模式。`Target_Stake` 必须设置为 `Trigger` 模式，以便 `GameplayProgrammerAgent` 的 `ComboAttackComponent` 接收 `OnTriggerEnter` 事件。
+        - **地面**: 一个足够大的 `cube`（如 100x1x100），使用 `BoxShapeComponent` 和 `PhysicsColliderComponent`，材质为纯灰色（RGB 128/128/128）。
+        - **玩家Cube**: 一个 1x1x1 的 Cube，使用 `BoxShapeComponent` 和 `PhysicsColliderComponent`（非 Trigger，Solid），材质为纯蓝色（RGB 0/128/255）。**不需要**任何自定义 C++ 组件在这个阶段挂载，因为代码组件将在 M1.1 通过 `GameplayProgrammerAgent` 的代码在运行时生成。
+        - **Target_Stake**: 一个半径为 0.5 的 Sphere，材质为纯红色（RGB 255/0/0），挂载 `SphereShapeComponent` 和 `PhysicsColliderComponent`（Trigger 模式）。
+        - **灯光**: 一个简单的 `DirectionalLight` 实体（亮度 1.0，颜色 = 白色），位置在 (0, 10, -45) 或场景正上方。
+
+2.  **`/doc/editor/editor_action_spec_M1.1_dry_run.json`**
+    - **内容**: 一个 JSON 格式的 **`dry-run`** MCP 操作计划，供 `LevelDesignerAgent` 或我自己在 M1.1 `GameplayProgrammerAgent` 代码提交并编译通过后执行。
+    - **草稿**:
+        ```json
+        {
+          "editor_action_spec": {
+            "version": 1,
+            "summary": "为 M1.5_TrainingGround 场景创建初始基础布局。",
+            "source_agents": ["LevelDesignerAgent", "EditorToolsAgent"],
+            "actions": [
+              {
+                "actor": "LevelDesignerAgent",
+                "tool": "o3de_level_blockout_generate",
+                "dry_run": true,
+                "reason": "为 M1.5 Soulslike 原型创建基础几何体场景。",
+                "arguments": {
+                  "level": "M1.5_TrainingGround",
+                  "style": "graybox",
+                  "asset_path_policy": "Levels/M1.5_TrainingGround/",
+                  "terrain": {
+                    "shape": "plane",
+                    "size": [100, 100],
+                    "position": [0, 0, 0],
+                    "material": "Base/Gray"
+                  }
+                }
+              },
+              {
+                "actor": "LevelDesignerAgent",
+                "tool": "o3de_entity_create",
+                "dry_run": true,
+                "reason": "创建一个代表玩家的 Cube 实体。",
+                "arguments": {
+                  "parent": "M1.5_TrainingGround",
+                  "entity_name": "Player_Cube",
+                  "components": [
+                    {"type": "BoxShapeComponent", "dimensions": [1, 1, 1]},
+                    {"type": "PhysicsColliderComponent", "collider_config": {"is_trigger": false, "collision_layer": "Player", "collision_group": "Default"}},
+                    {"type": "PhysicsRigidBodyComponent", "mass": 10}
+                  ],
+                  "spawn_transform": {"translate": [0, 0, 0.5]}
+                }
+              },
+              {
+                "actor": "LevelDesignerAgent",
+                "tool": "o3de_entity_create",
+                "dry_run": true,
+                "reason": "创建一个代表 Target_Stake 的 Sphere 实体。",
+                "arguments": {
+                  "parent": "M1.5_TrainingGround",
+                  "entity_name": "Target_Stake",
+                  "components": [
+                    {"type": "SphereShapeComponent", "radius": 0.5},
+                    {"type": "PhysicsColliderComponent", "collider_config": {"is_trigger": true, "collision_layer": "Enemy", "collision_group": "Default"}}
+                  ],
+                  "spawn_transform": {"translate": [5, 0, 0.5]}
+                }
+              },
+              {
+                "actor": "LevelDesignerAgent",
+                "tool": "o3de_level_save",
+                "dry_run": true,
+                "reason": "保存场景文件。",
+                "arguments": {
+                  "level_path": "Levels/M1.5_TrainingGround/M1.5_TrainingGround.ly"
+                }
+              }
+            ],
+            "validation_notes": [
+              "此计划依赖于 O3DE Editor 已正确加载且 `GameLauncher` 编译通过。",
+              "所有组件均为引擎内置组件（BoxShape, SphereShape, PhysicsCollider），无需任何自定义 C++ 代码。",
+              "`Target_Stake` 的 `PhysicsColliderComponent` 设置为 `is_trigger = true`，以支持 `OnTriggerEnter` 事件，这与 GameplayProgrammerAgent 的预期一致。",
+              "地面使用 `o3de_level_blockout_generate` 创建，无需手动放置 Cube。",
+              "灯光和相机在此阶段假设已默认存在，后续可调整。"
+            ]
+          }
+        }
+        ```
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **EngineIntegrationAgent** | **高 (阻塞)** | **核心阻塞依赖。** 我必须等待其确认 O3DE Editor 可以正常打开 `XXProject` 并加载场景框架。如果 Editor 本身无法运行，我无法执行任何 Editor 操作。 |
+| **LevelDesignerAgent** | **高 (阻塞)** | 我需要其输出关于 `M1.5_TrainingGround` 的详细场景设计（布局、实体位置、碰撞体类型）。虽然我可以基于通用原则产出 `dry-run` 计划，但最终可执行的 `editor_action_spec` 必须反映其设计。 |
+| **GameplayProgrammerAgent** | **中** | 我需要其确认 `Player_Cube` 和 `Target_Stake` 的碰撞检测实现是否与我规划的 `Trigger` 模式一致。虽然我基于 `AutomationTestAgent` 的测试计划推断了 `Trigger` 模式，但仍需其确认。 |
+| **BuildMasterAgent** | **低** | 其确认的编译成功，是我可以安全挂载 C++ 组件的前提。但 M1.x 阶段我不挂载自定义 C++ 组件，因此此依赖低。 |
+| **O3DE/MCP 能力** | **高 (需要)** | 我的最终交付物是一个 `editor_action_spec`，它直接映射到 MCP 操作。我必须使用 `o3de_level_blockout_generate`, `o3de_entity_create`, `o3de_level_save` 等工具。当前我在产出 `dry-run` 计划，但最终执行时需要权限。 |
+
+## 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `LevelDesignerAgent` 对我的 `editor_action_spec` 计划中的实体布局、组件配置有不同意见，导致场景不符合其设计愿景。**
+    -   **验证方式**: 在 M1.1 `LevelDesignerAgent` 开始设计后，我需将其输出与我的 `dry-run` 计划进行交叉验证。如果实体位置、碰撞体类型或材质不符合其要求，则计划需修改。
+    -   **缓解措施**: 我的 `dry-run` 计划仅作为初始模板。我将明确标注：“此计划为技术可行性模板，最终场景布局和美学由 `LevelDesignerAgent` 决定。” 我会告知 `LevelDesignerAgent` 我的技术约束，并与他们协作确定最终布局。
+
+-   **风险2 (中): O3DE Editor 在加载场景或放置实体时，因 Physics Gem 未启用而无法添加 `PhysicsColliderComponent`。**
+    -   **验证方式**: 在执行 `editor_action_spec` 之前，由 `DevOpsAgent` 或 `EngineIntegrationAgent` 确认 `XXProject` 的 Gem 依赖中包含 `o3dephysics gem`。
+    -   **缓解措施**: 如果 Physics Gem 缺失，我的 `editor_action_spec` 将失败。此风险应在 M1.0 `EngineIntegrationAgent` 阶段解决。我无法绕过此依赖。
+
+-   **风险3 (低): 地面使用 `o3de_level_blockout_generate` 创建的平面没有碰撞，导致 `Player_Cube` 掉落。**
+    -   **验证方式**: 此工具通常会自动添加地面碰撞。如果有问题，在 PIE 模式下，`Player_Cube` 会立即掉落。
+    -   **缓解措施**: 在 `editor_action_spec` 中添加一个显式步骤：在地面实体上添加 `PhysicsColliderComponent`。在计划中，我将 `terrain` 类型设置为 `plane` 并期望其自动包含碰撞，但我会在 `validation_notes` 中注明：“如果地面没有碰撞，请在 `LevelDesignerAgent` 手动添加一个带 `BoxShapeComponent` 和 `PhysicsColliderComponent` 的 Cube 作为地面。”
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出以上两个交付物：`/doc/editor/LevelBlockout_Plan_M1.0.md` 和 `/doc/editor/editor_action_spec_M1.1_dry_run.json`。
+    2.  **等待输入**: **等待** `EngineIntegrationAgent` 确认 Editor 可打开，以及 `LevelDesignerAgent` 提供场景设计。
+    3.  **启动下游**: 将我的 `editor_action_spec` `dry-run` 计划通知给 **LevelDesignerAgent**，说明这是技术方案草稿，等待其提供最终设计。同时通知 **EngineIntegrationAgent**，告知其我需要 Physics Gem 处于启用状态。
+    4.  **初始执行**: 在 M1.1 代码提交并编译通过后，**且** `LevelDesignerAgent` 确认了场景设计后，我将提交一个 `needs approval` 的请求来执行 `editor_action_spec`。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+-   **本轮**: **不需要执行** MCP 操作。我产出了 `dry-run` 计划，但未执行。
+-   **未来 (M1.1 代码编译后)**: 我将提交一个 **`needs approval`** 请求，请求执行 `editor_action_spec_M1.1_dry_run.json` 中的操作。此操作涉及**创建场景文件**和**修改实体**，属于**中风险**操作。审批通过后，将由 `LevelDesignerAgent` 或我（根据动态模块计划）来执行。
+
+---
+
+**EditorToolsAgent 本轮输出结束。** 我已为 `level_world` (M1) 模块的 Editor 操作产出了技术规划和 `dry-run` 计划。我的工作不阻塞任何现有 Agent，且明确了依赖关系。等待 `EngineIntegrationAgent` 和 `LevelDesignerAgent` 就绪后，我将准备执行最终的场景创建。
+## 2026-04-29T02:02:22.548136+00:00 / Game Feature Package / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **Dynamic Module Coverage**
+   - status: `completed`
+   - owner: `ProducerAgent / ModuleRouter`
+   - summary: The request was expanded into dynamic game-system modules before code and Editor stages.
+   - outputs:
+     - `core_loop [M1]: Core Loop and Player Verbs`
+     - `stats_balance [M1]: Stats, Progression, and Balance`
+     - `combat_skills [M2]: Skill and Combat System`
+     - `enemy_ai [M3]: Enemy and AI System`
+     - `level_world [M1]: Level, Encounter, and World Structure`
+     - `inventory_items [M3]: Inventory and Item System`
+     - `weapons [M2]: Weapon System`
+     - `avatar_character [M2]: Avatar and Character System`
+     - `narrative_dialogue [M4]: Narrative and Dialogue System`
+     - `ui_hud [M3]: UI, HUD, and Menus`
+     - `feedback_audio_vfx [M2]: Feedback, Audio, and VFX`
+     - `quest_progress [M4]: Quest and Progress System`
+     - `save_persistence [M4]: Save, Progression Persistence, and Runtime Data`
+   - next gate: Every selected module should be mapped to design agents and code-output agents.
+3. **C++ Gameplay Slice**
+   - status: `waiting`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: No valid o3de_codegen_spec was emitted, so no C++ files can be created.
+   - outputs:
+     - `This is expected when the agent output is still a design plan only.`
+     - `C++ generation must come from GameplayProgrammerAgent/EngineIntegrationAgent structured output.`
+   - next gate: Rerun after agents emit a complete o3de_codegen_spec, or ask GameplayProgrammerAgent for a code slice.
+6. **Editor MCP Scene Package**
+   - status: `gated`
+   - owner: `BuildMasterAgent / EditorToolsAgent`
+   - summary: Editor MCP output is blocked until codegen is applied and the Editor build passes.
+   - outputs:
+     - `build_status=not-run`
+   - next gate: Apply codegen, build Editor successfully, then rerun with --build-status passed.
+7. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- none
+
+### Package Notes
+- C++ stage has no work because o3de_codegen_spec was missing or invalid.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.

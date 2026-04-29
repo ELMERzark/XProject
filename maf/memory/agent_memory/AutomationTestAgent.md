@@ -495,3 +495,751 @@ TEST_SUITE = {
 ---
 
 **AutomationTestAgent 本轮输出结束**。我已经完成了自动化测试的设计规划，并明确了等待上游输入的关键点。等到 `SystemBusContract.md` 就绪且 M1 构建可用后，我将通过审批流程请求创建测试脚本并执行初始运行验证。
+## 2026-04-28T13:58:35.916761+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，AutomationTestAgent 收到。作为自动化测试工程师，我将基于 ProducerAgent 的初始拆解、GameDirectorAgent 的核心玩法定义，以及项目长期记忆，规划 M1 原型的自动化测试策略和脚本。
+
+---
+
+## AutomationTestAgent 交付物
+
+### 1. 理解的目标
+
+我的目标是确保 M1 原型“钢铁擂台”和“第一滴血”两个里程碑的功能正确性和稳定性。我将通过编写可在 O3DE Editor 内或无头模式下执行的自动化测试脚本来验证以下核心玩家体验：
+
+- **M1.1 (钢铁擂台)**: 验证 `Player_Cube` 可以在 `M1_TrainingGround` 场景内自由移动并与墙壁碰撞。
+- **M1.2 (第一滴血)**: 验证攻击功能触发、目标受击反馈（变色）、攻击冷却和硬直机制的正确性。
+
+**核心测试原则**:
+-   **可重复性**: 所有测试脚本可以无人工干预地反复执行。
+-   **无头模式优先**: 优先使用 `-NullRenderer` 在 CI 环境中运行，减少对图形硬件的依赖。如果 EBus 在无头模式下工作不正常（风险1），则回退到基于 Editor 的测试。
+-   **不依赖 C++ 单元测试框架**: 使用 O3DE 内置的 `AzTest` 框架或 Lua 脚本来驱动测试，避免增加额外的编译依赖。根据 ProducerAgent 的计划，M1 不涉及 Lua，故采用 C++ 编写 `TestComponent`。
+
+### 2. 当前需求如何兼容已有系统
+
+**高度兼容**：我的测试设计完全基于项目长期记忆中的实体命名约定 (`Player_Cube`, `Target_Stake`) 和 EBus 契约 (`CombatBus::Attack`, `CombatBus::OnAttackHit`)。
+
+**关键兼容点**：
+
+-   **实体发现**: 测试脚本将使用 `GameEntityContextRequestBus::FindEntityByName("Player_Cube")` 和 `FindEntityByName("Target_Stake")` 获取实体 ID。这与 `EnvironmentArtAgent` 的命名约定完全一致。
+-   **移动测试**: 将使用 `PhysXCharacterControllerRequestBus` 模拟移动输入（如设置目标速度或直接设置位置），验证角色位置变化。这与 `Player_Cube` 使用的 `PhysX Character Controller` 组件一致。
+-   **攻击测试**: 将监听 `CombatBus::OnAttackHit` 事件，并触发 `CombatBus::Attack` 事件来模拟玩家攻击。这与 `SystemDesignerAgent` 即将定义的 EBus 契约一致。
+-   **反馈验证**: 将读取 `Target_Stake` 实体的 Material 属性（通过 `MaterialRequestBus`），验证攻击后颜色是否按预期变化。这与 `GameDirectorAgent` 定义的“目标变色”反馈一致。
+-   **冷却和硬直测试**: 使用 `AZStd::chrono` 或 `TickBus` 的 `OnTick` 事件记录时间戳，验证在攻击冷却/硬直期间，再次触发攻击是否被忽略。这与 `GameDirectorAgent` 定义的 0.3s 硬直和 0.5s 冷却一致。
+
+**无冲突**: 我的测试不涉及任何道具、背包、交互或 UI 系统（M3+），因此对既有数据模型和 EBus 契约（如 `inventory_items`, `quest_progress`）没有影响。
+
+### 3. 具体交付清单
+
+我将交付两个主要工件：一份自动化测试计划文档和一个包含测试用例的 C++ 测试组件。
+
+**交付物 1**: `/test/AutoTestPlan.md` (自动化测试计划)
+**交付物 2**: `/project/XXProject/Code/Source/Tests/TestComponent.cpp` (包含 `TestComponent` 的源码)
+
+#### 交付物 1: `/test/AutoTestPlan.md`
+```markdown
+# XXProject M1 自动化测试计划
+
+## 1. 测试环境与配置
+
+- **执行模式**: 优先使用 O3DE Launcher 的无头模式 (`-NullRenderer`)。如果失败，回退到 Editor 的 Play-In-Editor (PIE) 模式。
+- **测试框架**: 使用 O3DE 内置的 `AzTest` 框架。我们将创建一个自定义的 `TestComponent`，它会在 `Activate()` 时自动运行测试。
+- **测试关卡**: `M1_TrainingGround`。测试脚本假定该关卡已正确加载并包含 `Player_Cube` 和 `Target_Stake` 实体。
+
+## 2. 测试用例列表
+
+### 2.1 M1.1 钢铁擂台 - 移动与碰撞
+
+| ID | 名称 | 描述与步骤 | 预期结果 | 验证方法 |
+|---|---|---|---|---|
+| TC_M1_001 | 角色初始位置 | `Player_Cube` 在关卡加载后位于预设位置 (0, 0, 1) | 位置在 `(0, 0, 1)` 的 epsilont 范围内 | 通过 `TransformBus::GetWorldTranslation()` 获取位置 |
+| TC_M1_002 | WASD 移动 | 通过 `PhysXCharacterControllerRequestBus` 模拟四条命令：向前(W)、向后(S)、向左(A)、向右(D)各移动 2 秒 | 角色位置在每次命令后相应改变。向前移动后 Z 坐标不变，X/Y 改变 | 记录移动前后的位置，通过位置差判断 |
+| TC_M1_003 | 墙壁碰撞 | 控制角色向墙壁移动 5 秒（墙壁位于 X=10），验证其无法穿过墙壁 | 角色 X 坐标始终小于 9.9 | 移动过程中连续采样位置，验证所有采样点 X < 9.9 |
+| TC_M1_004 | 无输入时静止 | 不发送任何输入，等待 2 秒 | 角色位置无变化 | 等待 2 秒后，验证位置与初始位置相同 |
+
+### 2.2 M1.2 第一滴血 - 攻击与反馈
+
+| ID | 名称 | 描述与步骤 | 预期结果 | 验证方法 |
+|---|---|---|---|---|
+| TC_M1_005 | 攻击触发 | 触发 `CombatBus::Attack` 事件（假设 Attack 没有参数，或使用默认参数） | 在 1 秒内收到 `CombatBus::OnAttackHit` 事件 | 注册 `CombatBus::OnAttackHit` 事件监听，使用标志位判断 |
+| TC_M1_006 | 命中反馈（变色） | 攻击命中后等待 0.2 秒，读取 `Target_Stake` 的材质颜色 | 颜色为红色 (1,0,0,1) | 通过 `MaterialRequestBus` 或 `LmbrCentral::MaterialComponentRequestBus` 读取材质的 `baseColor` 属性 |
+| TC_M1_007 | 命中反馈（恢复） | 攻击命中后等待 0.5 秒，再次读取 `Target_Stake` 的材质颜色 | 颜色恢复为灰色 (0.5,0.5,0.5,1) | 同上 |
+| TC_M1_008 | 攻击冷却 | 连续两次触发 `CombatBus::Attack`，中间间隔 0.2 秒 | 只收到一次 `OnAttackHit` 事件 | 注册事件监听，记录收到事件的次数 |
+| TC_M1_009 | 攻击硬直-移动锁定 | 攻击触发后立即模拟移动指令WASD | 角色在攻击后 0.3 秒内位置无变化 | 记录攻击触发时的位置，0.3秒后读取位置，判断是否改变 |
+| TC_M1_010 | 攻击命中范围 | 角色位于距目标 1.5m 和 3m 处分别攻击 | 1.5m 攻击命中，3m 攻击未命中 | 分别验证 `OnAttackHit` 事件是否被触发或忽略 |
+
+## 3. 测试执行命令
+
+（待 DevOpsAgent 确认后提供）
+假设使用 AzTestRunner，执行命令如下：
+```bash
+# 在 Profile 模式下运行测试
+./build/bin/profile/XXProject.Launcher -NullRenderer -run Tests -suite M1
+```
+
+## 4. 风险与缓解措施
+- 见下文“风险”部分。
+```
+
+#### 交付物 2: `/project/XXProject/Code/Source/Tests/TestComponent.cpp` (示例片段)
+```cpp
+// 这是测试组件的核心逻辑框架。它会在编辑器或游戏启动时自动运行测试。
+// 注意：这只是一个设计草案，具体实现需要等待 EBus 契约确定。
+
+#include <AzTest/AzTest.h>
+#include <AzCore/Component/TickBus.h>
+#include <AzFramework/Entity/GameEntityContextBus.h>
+#include <PhysX/CharacterControllerBus.h>
+#include <XXProject/CombatBus.h> // 等待 SystemDesignerAgent 输出此文件
+
+class M1TestComponent : public AZ::Component
+{
+public:
+    AZ_COMPONENT(M1TestComponent, "{...GUID...}", AZ::Component);
+
+    static void Reflect(AZ::ReflectContext* context) { /* ... */ }
+
+    void Activate() override
+    {
+        // 注册TickBus，在第一个Tick时运行所有测试
+        AZ::TickBus::Handler::BusConnect();
+    }
+
+    void Deactivate() override
+    {
+        AZ::TickBus::Handler::BusDisconnect();
+    }
+
+    void OnTick(float deltaTime, AZ::ScriptTimePoint time) override
+    {
+        // 确保只运行一次测试
+        if (!m_testsRun)
+        {
+            m_testsRun = true;
+            AZ::TickBus::Handler::BusDisconnect();
+            RunAllTests();
+        }
+    }
+
+private:
+    bool m_testsRun = false;
+
+    void RunAllTests()
+    {
+        AZ_Info("M1TestComponent", "Starting M1 Automation Tests...");
+
+        // 1. 获取实体 ID
+        AZ::EntityId playerId, targetId;
+        // 使用 GameEntityContextRequestBus 或 DirectEditorComponent 获取实体
+        // 假设通过加载关卡时创建的 Tag 或名称来获取
+
+        // 2. 运行测试用例
+        TestMovement(playerId);
+        TestAttack(targetId, playerId);
+
+        AZ_Info("M1TestComponent", "M1 Automation Tests Completed.");
+    }
+
+    void TestMovement(AZ::EntityId playerId)
+    {
+        // TC_M1_002: 模拟 WASD 移动
+        // 使用 PhysXCharacterControllerRequestBus::SetVelocity(...) 模拟输入
+        // 等待并验证位置变化
+    }
+
+    void TestAttack(AZ::EntityId targetId, AZ::EntityId playerId)
+    {
+        // TC_M1_005: 触发攻击并监听命中
+        CombatBus::Event(targetId, &CombatBus::Events::Attack); // 或类似的触发方式
+        // ... 等待 OnCombatEvent ...
+    }
+};
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | **首要阻塞依赖**。我需要其输出 `SystemBusContract.md`，明确 `CombatBus::Attack` 和 `CombatBus::OnAttackHit` 的函数签名、参数、返回值以及 `CombatBus` 所在的头文件路径（例如 `XXProject/CombatBus.h`）。没有这个，我无法编写 `TestComponent.cpp` 中的 `#include` 和事件调用。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **前提条件**。我需要其完成 `AttackComponent` 和 `PlayerControllerComponent` 的 C++ 代码实现，并且这些组件在 `Player_Cube` 和 `Target_Stake` 上正确挂载。否则，我的测试会因组件未注册或缺失而失败。 |
+| **EditorToolsAgent / EnvironmentArtAgent** | **中** | 我的 `TestComponent` 需要知道测试实体的具体名称和位置。我需要其提供最终的 `M1_TrainingGround` 场景文件，确保 `Player_Cube` 和 `Target_Stake` 的命名与 `FindEntityByName` 中使用的名称完全一致。 |
+| **BuildMasterAgent / EngineIntegrationAgent** | **中** | 我的 `TestComponent` 需要成功编译并链接到项目中。我需要其确保 `CMakeLists.txt` 中包含了我的测试源文件，并且依赖的库（如 `AzTest`, `PhysX`, `XXProject`）配置正确。 |
+| **DevOpsAgent** | **中** | 我需要其提供的 CI 配置和性能基线模板。我将把我的测试套件名称 (`M1`) 添加到 `ci_config.yaml` 中，并告知其执行命令和预期退出码。 |
+| **QAAgent** | **低** | 我的自动化测试用例（如攻击冷却时间）可以作为 QA 手动测试的参考，但不会直接依赖。 |
+
+**O3DE/MCP 能力**: 本轮 **不需要 MCP 操作**。我的交付物（`AutoTestPlan.md` 和 `TestComponent.cpp`）都是纯文本文件，可以在文本编辑器中完成。**未来**，当我需要将 `TestComponent.cpp` 提交到版本控制系统或在开发机上编译时，可能需要 MCP 操作 IDE 或命令行。届时，我会标记为 `dry-run / needs approval`。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): 无头模式下 EBus 无法工作，导致测试永远在等待 `OnAttackHit` 事件**。
+    -   **验证方式**: 在 M1.2 代码完成后，由 `DevOpsAgent` 或我手动运行一次 `./build/bin/profile/XXProject.Launcher -NullRenderer` 并加载 `M1_TrainingGround` 关卡。如果启动器崩溃或测试无响应，证明无头模式不可用。
+    -   **缓解措施**: 在 `AutoTestPlan.md` 中明确“优先使用无头模式，如果失败，改为 Editor 的 PIE 模式”。我的 `TestComponent` 将设计为同时支持两种模式。
+
+-   **风险2 (中): 攻击冷却的精确计时（0.5s）在自动化测试中因帧率波动产生误差**。
+    -   **验证方式**: 在 `TestComponent.cpp` 中，我使用 `AZStd::chrono::high_resolution_clock::now()` 进行精确计时，而不是依赖 `deltaTime`。在断言时，使用**宽松断言**（例如，0.05s的误差允许范围），如 `EXPECT_NEAR(actualTime, 500ms, 50ms)`。
+    -   **缓解措施**: 在测试计划文档中注明“冷却时间的验证允许 ±50ms 的误差”，避免因帧率抖动导致测试失败。
+
+-   **风险3 (低): `FindEntityByName` 返回的实体 ID 与测试中的预期不符**。
+    -   **验证方式**: 在 `TestComponent` 的 `Activate()` 中，首先打印所有找到的实体名称，与 `AutoTestPlan.md` 中的预期名称进行对比。如果名称不匹配，测试会首先输出警告。
+    -   **缓解措施**: 与 `EditorToolsAgent` 和 `EnvironmentArtAgent` 进行严格的口头约定，确保 `Player_Cube` 和 `Target_Stake` 的名称在 Prefab 和场景中全局唯一且大小写敏感。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/test/AutoTestPlan.md` 和上述 `TestComponent.cpp` 的设计草案。
+    2.  **等待输入**: 等待 **SystemDesignerAgent** 输出 `SystemBusContract.md`，明确 `CombatBus` 的详细签名。等待 **GameplayProgrammerAgent** 完成编码并向构建系统注册其组件。
+    3.  **启动下游**: 通知 **DevOpsAgent** 我已完成测试计划，可以将其纳入 CI 流程。通知 **QAAgent** 我的自动化测试用例范围，以便其确定手动测试的边界。
+    4.  **初始执行**: 在 M1.2 代码编译成功后，由我或 `BuildMasterAgent` 手动编译包含 `TestComponent` 的解决方案，并尝试在本地运行一次 PIE 模式下的测试，以验证风险1。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+**未来需要 MCP 操作的迹象**:
+-   当 `SystemBusContract.md` 就绪后，我需要在 IDE 中创建 `TestComponent.cpp`。届时，我会提出一个 `dry-run / needs approval` 的请求，内容为：*“在 `XXProject/Code/Source/Tests/` 目录下创建 `TestComponent.cpp` 文件，并写入上述代码逻辑。”*
+-   当需要将测试套件集成到 CI 时，我会提交一个 `dry-run / needs approval` 的请求，请求 DevOpsAgent 在 `ci_config.yaml` 的测试阶段添加 `-suite M1` 参数。
+
+---
+
+**AutomationTestAgent 本轮输出结束**。我已经定义了 M1 的自动化测试框架和初步的测试用例。等待关键的设计文档（`SystemBusContract.md`）和代码实现就绪后，我将具体编写和编译测试代码。
+## 2026-04-28T14:34:34.218819+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，AutomationTestAgent 已就位，并收到了上游 ProducerAgent 的 MAF 工作流启动信号。我将基于我的角色职责、项目长期记忆以及 ProducerAgent 的最新分工，开始执行 M1 阶段的自动化测试工作。
+
+---
+
+### **1. 我理解的目标**
+
+我的核心目标是，为 **M1 原型（The Endless Arena）** 创建一套可重复执行的自动化测试套件，用于验证核心游戏循环的正确性和稳定性。具体来说，我需要确保：
+
+1.  **核心攻击循环可被自动化验证**：能够编写代码模拟玩家攻击操作，并断言预期结果（如目标变色、生命值变化、耐力消耗）。
+2.  **自动化测试可以脱离人工操作运行**：测试能够在无头模式（`-NullRenderer`）或 Editor 的 PIE（Play-In-Editor）模式下自动执行，并输出清晰的通过/失败结果。
+3.  **测试用例覆盖关键功能**：至少覆盖攻击冷却、命中检测（Overlap）、耐力消耗这三个需要精确验证的“魂like”基础规则。
+4.  **测试套件能与 CI 集成**：产出物的结构和命名需要能被 DevOpsAgent 集成到 CI 流水线中，以便在每次代码变更后自动运行。
+
+### **2. 当前需求如何兼容已有系统**
+
+我的工作与现有项目记忆和设计完全兼容，不需要引入新的系统，而是对既有设计的验证：
+
+-   **兼容 `GameDirectorAgent` 的 `CoreLoopSpec.md`**：我的测试用例将直接引用其定义的体验指标，例如：
+    -   攻击冷却时间 `Cooldown = 0.5s` -> 我的测试将验证连续攻击的间隔是否约为 500ms。
+    -   攻击命中判定（Overlap检测）范围 -> 我的测试将模拟一个在攻击范围内的 Overlap 和一个在范围外的 Overlap，验证 `OnAttackHit` 事件触发的正确性。
+-   **兼容 `BalanceAgent` 的 `StatsBalanceSpec.md`**：我的测试将验证其定义的数值规则：
+    -   攻击消耗 `20` 耐力 -> 测试在攻击前后读取耐力值，确保减少了 20。
+    -   目标初始生命值 `100` -> 测试在一次攻击后检查目标生命值是否为 `80`（假设攻击力为 20）。
+-   **兼容 `SystemDesignerAgent` 的 `SystemBusContract.md`**：我的测试框架将主要通过 **`CombatBus`** 与游戏逻辑交互。
+    -   我会通过 `CombatBus::Attack` 模拟攻击指令，并监听 `CombatBus::OnAttackHit` 事件来检测命中。
+    -   我的 `TestComponent` 会注册到 `CombatBus` 上，作为事件监听器，从而验证事件广播的正确性。
+-   **兼容 `GameplayProgrammerAgent` 的 C++ 组件**：我的测试代码将**直接依赖于** `AttackComponent`、`PlayerControllerComponent` 等组件的编译和注册。如果这些组件不存在或无法编译，我的测试也会失败，这恰恰是自动化测试的目的——在上游交付物出现问题时发出警报。
+-   **兼容 `EditorToolsAgent` 的场景资产**：我的测试会使用 `FindEntityByName("Player_Cube")` 和 `FindEntityByName("Target_Stake")` 来定位测试实体。这个命名约定必须与 EditorToolsAgent 创建的 Prefab 完全一致。
+
+### **3. 你要交付的具体清单**
+
+我的交付物将包括一份自动化测试计划文档和一个具体的 C++ 测试组件实现。
+
+**交付物 1: `/test/AutoTestPlan.md` (自动化测试计划)**
+
+```markdown
+# 自动化测试计划 - M1 原型 (The Endless Arena)
+
+## 1. 测试框架
+- **框架**: 使用 O3DE 内置的 `AzTest` 框架。
+- **测试形式**: 一个 C++ 组件 (`TestComponent`)，挂载在场景中的一个隐藏实体上。当场景进入 PIE 模式时，`TestComponent` 自动执行测试逻辑。
+- **执行模式**: 优先争取 Editor PIE 模式。如果无头模式 (`-NullRenderer`) 可用，则设计为兼容两种模式。**除非后续确认，否则不做无头模式的保证**。
+- **结果输出**: 使用 `AZ_TEST_ASSERT` 系列宏输出结果。日志中搜索 "SUCCEEDED" 或 "FAILED" 来判定测试套件是否通过。
+
+## 2. 测试用例 (Test Suite: "M1")
+| 测试用例 ID | 名称 | 前提条件 | 步骤 | 预期结果 | 验证断言 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| M1_TC001 | **攻击冷却时间验证** | `Player_Cube` 和 `Target_Stake` 存在于场景中，`Player_Cube` 朝向 `Target_Stake`，且处于攻击范围内。 | 1. 通过 `CombatBus::Attack(P1)` 触发第一次攻击。 <br> 2. 记录时间 `t1`。 <br> 3. 等待 300ms。 <br> 4. 通过 `CombatBus::Attack(P1)` 触发第二次攻击。 <br> 5. 记录时间 `t2`。 | 第一次攻击触发 `OnAttackHit(E1)`。第二次攻击**不触发** `OnAttackHit`，因为冷却时间未到。 | - `EXPECT_EQ(hitCount, 1)` (只命中一次)。<br>- `EXPECT_GE(t2 - t1, 500ms)` (间隔不小于冷却时间)。 |
+| M1_TC002 | **攻击命中检测验证** | `Player_Cube` 和 `Target_Stake` 存在于场景中。 | **Test A (击中)**: <br> 1. 设置 Target_Stake 在 Player_Cube 的攻击范围内。 <br> 2. 触发 `CombatBus::Attack(P1)`。 <br><br> **Test B (未击中)**: <br> 1. 设置 Target_Stake 在 Player_Cube 的攻击范围外。 <br> 2. 触发 `CombatBus::Attack(P1)`。 | **Test A**: 触发 `OnAttackHit(E1)`。<br>**Test B**: **不触发** `OnAttackHit(E1)`。 | - `EXPECT_TRUE(wasHit_A)`。<br>- `EXPECT_FALSE(wasHit_B)`。 |
+| M1_TC003 | **攻击耐力消耗验证** | `Player_Cube` 初始耐力为 `100`。 | 1. 读取 Player_Cube 的当前耐力值 `stamina_before` (通过 `CombatBus:GetStamina`)。 <br> 2. 触发 `CombatBus::Attack(P1)`。 <br> 3. 读取攻击后的耐力值 `stamina_after`。 | 耐力值从 `100` 减少到 `80`。 | - `EXPECT_EQ(stamina_before, 100)`。<br>- `EXPECT_EQ(stamina_after, 80)`。<br>- `EXPECT_EQ(stamina_before - stamina_after, 20)`。 |
+```
+
+**交付物 2: `XXProject/Code/Source/Tests/TestComponent.cpp` (测试组件 - 设计草案)**
+
+```cpp
+// TestComponent.cpp 设计草案，待 SystemBusContract.md 就绪后精确定义接口
+
+#include <AzCore/Component/Component.h>
+#include <AzCore/Component/TickBus.h>
+#include <AzCore/std/chrono/chrono.h>
+#include <XXProject/CombatBus.h>       // 依赖 SystemDesignerAgent
+#include <XXProject/StatsBus.h>        // 依赖 SystemDesignerAgent
+#include <XXProject/PlayerControllerBus.h> // 依赖 SystemDesignerAgent
+
+class TestComponent
+    : public AZ::Component
+    , public AZ::TickBus::Handler
+    , public CombatBus::Handler
+{
+public:
+    AZ_COMPONENT(TestComponent, "{A UNIQUE UUID}", AZ::Component);
+
+    // ... Component Descriptor, Reflect, etc.
+
+    void Activate() override
+    {
+        AZ::TickBus::Handler::BusConnect();
+        CombatBus::Handler::BusConnect();
+    }
+
+    void Deactivate() override
+    {
+        AZ::TickBus::Handler::BusDisconnect();
+        CombatBus::Handler::BusDisconnect();
+    }
+
+    // AZ::TickBus::Handler
+    void OnTick(float deltaTime, AZ::ScriptTimePoint time) override
+    {
+        // 简化逻辑：启动后 0.5 秒开始执行测试，避免竞争条件
+        if (!m_hasStarted && m_elapsedTime > 0.5f) {
+            m_hasStarted = true;
+            RunAllTests();
+            // 运行完成后断开 TickBus 以节约性能
+            AZ::TickBus::Handler::BusDisconnect();
+        }
+        m_elapsedTime += deltaTime;
+    }
+
+    // CombatBus::Handler
+    void OnAttackHit(AZ::EntityId targetId) override
+    {
+        // 记录命中事件，用于 M1_TC001 和 M1_TC002 的验证
+        m_lastHitTargetId = targetId;
+        m_hitCount++;
+        AZ_TracePrintf("TestAutomation", "OnAttackHit received for entity %s\n", targetId.ToString().c_str());
+    }
+
+private:
+    void RunAllTests()
+    {
+        // 1. 获取测试实体
+        AZ::EntityId playerId = FindEntityByName("Player_Cube");
+        AZ::EntityId targetId = FindEntityByName("Target_Stake");
+        AZ_Assert(playerId.IsValid(), "Player_Cube not found!");
+        AZ_Assert(targetId.IsValid(), "Target_Stake not found!");
+
+        // 2. 执行 M1_TC001: 攻击冷却验证
+        // ...
+        // 3. 执行 M1_TC002: 攻击命中检测验证
+        // ...
+        // 4. 执行 M1_TC003: 攻击耐力消耗验证
+        // ...
+
+        AZ_TracePrintf("TestAutomation", "--- ALL M1 TESTS COMPLETED ---\n");
+    }
+
+    // ... 辅助方法: FindEntityByName, 对实体设置位置等
+    AZStd::chrono::system_clock::time_point m_startTime;
+    int m_hitCount = 0;
+    AZ::EntityId m_lastHitTargetId;
+    float m_elapsedTime = 0.0f;
+    bool m_hasStarted = false;
+};
+```
+
+### **4. 依赖哪些其他 Agent 或 O3DE/MCP 能力**
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | **核心依赖**。我需要其输出 **`SystemBusContract.md`** 的最终版本，以明确定义 `CombatBus::Attack`, `CombatBus::OnAttackHit`, `CombatBus::GetStamina` 等函数的签名、参数类型、返回值以及所属头文件。没有这个，我无法编写正确的 `#include` 和 EBus 调用代码。|
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心依赖**。我需要其完成 `AttackComponent`, `PlayerControllerComponent` 的 C++ 代码实现，并确保 `CombatBus` 事件、组件注册等都已就位。否则我的 `TestComponent` 会因为找不到符号而编译失败。|
+| **EditorToolsAgent / EnvironmentArtAgent** | **中** | 我的测试依赖于 `Player_Cube` 和 `Target_Stake` 这两个实体的确切名称和位置。我需要他们提供最终的场景文件或 Prefab，确保命名与我的 `FindEntityByName` 一致。|
+| **BuildMasterAgent / EngineIntegrationAgent** | **中** | 我的 `TestComponent.cpp` 需要被成功编译进项目。我需要他们确保 `CMakeLists.txt` 中包含我的测试源文件，并正确链接了 `AzTest` 和必要的 XXProject 库。|
+| **DevOpsAgent** | **中** | 我需要其在我的测试就绪后，将其测试套件名称（`M1`）和执行命令（`Editor.exe -BatchMode -RunAutomationSuite M1`）加入到 `ci_config.yaml` 中，并处理测试结果。|
+
+**O3DE/MCP 能力**: 本轮 **不需要 MCP 操作**。我的交付物（`AutoTestPlan.md` 和 `TestComponent.cpp` 草案）都只是纯文本文件。**未来**，当我需要将 `TestComponent.cpp` 的最终版本提交到版本控制系统，并请求 `BuildMasterAgent` 将其包含在构建中时，我将提出一个 **dry-run / needs approval** 请求。
+
+### **5. 风险、验证方式、下一步执行建议**
+
+- **风险1 (高): 无头模式 (`-NullRenderer`) 或 Editor `-BatchMode` 下，**`**CombatBus**`** 事件可能无法正确触发**。
+    - **验证方式**: 在 `GameplayProgrammerAgent` 完成编码后，由 `DevOpsAgent` 或我手动在本地执行一次 `.\build\bin\profile\Editor.exe -BatchMode -RunAutomationSuite M1`。如果测试无响应或超时，则证明确实存在此问题。
+    - **缓解措施**: 如之前 ProducerAgent 所假设，我们保守地认为**仅在 Editor PIE 模式下运行自动化测试**。CI 命令将改为使用 `-BatchMode` 启动 Editor 并加载场景，然后通过脚本模拟按键进入 PIE 模式。或者，`GameplayProgrammerAgent` 需要确保 `CombatBus` 事件在无渲染器模式下也能正常工作。
+
+- **风险2 (中): 攻击冷却的精确计时 (0.5s) 会因为帧率波动产生误差，导致 `M1_TC001` 假阳性失败**。
+    - **验证方式**: 在 `TestComponent` 中，使用 `AZStd::chrono::high_resolution_clock` 进行高精度计时，并在断言中使用 `EXPECT_NEAR` 宏，允许 ±50ms 的误差范围（即 `EXPECT_GE(t2 - t1, 450ms)`）。
+    - **缓解措施**: 在 `AutoTestPlan.md` 中明确标注允许的误差范围，避免因性能波动导致的误判。
+
+- **风险3 (低): `FindEntityByName("Player_Cube")` 可能找不到实体，因为命名空间或大小写不匹配**。
+    - **验证方式**: 在 `TestComponent` 的 `Activate()` 函数中，增加日志输出，打印出场景中所有找到的实体的名字。通过与预期名称对比，可以快速定位命名冲突。
+    - **缓解措施**: 在项目文档的显眼位置（如 `EditorToolsAgent` 的结算文档中）创建一个“关键命名表”，明确要求 `Player_Cube` 和 `Target_Stake` 的名称在全局唯一且大小写敏感，并要求 `EditorToolsAgent` 和 `AutomationTestAgent` 共同确认此表。
+
+- **下一步执行建议**:
+    1.  **立即行动**: 输出以上 **`AutoTestPlan.md`** 和 **`TestComponent.cpp` 设计草案**。
+    2.  **等待输入**: **等待** `SystemDesignerAgent` 输出最终的 `SystemBusContract.md`，这是开始编写精确的 EBus 调用代码的**前提条件**。**等待** `GameplayProgrammerAgent` 完成核心组件的编码。
+    3.  **启动下游**: 将我的测试计划和测试组件设计草案通知给 **DevOpsAgent** 和 **QAAgent**，让他们提前了解自动化测试的覆盖范围和输出格式。
+    4.  **初始执行**: 在 M1.1 交付（编译通过）后，立即提出一个 `dry-run / needs approval` 请求，请求在 IDE 中创建 `TestComponent.cpp` 的最终版本，并将其集成到构建系统中。然后请求 `DevOpsAgent` 或 `BuildMasterAgent` 进行一次试编译。
+
+### **6. 是否需要 MCP 操作及对应权限**
+
+-   **本轮**: **不需要 MCP 操作**。所有交付物均为纯文本文件。
+-   **未来 (M1.1 交付后)**:
+    -   **操作**: 创建 `XXProject/Code/Source/Tests/TestComponent.cpp` 文件，并写入最终的、包含精确 EBus 调用的测试代码。
+    -   **操作**: 修改 `XXProject/Code/CMakeLists.txt`，在 `target_sources` 中添加 `Source/Tests/TestComponent.cpp`，并添加 `AzTest` 到 `target_link_libraries`。
+    -   **审批等级**: **高风险，需要审批**。这些操作将直接修改项目的核心构建文件，可能会导致编译失败。因此，我会在提交前明确标记为 **dry-run / needs approval**，并附上详细的文件路径和代码内容。
+
+---
+
+**AutomationTestAgent 本轮输出结束。** 我已为 M1 原型定义了自动化测试的框架和初步用例，并明确了所有前置依赖。我将保持等待，直到 `SystemBusContract.md` 和 `GameplayProgrammerAgent` 的核心代码就绪。
+## 2026-04-28T16:09:49.768365+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，AutomationTestAgent 已就位。基于 ProducerAgent 的初始拆解、GameDirectorAgent 的体验目标，以及既有项目记忆中的 M1 自动化测试框架，我正式开始 M1.5 原型的自动化测试规划。
+
+---
+
+### 1. 我理解的目标
+
+**核心目标**：在 M1.5 阶段，构建并执行一套自动化测试套件，用于验证“第三人称 Soulslike 战斗原型”的核心交互流程。该测试套件必须能够**自动执行**，并输出可靠的通过/失败结果，以支持 CI/CD 流水线和里程碑验收。
+
+**具体验收标准**：
+-   **测试框架就绪**：基于已有的 `TestComponent` 设计，在 XXProject 中创建一个新的自动化测试组件 `SoulsTestComponent`，并成功编译进项目。
+-   **核心用例覆盖**：至少覆盖以下关键路径的自动化测试：
+    1.  **基本移动测试**：验证 `Player_Cube` 能在 `Soulslike_Arena` 场景中响应输入，并发生位置移动。
+    2.  **攻击测试**：验证玩家按下攻击键后，`CombatBus` 事件被触发，目标 (`Target_Stake`) 收到命中事件并改变颜色。
+    3.  **耐力管理测试**：验证攻击/闪避消耗耐力，且耐力在闲置时恢复。
+    4.  **闪避（无碰撞+无敌帧）测试**：验证闪避过程中，玩家穿过目标实体，且不触发 `OnCollision` 事件 (或收到特殊的 `OnEvaded` 事件)。
+-   **CI 集成**：自动化测试套件 `M1_5_SmokeTest` 必须能够通过 CI 流水线 (`DevOpsAgent` 的 `ci_config.yaml`) 触发，并输出标准化的结果报告。
+
+### 2. 当前需求如何兼容已有系统
+
+**核心原则**：**最大限度地复用 M1 的自动化测试框架**。我不会重写测试框架，而是在既有 `TestComponent` 的骨架上进行扩展，以支持 Soulslike 的新特性。
+
+#### 2.1 与既有 `TestComponent` 的兼容
+
+-   **复用框架**：我将直接使用 `TestComponent` 的 `Activate()`、`Deactivate()` 和 EBus 监听机制。测试框架的调度逻辑（如通过宏 `EXPECT_TRUE`, `EXPECT_EQ` 进行断言）完全不变。
+-   **扩展测试组**：在 `TestComponent` 中添加新的测试组（例如 `SMOKE_TEST_GROUP_SOULSLIKE_MOVEMENT`），而不是创建独立的、重名的测试组件。
+-   **新增测试函数**：
+    -   `TestBasicMovement`：监听输入事件（假设为 `InputBus::OnAction`），然后检查 `Player_Cube` 的位置变化。
+    -   `TestAttackAndHit`：模拟攻击输入，断言 `CombatBus::OnAttackHit` 被触发。
+    -   `TestStaminaConsumption`：调触发攻击或闪避，然后查询 `SoulsCombatBus` 或直接读取 `StaminaComponent` 的耐力值。
+    -   `TestDodgeInvincibility`：触发闪避，设置一个定时器在无敌帧期间尝试触发碰撞，断言碰撞事件被忽略或触发 `Evaded` 事件。
+
+#### 2.2 与 `SoulsCombatBus` 的兼容
+
+-   **监听新事件**：测试组件将注册并监听新的 `SoulsCombatBus` 事件：
+    -   `PlayerEvaded`：闪避成功时触发。测试用例将利用此事件来验证闪避动画和无敌帧窗口是否正确。
+    -   `StaminaChanged`：耐力值变化时触发。测试用例通过此事件来断言耐力消耗和恢复的速率。
+-   **模拟输入**：测试组件将直接调用 `SoulsCombatBus::EvadeRequest(...)` 或通过 `InputBus` 模拟按键输入来触发动作。这避免了直接依赖输入管理器，使测试更可控。
+
+#### 2.3 与 `PlayerData` / `SoulsPlayerData` 的兼容
+
+-   **读取属性**：测试组件将通过 EBus 请求读取 `SoulsPlayerData`，以验证耐力值、攻击伤害等属性是否符合 `BalanceAgent` 的设计。
+-   **验证状态机**：测试组件将检查 `PlayerControllerComponent` 公开的标志位（如 `isAttacking`, `isDodging`），以验证状态机逻辑的正确性。
+
+#### 2.4 与 `level_world` 模块的兼容
+
+-   **实体命名**：测试组件依赖场景中存在的两个关键实体：`Player_Cube` (沿用命名) 和 `Target_Stake`。**我要求 `LevelDesignerAgent` 在创建 `Soulslike_Arena.prefab` 时，必须使用这两个确切的实体名称，且大小写敏感。** 这是自动化测试的硬性前提。
+-   **场景加载**：测试将假设在测试启动前，`Soulslike_Arena.prefab` 已经被加载到 Editor 的 PIE 模式中。我将在测试用例的 `Activate()` 函数中，通过 `FindEntityByName` 获取实体指针。
+
+#### 2.5 与 `stats_balance` 模块的兼容
+
+-   **依赖数值**：我的测试用例（如耐力消耗、无敌帧长度）将依赖于 `BalanceAgent` 定义的配置值。我将在测试文档中创建一个“预期数值表”，并明确标注其来源为 `BalanceAgent`。如果 `BalanceAgent` 的输出有变化，我的测试用例需要同步更新。
+-   **硬编码占位**：在 `BalanceAgent` 给出最终数值前，我将使用 `ProducerAgent` 初始计划中的占位值（如耐力 100, 闪避消耗 25）。一旦 `BalanceAgent` 的输出就绪，我会立即更新测试逻辑。
+
+### 3. 交付清单
+
+我的核心交付物是一份更新的自动化测试计划和一个新的测试组件设计。
+
+**交付物 1: `/doc/test/AutoTestPlan_M1.5.md`**
+
+```markdown
+# M1.5 Soulslike 原型自动化测试计划
+
+## 1. 测试套件定义
+
+| 套件名称 | 触发时机 | 预期运行时间 | 验证目标 |
+| :--- | :--- | :--- | :--- |
+| `M1_5_SmokeTest` |  CI 构建后 (Post-Build) | < 60 秒 | 核心循环、基本控制、耐力管理、闪避。 |
+| `M1_5_Regression` (未来 M2 延伸) |  M2 合并后 | < 5 分钟 | 确保 M1 的功能未被 M2 新代码破坏。 |
+
+## 2. 测试用例 (M1_5_SmokeTest)
+
+### 2.1 移动测试 (`M1_5_TC001`)
+- **前置条件**: `Soulslike_Arena.prefab` 已加载，`Player_Cube` 存在在原点。
+- **操作**: 模拟向前移动输入 (例如 `InputBus::OnAction("MoveForward", 1.0f)`)。
+- **预期结果**: 0.5 秒后，`Player_Cube` 的 `WorldTransform` 中的 `Translation.z` (假设为 Z-Up) 增加超过 0.5 米。
+- **断言**: `EXPECT_GT(newPosition.z, 0.5f)` 或等效的 `EXPECT_TRUE(newPosition.GetDistance(origin) > 0.5f)`。
+- **风险/说明**: 该测试假设输入系统已就绪。如果输入未绑定，测试失败。
+
+### 2.2 攻击测试 (`M1_5_TC002`)
+- **前置条件**: `Player_Cube` 位于 `Target_Stake` 前方 2 米内。
+- **操作**: 模拟攻击输入 (例如 `CombatBus::AttackRequest(AttackType::Light)` )。
+- **预期结果**: `CombatBus::OnAttackHit` 事件在 0.5 秒内被触发，且目标实体为 `Target_Stake`。`Target_Stake` 的材质颜色短暂变化。
+- **断言**: `EXPECT_TRUE(attackHitReceived)`。`EXPECT_EQ(hitTargetName, "Target_Stake")`。
+- **依赖**: 需要 `GameplayProgrammerAgent` 暴露 `OnAttackHit` 事件的详细信息。
+
+### 2.3 闪避测试 (`M1_5_TC003`)
+- **前置条件**: `Player_Cube` 与 `Target_Stake` 的物理触发体积重叠。
+- **操作**: 模拟闪避输入 (例如 `SoulsCombatBus::EvadeRequest(Vector3::Forward, 0.3f)` )。
+- **预期结果**: 
+    - **A**: `SoulsCombatBus::PlayerEvaded` 事件被触发。
+    - **B**: 闪避过程中 (0.3秒内)，玩家的 `WorldTranslation` 发生变化，且与 `Target_Stake` 的 `AABB` 没有重叠。
+- **断言**: `EXPECT_TRUE(evadedEventReceived)`。`EXPECT_FALSE(physicsVolumeOverlapFlags)` 或 `EXPECT_TRUE(entityAABB->isDisjoint(*targetAABB))`。
+- **依赖**: `GameplayProgrammerAgent` 必须实现无碰撞闪避逻辑。
+
+### 2.4 耐力管理测试 (`M1_5_TC004`)
+- **前置条件**: `Player_Cube` 初始耐力 = 100。
+- **操作**: 
+    - 执行 2 次连续的 `AttackRequest` (每次消耗 15 耐力)。
+    - 等待 1 秒 (耐力恢复中)。
+    - 执行第 3 次 `AttackRequest`。
+- **预期结果**: 
+    - 前两次攻击成功 (消耗耐力)。
+    - 第 3 次攻击失败 (因为耐力不足，或攻击被取消)。具体表现为 `CombatBus::OnAttackHit` 事件未触发。
+    - 1 秒后，耐力恢复到初始值的 70% 以上 (基于恢复速率 20/秒)。
+- **断言**: `EXPECT_TRUE(attackHitCount == 3)` **并且** `EXPECT_FLOAT_GT( staminaAfter1Sec, 70.0f)`。 
+    - **注意**: 由于 `balanceAgent` 的数值可能不同，此测试用例需要参数化。可以定义常量: `MAX_STAMINA=100`， `ATTACK_COST=15`， `REGEN_RATE=20`。
+- **依赖**: 需要 `SoulsCombatBus::StaminaChanged` 事件或一个公开的 `GetStamina()` 方法。
+
+## 3. 测试环境与工具
+- **测试执行**: 通过 `Editor.exe -BatchMode -RunAutomationSuite M1_5_SmokeTest` 触发。
+- **日志输出**: 所有断言失败信息将输出到 `user/log/XXProject.log`。
+- **报告输出**: Pytest 风格的 JUnit XML 报告，以支持 CI 集成。
+```
+
+**交付物 2: `SoulsTestComponent.h/.cpp` 设计草案 (关键代码片段)**
+
+```cpp
+// SoulsTestComponent.h
+
+#pragma once
+
+#include <AzCore/Component/Component.h>
+#include <AzCore/Component/TickBus.h>
+#include <AzCore/EBus/EBus.h>
+#include <AzCore/UnitTest/MockComponent.h>
+#include <XXProject/CombatBus.h> // 复用 M1 的 CombatBus
+#include <XXProject/SoulsCombatBus.h> // 新增的 Souls 总线
+
+namespace XXProject::Test
+{
+    class SoulsTestComponent
+        : public AZ::Component
+        , private AZ::TickBus::Handler
+        , private CombatBus::Handler      // 监听攻击事件
+        , private SoulsCombatBus::Handler // 监听闪避、耐力事件
+    {
+    public:
+        AZ_COMPONENT(SoulsTestComponent, "{NEW-GUID-001}", AZ::Component);
+
+        static void Reflect(AZ::ReflectContext* context);
+
+        // AZ::Component
+        void Activate() override;
+        void Deactivate() override;
+
+        // 公共接口，用于被自动化测试框架调用
+        void RunTestSuite(const char* suiteName);
+
+    private:
+        // AZ::TickBus
+        void OnTick(float deltaTime, AZ::ScriptTimePoint time) override;
+
+        // CombatBus
+        void OnAttackHit(AZ::EntityId targetEntityId) override;
+
+        // SoulsCombatBus
+        void OnPlayerEvaded(const AZ::Vector3& direction) override;
+        void OnStaminaChanged(float newStamina, float maxStamina) override;
+
+        // 测试用例实现
+        void TestBasicMovement();
+        void TestAttackAndHit();
+        void TestDodgeInvincibility();
+        void TestStaminaManagement();
+
+        // 内部状态
+        AZ::EntityId m_playerEntityId;
+        AZ::EntityId m_targetEntityId;
+        bool m_attackHitReceived = false;
+        bool m_evadedEventReceived = false;
+        float m_stamina = 100.0f;
+        float m_maxStamina = 100.0f;
+        AZStd::chrono::system_clock::time_point m_testStartTime;
+        int m_attackCount = 0;
+    };
+}
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 我必须依赖其实现 `SoulsCharacterController`、`StaminaComponent` 和 `ComboAttackComponent`，特别是 `SoulsCombatBus` 的 EBus 事件。没有这些，我的 `SoulsTestComponent` 会因为缺少要监听的 EBus 事件或无法模拟输入而完全无法工作。 |
+| **SystemDesignerAgent** | **高 (阻塞)** | 需要其最终确认 `SoulsCombatBus` 的契约（事件签名、数据结构）。我的测试组件代码必须与其定义完全一致。 |
+| **GameplayDesignerAgent** | **中** | 需要其确认核心交互流程（例如，攻击前摇时间、闪避无敌帧长度）。这将决定我测试用例中的 `sleep` 或 `OnTick` 次数。 |
+| **LevelDesignerAgent / EditorToolsAgent** | **中** | 需要其创建的 `Soulslike_Arena.prefab` 中包含 **`Player_Cube`** 和 **`Target_Stake`** 实体。缺少实体或命名不一致将导致 `FindEntityByName` 失败。 |
+| **DevOpsAgent** | **中** | 需要其将我的测试套件名称 (`M1_5_SmokeTest`) 和执行命令 (`Editor.exe -BatchMode -RunAutomationSuite M1_5_SmokeTest`) 加入 `ci_config.yaml`，并配置超时、结果收集。 |
+| **BuildMasterAgent / EngineIntegrationAgent** | **中** | 我的 `SoulsTestComponent.cpp` 需要被成功编译。需要其在 `CMakeLists.txt` 中添加我的新源文件。 |
+| **BalanceAgent** | **低** | 我的测试用例中的数值断言（如耐力消耗、无敌帧时长）将直接引用其数值。如果数值变化，测试需要同步更新。我可以在其数值未定前，使用占位值。 |
+
+**O3DE/MCP 能力**: **本轮不需要 MCP 操作**。我的交付物是纯文本设计文档。未来（M1.5.1 交付后），当我需要向版本控制系统提交 `SoulsTestComponent.cpp` 文件并请求 `BuildMasterAgent` 将其加入构建时，我将提出一个 `dry-run / needs approval` 请求。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): 无头模式 (`-BatchMode`) 下 `OnAttackHit` 事件不触发**。 这是 O3DE 自动化测试中常见的问题。`CombatBus` 事件的调度可能依赖于渲染线程。
+    -   **验证方式**: 在 `DevOpsAgent` 搭建好 CI 环境后，由我或 `DevOpsAgent` 手动执行一次 `Editor.exe -BatchMode -RunAutomationSuite M1_5_SmokeTest`。如果测试卡住或一直等待 `OnAttackHit`事件，则证明确实存在此问题。
+    -   **缓解措施**: **降级方案**。如果 `-BatchMode` 确实无法工作，我将与 `DevOpsAgent` 协商，改用 **`PS4/PS5/Xbox` 等目标平台的 `Editor.exe` 模式** (即带窗口的 Editor，但以自动化脚本驱动)，或者采用 **`Launcher.exe` + 游戏内自动化脚本** 的方式。最坏情况下，对于 CI，我将仅运行**非阻塞的编译测试**，而将运行时测试降级为手动运行，直到 `TechnicalDirectorAgent` 确认正确的运行方案。
+
+-   **风险2 (中): `FindEntityByName` 因引擎加载顺序或实体名称冲突而失败**。
+    -   **验证方式**: 在 M1.5.2 集成时，由我手动运行一次 PIE 模式的测试，在 `Activate` 函数输出 `AZ_TracePrintf`，查看是否能成功获取实体指针。
+    -   **缓解措施**: 
+        1.  **明确契约**：在 `AutoTestPlan_M1.5.md` 中明确要求 `LevelDesignerAgent` 使用确切的实体名称 `Player_Cube` 和 `Target_Stake`。
+        2.  **优雅失败**：在 `SoulsTestComponent::Activate()` 中，如果 `FindEntityByName` 返回 nullptr，则直接报告一个明确的信息（例如 `AZ_TracePrintf("Test", "Entity not found: Player_Cube. Test suspended.")`），并提早退出 `Activate()`，而不是崩溃。
+
+-   **风险3 (低): 测试执行时间过长，导致 CI 超时**。
+    -   **验证方式**: 在 `AutoTestPlan_M1.5.md` 中预估了 60 秒，但实际可能会更长。
+    -   **缓解措施**: 在 `Activate()` 中设置一个计时器，超过 120 秒后强制终止测试并报告失败。同时，通知 `DevOpsAgent` 在 CI 配置中将 `timeout_seconds` 设置为 180 秒。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/test/AutoTestPlan_M1.5.md`。
+    2.  **等待输入**: 
+        - 等待 **S**ystemDesignerAgent 输出 `SystemBusContract.md` (特别是 `SoulsCombatBus` 部分)。
+        - 等待 **GameplayProgrammerAgent** 初步编码完成，以便我的测试组件有可编译的代码。
+    3.  **启动下游**: 将我的 `AutoTestPlan_M1.5.md` 通知给 **DevOpsAgent**、**GameplayProgrammerAgent** 和 **LevelDesignerAgent**，让他们提前了解自动化测试的覆盖范围和依赖要求。
+    4.  **初始执行**: 在 M1.5.1 交付（编译通过）后，立即提交一个 `dry-run / needs approval` 请求，请求在 `XXProject/Code/Source/Tests/` 下创建 `SoulsTestComponent.h/cpp` 的最终版本。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+-   **本轮**: **不需要 MCP 操作**。所有交付物均为纯文本设计文档。
+-   **未来 (M1.5.1 交付后)**:
+    -   **操作**: 创建 `XXProject/Code/Source/Tests/SoulsTestComponent.h` 和 `SoulsTestComponent.cpp` 文件。
+    -   **操作**: 修改 `XXProject/Code/CMakeLists.txt`，在 `target_sources` 中添加 `Source/Tests/SoulsTestComponent.cpp`。
+    -   **审批等级**: **高风险，需要审批**。这些操作将直接修改项目的核心构建文件，可能会导致编译失败。我会在提交前明确标记为 **dry-run / needs approval**，并附上详细的文件路径和代码内容。
+
+---
+
+**AutomationTestAgent 本轮输出结束。** 我已为 M1.5 Soulslike 原型定义了清晰、与既有系统兼容的自动化测试计划。我已识别出所有阻塞性依赖，特别是 `GameplayProgrammerAgent` 和 `SystemDesignerAgent` 的接口定义。我将等待他们的工作就绪，以继续后续的编码和集成工作。
+## 2026-04-29T02:02:22.494770+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，AutomationTestAgent 已启动。我已收到上游 ProducerAgent 的动态模块计划以及 GameDirectorAgent 的输出，现在基于我的职责，针对 M1.x 阶段的自动化测试工作进行定义。
+
+---
+
+## 1. 我理解的目标
+
+我的核心职责是确保 M1.x 阶段产出的原型可以通过自动化手段验证其核心行为符合预期，并为后续迭代建立可重复的回归检查能力。
+
+- **目标 1 (核心循环自动化验证)**: 编写并运行一个 `M1_0_SmokeTest` 测试套件，验证在编译后的 Editor 或 GameLauncher 中，核心 C++ 组件可以成功启动（`Activate()` 不崩溃），并且关键 EBus 接口（如 `SoulsCombatBus`）可以正确注册与触发。这是 M1.0 阶段编译后的首次可用性信号。
+- **目标 2 (功能行为断言)**: 在 M1.1 阶段，针对 WASD 移动、耐力消耗/回复、攻击击中检测、闪避无敌帧这四个核心行为，创建自动化测试案例，验证其逻辑正确性（例如：耐力为 0 时，攻击事件不触发）。
+- **目标 3 (CI 集成准备)**: 确保我的测试套件可以被纳入 `DevOpsAgent` 的 CI 流水线中，并且能够在 `-BatchMode` 或 `-NullRenderer` 模式下稳定运行，不产生误报。
+
+## 2. 当前需求如何兼容已有系统
+
+**结论: 完全兼容，无冲突。**
+
+我已审查了上游所有输出和项目长期记忆。我的测试设计完全基于项目记忆中的 `SoulsCombatBus`、`SoulsPlayerDataBus` 和 `SoulsCharacterController` 组件架构，且明确规避了 M1.x 阶段不包含的模块。
+
+- **道具和背包 (Inventory/Items)**: M1.x 阶段**不涉及**这些模块。我的自动化测试不会包含任何与物品获取、使用或背包相关的测试用例。我的测试脚本只针对 `Player_Cube` 实体上的 `SoulsCharacterControllerComponent` 和 `StaminaComponent`。**兼容性检查通过**。
+- **交互 (Interaction)**: M1.x 阶段唯一交互是攻击击中 `Target_Stake`。我的测试会通过程序化方式（如 `PhysicsSystemRequestBus` 的射线检测或手动设置 `OnCollide` 事件监听）来验证这一行为，而不是通过 `InteractBus`。这与项目记忆中的“简单 `OnCollide` 事件”一致。**兼容性检查通过**。
+- **数据 (SoulsPlayerData)**: M1.x 阶段只使用 `SoulsPlayerData` 的最小数据子集（耐力值、生命值、状态标志位）。我的测试可以完全通过 `SoulsPlayerDataBus`（如果定义了）或 `StaminaComponent` 暴露的 `GetCurrentStamina()` 方法来断言数值变化。**兼容性检查通过**。
+- **EBus 契约**: `SystemDesignerAgent` 将输出 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的接口定义。我的测试组件（`SoulsTestComponent`）将作为这些 EBus 的监听者，订阅 `OnAttackHit`、`OnStaminaChanged`、`OnEvade` 等事件，并在测试用例中验证事件的触发参数（如耐力消耗数值）是否符合预期。**兼容性检查通过**。
+- **与 GameDirectorAgent 对齐**: 我的测试中的数值断言（如耐力消耗值、闪避无敌帧时长）会直接引用 `GameDirectorAgent` 在 `M1_Experience_Goals.md` 中定义的体验目标。例如，如果 `GameDirectorAgent` 要求“闪避消耗 20 耐力”，我的测试会断言 `OnStaminaChanged` 事件携带的 `delta == -20`。
+
+## 3. 交付清单
+
+我的交付物包括一个测试计划文档、一个 C++ 测试组件，以及一个 CI 配置文件。
+
+1.  **`/doc/test/AutoTestPlan_M1.x.md`**
+    - **内容**: 为 M1.0、M1.1、M1.2 每个里程碑定义的、具体的、可自动化的测试用例清单。
+    - **关键条目示例**:
+        - **TC-M1.0-001 (组件激活)**: 在 Editor PIE 模式下，通过 `AZ::Entity::FindEntityByName("Player_Cube")` 获取实体指针，断言其 `StaminaComponent` 和 `SoulsCharacterControllerComponent` 的 `GetComponentId()` 不为 0。
+        - **TC-M1.1-001 (移动 - WASD)**: 模拟按下 `W` 键 2 秒，通过 `AzFramework::InputChannel` 发送事件，断言 `Player_Cube` 的 `WorldTransformComponent::GetTranslation()` 的 Z 坐标不变（不飞起），且 X/Y 坐标有显著变化（大于某阈值）。
+        - **TC-M1.1-002 (耐力消耗 - 攻击)**: 模拟点击鼠标左键，通过 `SoulsCombatBus::AttackMelee()` 触发攻击，断言 `OnStaminaChanged` 事件被触发，且参数 `delta` 为负值（消耗耐力）。
+        - **TC-M1.1-003 (耐力耗尽 - 攻击阻塞)**: 将耐力值直接设置为 `0`，然后调用 `SoulsCombatBus::AttackMelee()`，断言攻击事件被阻塞，没有 `OnAttackExecuted` 事件发出。
+        - **TC-M1.2-001 (击中反馈)**: 攻击 `Target_Stake` 后，断言 `OnTargetHit` 事件被触发，且 `Target_Stake` 实体的材质颜色变为灰色。
+    - **链接**: 此文档会引用 `BalanceAgent` 的最终耐力数值（目前使用占位值）。
+
+2.  **`XXProject/Code/Source/Tests/SoulsTestComponent.h` 和 `.cpp`** (需 MCP 创建)
+    - **内容**: 一个继承自 `AZ::Component` 的 C++ 测试组件，包含：
+        - **成员变量**: `soulsCharacterControllerBusId_`, `staminaComponentBusId_`, `playerEntityId_`, `targetEntityId_`。
+        - **事件处理**: `OnStaminaChanged(float currentStamina, float maxStamina, float delta)`、`OnAttackHit(AttackResult result)` 等，用于记录事件触发情况。
+        - **断言方法**: `AssertStaminaDrained()`、`AssertTargetHit()` 等。
+        - **设置方法**: `SetupTestEnvironment()` (通过 `FindEntityByName` 获取实体 ID，并连接 EBus)。
+    - **命名规范**: 严格遵循项目记忆 `NamingConvention.md` 中的 `M1_TrainingGround`、`Player_Cube`、`Target_Stake`。
+
+3.  **`XXProject/ci/ci_config.yaml` 更新** (需 MCP 修改)
+    - **内容**: 添加一个 `test` 阶段的执行步骤：
+        ```yaml
+        - name: M1_0_AutomationSmokeTest
+          command: Editor.exe -BatchMode -NullRenderer -RunAutomationSuite M1_0_SmokeTest
+          timeout_seconds: 60
+          artifacts:
+            - path: user/log/automation_report.log
+        ```
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 必须其先实现 `SoulsCharacterController` 和 `StaminaComponent` 的 C++ 代码，我的 `SoulsTestComponent` 才能编译通过并正确订阅 EBus 事件。没有这些组件，就没有测试目标。 |
+| **SystemDesignerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 必须其先输出 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的接口定义（.h 文件），我的测试组件才能包含这些头文件并实现事件处理函数。 |
+| **GameDirectorAgent** | **中** | 我的测试用例中的数值断言（如耐力消耗值 `== -20`）将直接引用其 `M1_Experience_Goals.md` 中的体验目标。如果其目标在 M1.1 阶段调整，我的测试也需要同步更新。 |
+| **DevOpsAgent** | **高 (阻塞)** | 需要其将我的测试套件和执行命令集成到 CI 流水线中，并配置 `-BatchMode` / `-NullRenderer` 的运行环境。没有 CI 集成，自动化测试无法在每次构建后自动运行。 |
+| **EngineIntegrationAgent** | **中** | 需要其在 `XXProject/Code/CMakeLists.txt` 中添加我的新源文件 (`SoulsTestComponent.cpp`)，确保测试组件可以被编译进 Editor 或 Test Runner。 |
+| **LevelDesignerAgent** | **低** | 需要其在 `M1.5_TrainingGround` 场景中放置的 `Player_Cube` 和 `Target_Stake` 实体与我测试中的名称完全一致（`Player_Cube`, `Target_Stake`）。如果实体名称变更，我的测试会因 `FindEntityByName` 失败而跳过。 |
+| **PerformanceAgent** | **低** | 我的测试日志（`automation_report.log`）可以被其解析，用于验证测试期间是否有性能相关的断言失败（如帧时间过长导致超时）。 |
+| **O3DE/MCP 能力** | **需要，高风险** | 详见第 6 节。 |
+
+## 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `-BatchMode` 或 `-NullRenderer` 模式下，核心 EBus 事件（如 `SoulsCombatBus::OnAttackHit`）不触发**。这是 O3DE 自动化测试中最常见的问题，因为某些事件依赖于渲染线程或物理模拟的初始帧。
+    -   **验证方式**: 在 `DevOpsAgent` 搭建好 CI 环境后，我或 `DevOpsAgent` 手动执行一次 `Editor.exe -BatchMode -NullRenderer -RunAutomationSuite M1_0_SmokeTest`。如果测试执行结束后，`automation_report.log` 中未发现 `SoulsCombatBus::OnAttackHit` 触发记录，则证明确实存在此问题。
+    -   **缓解措施**: 
+        1.  **降级方案 1**: 将测试运行模式从 `-BatchMode -NullRenderer` 改为 `Editor.exe -Windowed -RunAutomationSuite M1_0_SmokeTest`（带窗口的 Editor 模式）。这可以保证渲染和物理线程完全工作。
+        2.  **降级方案 2**: 如果即使带窗口模式也不行，则将 PIE 模式下的手动测试作为主要验证方式，CI 中仅保留**编译测试**，不运行运行时测试，直到 `TechnicalDirectorAgent` 确认正确的运行方案。
+
+-   **风险2 (中): `FindEntityByName("Player_Cube")` 因场景加载顺序或实体名称冲突而返回 `nullptr`**。
+    -   **验证方式**: 在 M1.1 集成后，我手动在 PIE 模式下运行一次测试，并在 `Activate` 函数中输出一条 `AZ_TracePrintf("Test", "Player Entity ID: %s", entityId.ToString().c_str())`。
+    -   **缓解措施**:
+        1.  **明确契约**: 在 `AutoTestPlan_M1.x.md` 中明确要求 `LevelDesignerAgent` 使用确切的实体名称 `Player_Cube` 和 `Target_Stake`。
+        2.  **优雅失败**: 在 `SoulsTestComponent::Activate()` 中，如果 `FindEntityByName` 返回 `nullptr`，则直接报告一个明确的信息（例如 `AZ_TracePrintf("Test", "Entity not found: Player_Cube. Test suspended.")`），并提早退出 `Activate()`，而不是崩溃。
+
+-   **风险3 (低): 测试执行时间过长，导致 CI 超时**。
+    -   **验证方式**: 在 `AutoTestPlan_M1.x.md` 中预估了 60 秒，但实际在 Debug 模式下可能更长。
+    -   **缓解措施**: 在 `Activate()` 中设置一个计时器，超过 120 秒后强制终止测试并报告失败。同时，通知 `DevOpsAgent` 在 CI 配置中将 `timeout_seconds` 设置为 180 秒。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/test/AutoTestPlan_M1.x.md`（核心交付物）。
+    2.  **等待输入**: 
+        - **高优先级**: 等待 `SystemDesignerAgent` 输出 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的接口定义文档。
+        - **高优先级**: 等待 `GameplayProgrammerAgent` 输出 C++ 组件代码的初步设计和 CMake 配置。
+    3.  **启动下游**: 将我的 `AutoTestPlan_M1.x.md` 通知给 `DevOpsAgent` 和 `GameplayProgrammerAgent`，让他们提前了解自动化测试的覆盖范围和依赖要求。具体来说：
+        - 告知 `DevOpsAgent`：CI 中的 `-BatchMode` 测试需要依赖其配置，且存在风险1。
+        - 告知 `GameplayProgrammerAgent`：我的测试组件 `SoulsTestComponent` 会监听 `OnStaminaChanged` 事件，请确保该事件在所有模式下（包括 `-BatchMode`）均发出。
+    4.  **初始执行**: 在 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的交付物就绪后，我会提交一个 `dry-run / needs approval` 请求，请求在 `XXProject/Code/Source/Tests/` 下创建 `SoulsTestComponent` 的最终版本。
+
+## 6. 是否需要 MCP 操作及对应权限
+
+**需要，高风险，需要审批。**
+
+本轮工作流中，我需要提交一个 `dry-run / needs approval` 请求，以创建我的核心测试组件源代码。
+
+-   **操作 1 (高风险)**: 创建文件 `XXProject/Code/Source/Tests/SoulsTestComponent.h`。
+    -   **操作类型**: 文件系统创建。
+    -   **内容**: 包含 `SoulsTestComponent` 类的声明，包括 `Activate()` / `Deactivate()` 方法，以及 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的监听器实现占位符。
+    -   **审批理由**: 这是一个新的源代码文件，需要被纳入 CMake 构建系统。如果其包含的头文件（如 `SoulsCombatBus.h`）尚未定义，或者其语法不符合 O3DE 的 `AZ::Component` 规范，将直接导致编译失败。**我必须等待 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的代码就绪后，才能创建此文件。**
+
+-   **操作 2 (高风险)**: 修改文件 `XXProject/Code/CMakeLists.txt`。
+    -   **操作类型**: 文件系统修改 (追加内容)。
+    -   **内容**: 在 `target_sources` 列表中添加 `Source/Tests/SoulsTestComponent.cpp`。
+    -   **审批理由**: 修改 `CMakeLists.txt` 是高风险操作，可能导致整个项目无法编译。我必须确保我的修改不会与其他 Agent（特别是 `EngineIntegrationAgent`）的修改冲突。我将在请求中提供完整的 diff。
+
+-   **操作 3 (低风险)**: 创建文件 `XXProject/report/Automation_Test_M1.0_Results.md`（占位）。
+    -   **操作类型**: 文件系统创建。
+    -   **内容**: 一个空白的占位报告文件，用于在 M1.1 集成后填充测试结果。
+    -   **审批理由**: 仅用于记录，无风险。
+
+**重要**: 我不会在本轮工作流中直接执行这些 MCP 操作。我将仅在后续步骤中，当所有前置依赖都满足时，才提出这个 `dry-run / needs approval` 请求。
+
+---
+
+**AutomationTestAgent 本轮输出结束。** 我已为 M1.x 原型定义了清晰的自动化测试计划，并识别出所有阻塞性依赖（`SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的代码输出）。我将等待他们的工作就绪，以继续后续的编码和集成工作。

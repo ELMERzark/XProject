@@ -507,3 +507,548 @@ return TelemetryBridge
 ---
 
 **ScriptingAgent 本轮输出结束。** 我已定义了 Lua 脚本架构、交付物清单，并识别了关键的阻塞性依赖。请 `GameplayProgrammerAgent` 和 `SystemDesignerAgent` 尽快回答我的阻塞问题，以确保我们的工作路径一致。
+## 2026-04-28T13:58:35.914030+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，ScriptingAgent 收到。作为脚本工程师，我确认当前 M1 原型阶段（Core Loop, Stats & Balance, Level World）的所有游戏逻辑均由 C++ 实现，不涉及 Lua ScriptCanvas 或 ScriptEvents。因此，我的职责在本阶段是 **保持待命**，并输出一份 **脚本接入预研报告**，确保下游 M2 阶段（Combat, Skills, Weapons, Avatar）的脚本化工作能够顺利启动，与既有项目记忆兼容。
+
+---
+
+## ScriptingAgent 交付物
+
+### 1. 理解的目标
+
+作为 ScriptingAgent，我在 M1 原型阶段没有直接的脚本编写任务，但必须为 M2 阶段（战斗技能、武器、角色系统）的脚本化做好架构准备。我的核心目标是：
+
+1.  **确认桥接方案**：确保 M2 阶段 Lua 脚本能够通过 EBus 调用 C++ 组件（如 `CombatComponent`, `WeaponComponent`），同时 C++ 也能通过 EBus 通知脚本（如 `OnAttackHit`, `OnPlayerDeath`）。
+2.  **审核 EBus 契约**：基于 `SystemDesignerAgent` 即将产出的 `SystemBusContract.md`，识别哪些 EBus 需要暴露给 Lua，并确保其签名满足脚本调用的便利性。
+3.  **占位交付**：为后续的 Lua 脚本框架创建占位文件，并产出脚本接入的预研报告，指导 GameplayProgrammerAgent 在编写 C++ 组件时预留 Lua 支持的接口。
+
+### 2. 当前需求如何兼容已有系统
+
+当前 M1 原型设计全部基于 C++，与我（ScriptingAgent）的 Lua 脚本化工作无直接冲突。但我必须确保 C++ 组件的设计不会阻碍未来的脚本化扩展。
+
+**兼容性分析**：
+
+| 既有系统 | 兼容性状态 | 说明 |
+| :--- | :--- | :--- |
+| **道具、背包、交互系统** (M3/M4) | **不冲突** | M1 不涉及。但我在预研报告中需确认，当 M3 引入 Lua 脚本时，`InventoryComponent` 的 `AddItem`, `UseItem` 等函数应通过 EBus 暴露，以便脚本可以直接调用。 |
+| **`CombatBus`** (M1/M2) | **需要兼容** | 假设 `SystemDesignerAgent` 定义的 `CombatBus::Attack(EntityId)` 和 `CombatBus::OnAttackHit(EntityId, float)` 都使用 `AZ::Event` 或 `EBus` 标准接口。这将使得 Lua 脚本可以通过 `CombatBus.Broadcast.Attack()` 触发攻击，或通过 `CombatBus.Connect(self, "OnAttackHit")` 监听命中事件。 |
+| **`HealthComponent`** (M2) | **需要兼容** | 既有记忆指定 `Target_Stake` 的 `HealthComponent` 在 M2 添加。我要求该组件通过 EBus 暴露 `GetHealth()`, `SetHealth(float)`, `OnHealthChanged(float, float)` 事件，以便 Lua 可以读取/修改血量。 |
+| **`PhysX Character Controller`** | **无需脚本** | 角色移动的 WASD 输入由 C++ 的 Input 系统处理，不需要 Lua 介入。 |
+| **EBus 契约** | **核心兼容点** | 我必须对 `SystemBusContract.md` 进行审核，确保所有即将由 Lua 调用的 EBus 都具有明确的 `EBusTraits` 和 `Handler` 定义，并且 Event 名称不包含特殊字符（Lua 不支持 `On.Hit` 这种形式，应使用 `OnHit`）。 |
+
+**兼容性方案**：
+-   我将要求 `GameplayProgrammerAgent` 在编写任何 C++ 组件时，对需要暴露给 Lua 的接口（如 `Attack`, `OnHit`, `GetHealth`, `SetHealth`）统一使用 `AZ_EBUS_BEHAVIOR_BINDER` 宏（O3DE 提供的标准 Lua 绑定方式）。
+-   如果 `SystemDesignerAgent` 定义的某个 EBus 事件名是 `OnKill` 或 `OnDeath`，我会确认其是单数名词，以避免 Lua 中的 `OnKill` 与 `OnKilled` 混淆。
+
+### 3. 具体交付清单
+
+我的交付物是一份 **脚本接入预研报告** 和 **占位 Lua 文件**。
+
+**交付物 1：`/scripting/ScriptBridgePreStudy.md`** （脚本接入预研报告）
+
+```markdown
+# Script Bridge Pre-study Report - M1 (For M2 Readiness)
+
+## 1. 概述
+本文档确认 M1 原型的 C++ 组件设计已为 M2 的 Lua 脚本化做好架构准备。所有关键 EBus 契约（由 SystemDesignerAgent 产出）将在此处进行可脚本化审核。
+
+## 2. EBus 可脚本化审核清单
+
+### 2.1 `CombatBus` (C++ 命名空间: `XXProject::CombatBus`)
+- **Event**: `Attack(EntityId sourceEntityId)` -> **Lua 兼容**? 是。Lua 可以使用 `CombatBus.Broadcast.Attack(self.entityId)`。
+- **Event**: `OnAttackHit(EntityId targetEntityId, float damage)` -> **Lua 兼容**? 是。Lua 可以通过 `CombatBus.Connect(self, "OnAttackHit")` 监听。
+- **注意**: 如果事件名变成 `OnAttackHit`，但 Lua 需要 `EntityId` 作为第一个参数，确保 C++ 端的 `OnAttackHit` 签名为 `OnAttackHit(const AzFramework::EntityId& target, float damage)`。`EntityId` 在 Lua 中是 `EntityId` 类型，可以直接传递。
+
+### 2.2 `HealthComponentBus` (计划在 M2 由 `GameplayProgrammerAgent` 创建)
+- **Event**: `GetHealth() -> float` -> **Lua 兼容**? 是。
+- **Event**: `SetHealth(float health)` -> **Lua 兼容**? 是。
+- **Event**: `OnHealthChanged(float previousHealth, float newHealth)` -> **Lua 兼容**? 是。
+
+### 2.3 `PlayerControllerBus` (已存在，由 `GameplayProgrammerAgent` 维护)
+- **Event**: `LockMovement(bool lock)` -> **Lua 兼容**? 是。M2 的 Lua 脚本可能通过此函数在特定状态下（如受伤、对话）暂停玩家移动。
+- **注意**: 确保 `LockMovement` 是公开的 EBus 事件，而不是私有成员函数。
+
+## 3. Lua 桥接文件占位
+
+创建以下占位文件，供 M2 阶段填充实际的 Lua 脚本逻辑：
+
+- `/Assets/Scripts/Automation/test_movement.lua` (占位：M1 自动化测试可能需要 Lua 脚本)
+- `/Assets/Scripts/Combat/attack_handler.lua` (占位：M2 的战斗逻辑)
+- `/Assets/Scripts/Combat/health_listener.lua` (占位：M2 的生命值监听)
+- `/Assets/Scripts/Events/CombatBus_auto.lua` (自动生成的 EBus 绑定，将在 M2 由 `ScriptingAgent` 或 `AZ Code Generator` 创建)
+
+## 4. 对 GameplayProgrammerAgent 的要求
+
+为了确保未来 Lua 可调用，`GameplayProgrammerAgent` 在编写 C++ 组件时，必须在 `CMakeLists.txt` 中为每个需要暴露给 Lua 的组件添加如下依赖和宏：
+
+```cmake
+# 示例：在 CombatComponent 的 CMakeLists.txt 中添加
+target_link_libraries(CombatComponent PRIVATE
+    AzCore
+    AzFramework
+    AzToolsFramework
+    # 添加 Lua 绑定支持
+    AzLmbrCentral
+)
+
+# 在 CombatComponent.h 中使用行为绑定宏
+#include <AzCore/Component/BehaviorContextBus.h>
+// ...
+void CombatComponent::Reflect(AZ::ReflectContext* context)
+{
+    if (auto behaviorContext = azrtti_cast<AZ::BehaviorContext*>(context))
+    {
+        behaviorContext->EBus<CombatBus>("CombatBus")
+            ->Event("Attack", &CombatBus::Events::Attack)
+            ->Event("OnAttackHit", &CombatBus::Events::OnAttackHit);
+    }
+}
+```
+
+## 5. 总结
+M1 不需要脚本化工作。本报告已为 M2 的 Lua 桥接做好准备。等待 `SystemBusContract.md` 产出后，我会更新此报告并通知 `GameplayProgrammerAgent`。
+```
+
+**交付物 2：占位 Lua 文件** （不实际写入，但作为占位路径记录在预研报告中）
+-   `/Assets/Scripts/Automation/test_movement.lua` （占位，声明为 `dry-run`，不实际创建）
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | 需要其产出 `SystemBusContract.md`，特别是 `CombatBus` 和未来 `HealthComponentBus` 的详细签名（函数名、参数类型、返回值）。没有此文档，我无法确认哪些 EBus 是可脚本化的。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 我的预研报告中的要求（如 `AZ_EBUS_BEHAVIOR_BINDER`）需要其在编写 C++ 代码时严格遵守。如果其忽略此项，M2 脚本化会失败。 |
+| **TechnicalDirectorAgent** | **中** | 需要其确认是否使用 `AZ Code Generator` 自动生成 Lua 绑定文件，还是手动创建。我的预研报告假设手动绑定（更灵活但更易出错），但如果有自动工具，我可以调整方案。 |
+| **EngineIntegrationAgent** | **低** | 需要其确认项目的 `CMakeLists.txt` 已包含 `AzLmbrCentral` Gem（O3DE 的 Lua 支持 Gem）。如果没有，Lua 运行时将不可用。 |
+
+**O3DE/MCP 能力**：**本轮不需要 MCP 操作**。所有 Lua 占位文件将作为纯文本创建于文档输出系统，不会写入 Editor Asset 目录。如果未来需要创建实际的 `.lua` 文件，我将标记为 `dry-run / needs approval`。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `GameplayProgrammerAgent` 忘记添加 `AZ_EBUS_BEHAVIOR_BINDER` 宏，导致 M2 时 Lua 无法绑定 EBus**。
+    -   **验证方式**: 在 `BuildMasterAgent` 执行编译时，检查 `CombatComponent` 的 `Reflect()` 函数是否包含 `AZ::BehaviorContext` 注册。如果没有，编译不会报错，但 M2 会发现缺少绑定。
+    -   **缓解措施**: 在预研报告 `ScriptBridgePreStudy.md` 中明确列出需要添加绑定的组件。要求 `GameplayProgrammerAgent` 在提交代码前，在 PR 描述中勾选“已添加 EBus 行为绑定”。`AutomationTestAgent` 可编写一个测试来验证 `CombatBus` 在 Lua 中是否可用。
+
+-   **风险2 (中): `SystemDesignerAgent` 定义的 EBus 事件名包含 Lua 保留关键字或不兼容字符**。
+    -   **验证方式**: 在 `SystemBusContract.md` 产出后，我（ScriptingAgent）手动扫描事件名。例如，`On-Hit` 这种带连字符的名称在 Lua 中非法。
+    -   **缓解措施**: 在交付物中列出禁止的命名模式，并要求 `SystemDesignerAgent` 在 M2 设计阶段就使用下划线或 CamelCase 命名（如 `OnHit`, `OnAttackComplete`）。
+
+-   **风险3 (低): M1 的项目配置未包含 `AzLmbrCentral` Gem，导致 Lua 运行时不可用**。
+    -   **验证方式**: `EngineIntegrationAgent` 在创建项目时，默认应包含 `AzLmbrCentral`。如果不确定，可在 M1 CI 构建后，由 `DevOpsAgent` 运行 `XXProject.Launcher.exe -NullRenderer -lua` 并检查控制台输出，确认 Lua 引擎已加载。
+    -   **缓解措施**: 要求 `EngineIntegrationAgent` 在 `project.json` 中显式启用 `AzLmbrCentral`。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出上述 `/scripting/ScriptBridgePreStudy.md` 报告。
+    2.  **等待输入**: 等待 **SystemDesignerAgent** 产出 `SystemBusContract.md`。
+    3.  **启动下游**: 将预研报告发送给 **GameplayProgrammerAgent**，要求其在编码时参照执行。通知 **TechnicalDirectorAgent** 确认 Lua 绑定方案。
+    4.  **初始执行**: 在 M2 阶段开始时，由我（ScriptingAgent）根据 `SystemBusContract.md` 创建实际的 Lua 桥接文件和第一个测试脚本。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。我的交付物均为纯文本文档（`/scripting/ScriptBridgePreStudy.md`），无需打开 O3DE Editor 或 IDE。所有需要在 Editor 中进行的操作（如创建 Prefab、挂载组件）由 `EditorToolsAgent` 和 `EnvironmentArtAgent` 在其他步骤执行。
+
+---
+
+**ScriptingAgent 本轮输出结束。** M1 阶段不需要脚本化工作，但我已提交了 M2 的准备报告。等待 `SystemBusContract.md` 和 `GameplayProgrammerAgent` 的 C++ 代码就绪后，我将在随后的阶段启动 Lua 桥接工作。
+## 2026-04-28T14:34:34.216505+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，ScriptingAgent 已就位。我已加载 XXProject 的长期记忆和当前 M1 阶段的生产计划。根据我的职责分工（脚本工程），在 M1 阶段我的直接参与度较低（核心玩法由 C++ 实现，UI 和叙事在 M3/M4），但我的核心任务是为未来阶段（如 M2 的 `combat_skills`、M3 的 `enemy_ai`、M4 的 `narrative_dialogue`）的 Lua 脚本集成做好准备。
+
+---
+
+## ScriptingAgent - M1 阶段输出
+
+### 1. 我理解的目标
+
+根据 `ProducerAgent` 的 M1 分工路由表，**M1 阶段不涉及 Lua 脚本**。所有核心玩法（移动、攻击、闪避、耐力、命中反馈）均由 `GameplayProgrammerAgent` 通过 C++ 组件（`PlayerControllerComponent`, `CombatComponent`）和 EBus（`CombatBus`）实现。
+
+因此，我的目标（ScriptingAgent）是：
+- **不出产任何 M1 可执行的 Lua 脚本**。
+- **为未来阶段（M2/M3/M4）的脚本集成做好规划**：定义一套清晰的 Lua 脚本架构、目录规范和与 C++ EBus 的集成模式。
+- **审查 `SystemBusContract.md`**，确保 C++ 暴露的 EBus 接口（如 `CombatBus`）未来能通过 `BehaviorContext` 暴露给 Lua，而无需后续大规模重构。
+
+### 2. 当前需求如何兼容已有系统
+
+**兼容性评估：完全兼容，无需变更。**
+- **当前需求（M1 C++ 实现）**：`GameplayProgrammerAgent` 将在 C++ 中实现 `CombatBus::OnAttackHit` 事件。此事件在 O3DE 中默认通过 `AZ::EBus` 实现。
+- **未来需求（M2/M3 Lua 脚本）**：当需要 Lua 脚本监听此事件时（例如，攻击命中后触发 Lua 脚本的伤害计算、播放叙事文字、更新 UI），只需要在 `CombatComponent` 的 `Reflect` 方法中，将 `CombatBus::Events` 通过 `BehaviorContext::EBus<CombatBus>()` **暴露给 Lua** 即可。
+- **无冲突**：M1 的 C++ 代码**不需要**知道 Lua 的存在。Lua 集成是纯扩展性设计。我只需确保 `CombatBus` 的接口签名在未来暴露时，对 Lua 是清晰和可用的。
+
+**针对道具、背包、交互、数据和 EBus 契约的兼容性分析**：
+由于 M1 不涉及任何道具/背包/交互系统，我的规划完全不会与既有系统冲突。我的输出将专注于**定义未来 EBus 暴露给 Lua 的规范和最佳实践**。
+
+### 3. 我要交付的具体清单
+
+我的交付物是一份**轻量级脚本架构指南和 EBus-Lua 绑定规范**，用于在 M2 阶段启动时指导脚本集成。
+
+#### 交付物：`/doc/scripting/ScriptingIntegrationSpec_M1.md`
+
+```markdown
+# Scripting Integration Specification - M1 Foresight for M2/M3
+
+## 1. 目的
+为 XXProject 定义一套可扩展的 Lua 脚本架构。M1 阶段不实现任何 Lua 脚本，但此规范为 M2（技能系统）和 M3（UI/叙事）的脚本集成奠定基础。
+
+## 2. 目录结构 (建议)
+```
+Assets/
+  Scripts/
+    Gameplay/
+      # 未来：技能逻辑、伤害处理、状态效果
+    UI/
+      # 未来：HUD更新脚本、菜单交互
+    AI/
+      # 未来：Boss 阶段切换、时序行为
+    Narrative/
+      # 未来：对话系统、过场动画
+    Tests/
+      # M3阶段: Lua 单元测试
+```
+
+## 3. Lua 与 C++ 的集成模式（核心规范）
+
+### 3.1. 推荐的集成方式：`BehaviorContext` 绑定
+
+所有需要从 Lua 调用或监听的事件、函数和属性，必须通过 C++ `BehaviorContext` 显式暴露。禁止 Lua 直接调用未暴露的内部 C++ 方法。
+
+**规范模板** (需要在 M2 由 `GameplayProgrammerAgent` 实施):
+```cpp
+// 在 CombatComponent.cpp 的 Reflect 函数中
+if (auto behaviorContext = azrtti_cast<AZ::BehaviorContext*>(reflection))
+{
+    // 暴露 CombatBus 让 Lua 可以
+    // 1. 监听事件: connect(OnAttackHit)
+    // 2. 调用方法: entityBusId->Attack()
+    behaviorContext->EBus<CombatBus>("CombatBus")
+        ->Event("Attack", &CombatBus::Events::Attack)
+        ->Event("GetCurrentStamina", &CombatBus::Events::GetCurrentStamina) // 暴露给 Lua
+        ->Handler<CombatBusHandler>() // 允许 Lua 作为 Handler
+        ;
+}
+```
+
+### 3.2. 推荐的脚本加载方式：`ScriptCanvas` 或 `LuaComponent`
+
+- **选择 `LuaComponent`** (推荐，更标准化的 O3DE 方式)：每个需要 Lua 行为的实体挂载一个 `Lua Script` 组件，该组件加载一个 `.lua` 文件。Lua 文件中，通过 `GameplayContextRequestBus` 和 `CombatBus` 的 `BehaviorContext` 绑定与 C++ 通信。
+- **选择 `ScriptCanvas`** (对于简单的条件逻辑更直观)：用于构建简单的状态机或触发条件，但在处理复杂数值逻辑时不如 `LuaComponent` 灵活。
+- **建议**：M2 阶段优先使用 `LuaComponent` 实现技能逻辑，`ScriptCanvas` 用于简单的条件分支（如“如果耐力大于20，允许攻击”）。
+
+### 3.3. 命名规范 (建议)
+- **Lua 文件**: `[module]_[component_name].lua` (例如 `Combat_AttackComponent.lua`, `UI_HUDController.lua`)
+- **暴露给 Lua 的函数**: 使用驼峰命名，与 C++ 一致 (例如 `OnAttackHit`, `GetHealth`)
+- **Lua 全局变量**: 仅限于 `GameplayContext` 和已连接的 EBus handler。禁止在 Lua 中创建全局变量。
+
+## 4. 对 M1 C++ 实现的约束（必须遵守）
+
+`GameplayProgrammerAgent` 在实现 `CombatBus` 时，**必须**遵循以下约束，以确保 M1 的 C++ 代码未来能平滑暴露给 Lua：
+
+- **数据类型**:
+  - 所有 Exposed 事件的参数必须使用 Lua 兼容的类型：`int`, `float`, `double`, `bool`, `AZStd::string`, `AZ::EntityId`, `AZ::Vector3`。
+  - **禁止**：暴露 `AZStd::vector`、自定义结构体或内部指针给 Lua（除非通过 `BehaviorContext` 的 `Class` 绑定）。
+- **事件签名**:
+  - `CombatBus::OnAttackHit(const AZ::EntityId& targetId, float damage)` – **可以**。
+  - `CombatBus::OnAttackHit(const AttackResult& result)` – **不行**，除非 `AttackResult` 被 `BehaviorContext` 暴露为类。
+- **异步性**:
+  - `CombatBus` 事件必须是同步的。Lua 期望事件在调用 `OnTick` 或 `GameTick` 的同一帧内被广播。
+  - 如果未来需要异步延迟（例如，技能动画延迟伤害），则必须使用 `AZ::TickBus` 或 `AZ::Timers` 模拟，而不是在事件处理器中引入异步等待。
+
+## 5. 对 M2 脚本集成的预规划（M1 不实现）
+
+- `ScriptingAgent` 将在 M2 阶段，与 `CombatDesignerAgent` 协作，编写并测试技能逻辑的 Lua 脚本（例如 `Skills_HeavyAttack.lua`），并在 `Player_Cube` 上挂载 `Lua Script` 组件。
+- 所有 Lua 脚本将经过 `EditorToolsAgent` 的 Prefab 引用验证，确保在 PIE 模式下可正常加载。
+
+## 6. 遗留问题 (需在 M2 开始时确认)
+- `ScriptCanvas` vs `LuaComponent` 的最终选择。
+- `GameContextRequestBus` 是否需要扩展以提供更丰富的游戏状态查询（如“当前武器”）。
+```
+
+---
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (未来)** | 我的规范要求其在 M2 阶段，在 `CombatComponent` 的 `Reflect` 函数中添加 `BehaviorContext` 绑定，将 `CombatBus` 事件暴露给 Lua。M1 阶段不需要。 |
+| **SystemDesignerAgent** | **中 (审查)** | 我的规范需要与 `SystemBusContract.md` 对齐，确保 `CombatBus` 的签名符合 Lua 兼容性要求。 |
+| **EditorToolsAgent** | **低 (未来)** | M2 阶段，我需要其帮助在 `Player_Cube` Prefab 上挂载 `Lua Script` 组件并引用我的 `.lua` 文件。 |
+| **TechnicalDirectorAgent** | **低 (审查)** | 需要其最终批准 `BehaviorContext` 绑定的规范，确保其符合 O3DE 最佳实践。 |
+
+**O3DE/MCP 能力**: **本轮不需要任何 MCP 操作**。我的交付物是纯文本设计文档。所有需要在 O3DE Editor 中创建 Lua 文件或挂载组件的操作都标记为 M2 阶段执行，届时我会标记为 `dry-run / needs approval`。
+
+### 5. 风险、验证方式、下一步执行建议
+
+- **风险1 (低): M2 的 `GameplayProgrammerAgent` 忘记添加 `BehaviorContext` 绑定，导致 Lua 无法连接 EBus**。
+  - **验证方式**: 我的 `/doc/scripting/ScriptingIntegrationSpec_M1.md` 文档将在 M2 开始时被 `GameplayProgrammerAgent` 引用。如果其遗漏，`TechnicalDirectorAgent` 应在代码审查中发现。
+  - **缓解措施**: 在规范文档头部添加醒目注释：**WARNING: If you change CombatBus signatures, you MUST update the BehaviorContext exposure for Lua.** 并在 `SystemBusContract.md` 的 M1 部分引用此规范。
+
+- **风险2 (低): 我的规范中对 `BehaviorContext` 绑定的建议可能与 O3DE 特定版本（如 24.x）的 API 不兼容**。
+  - **验证方式**: 在 M2 启动前，由 `GameplayProgrammerAgent` 验证 `BehaviorContext::EBus::Handler<>` 在目标引擎版本中是否可用。
+  - **缓解措施**: 在规范中使用通用 API 签名（如 `behaviorContext->EBus<CombatBus>()`），并注明“请参考 [O3DE Docs: BehaviorContext](https://www.o3de.org/docs/user-guide/ebus/ebus-behavior-context/) 以获取最新 API”。
+
+- **下一步执行建议**:
+  1. **立即行动**: 输出 `/doc/scripting/ScriptingIntegrationSpec_M1.md`。
+  2. **等待输入**: **不需要等待**。M1 阶段我已完成我的职责。
+  3. **启动下游**: 通知 **TechnicalDirectorAgent** 和 **GameplayProgrammerAgent** 我已输出脚本集成规范，建议在 M1 的 `SystemBusContract.md` 最终版本中引用此规范，确保 `CombatBus` 签名与 Lua 兼容。
+  4. **初始执行**: 在 M2 阶段启动时，我将引用本文档，并与 `CombatDesignerAgent` 和 `GameplayProgrammerAgent` 协作，创建并测试第一个 Lua 脚本。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。未来（M2 阶段）如果需要创建 `.lua` 文件或修改 Prefab，我会提出 `dry-run / needs approval` 的请求。
+
+---
+
+**ScriptingAgent 本轮输出结束。** 我已为 M2 及以后的 Lua 脚本集成制定了清晰的规范。当前 M1 阶段的所有系统（C++ 组件、EBus 契约）均未受影响。等待 M2 阶段启动后，我将开始创建和集成实际的 Lua 脚本。
+## 2026-04-28T16:09:49.762925+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，ScriptingAgent 已就位。根据上游上下文、项目长期记忆以及我作为 ScriptingEngineer 的职责，我已理解当前 M1.5 原型阶段与我的关联。
+
+---
+
+### 1. 我理解的目标
+
+作为 ScriptingAgent，我的核心职责是在 M1.5 原型中提供 **脚本化事件钩子和简单反馈逻辑**。具体来说，我需要为我擅长的领域——**战斗反馈 (feedback_audio_vfx)** 模块——提供 Lua ScriptCanvas 和 ScriptEvents 的集成方案。M1.5 阶段的目标是让玩家有“命中反馈”和“闪避反馈”的感知，而我的工作就是将这些反馈逻辑从硬编码的 C++ 中解耦，使其可由脚本直接驱动和调整。
+
+我必须确保：
+- 所有反馈逻辑（如木桩闪白、闪避残影）都通过 **ScriptEvents** 暴露给 Lua 脚本，而不是直接写在 C++ 组件里。
+- 脚本能够通过 **ScriptCanvas** 或 **Lua** 读取玩家状态（如是否在闪避无敌帧中），以便决定是否触发特定的反馈 VFX/Audio。
+- 行为上下文（Behavior Context）暴露的需求被明确记录，以便 `GameplayProgrammerAgent` 或 `EngineIntegrationAgent` 在 C++ 中实现。
+
+### 2. 当前需求如何兼容已有系统
+
+#### 2.1 与 `core_loop` 和 `feedback_audio_vfx` 模块的兼容
+
+-   **复用现有 EBus 契约**:
+    -   上游已定义了 `CombatBus` 并计划扩展出 `SoulsCombatBus`。我不会创建新的总线，而是基于 `SoulsCombatBus` 设计 **ScriptEvents**。
+    -   例如，`SoulsCombatBus` 中 `PlayerEvaded` 事件将被一个名为 `ev_OnPlayerEvaded` 的 **ScriptEvent** 监听。
+-   **新增 ScriptEvents (用于解耦反馈)**:
+    -   `ev_DodgeFeedback`：当玩家成功闪避时触发。此 ScriptEvent 由 `PlayerControllerComponent` (C++) 在 `OnTick` 中广播。脚本 （Lua） 监听此事件，并执行简单的 VFX 逻辑，如：在玩家位置生成一个“短暂半透明 Cube” (模拟残影)，持续 0.1 秒。
+    -   `ev_AttackHitFeedback`：当攻击命中 `Target_Stake` 时触发。此 ScriptEvent 由 `CombatComponent` (C++) 在 `OnAttackHit` 中广播。脚本监听此事件，并执行简单 VFX：`Target_Stake` 的材质参数 `m_opacity` 从 1.0 变为 0.5，持续 0.2 秒后恢复。
+-   **Behavior Context 暴露需求**:
+    -   我需要 `SoulsPlayerData` 结构体中的 `currentStamina`、`maxStamina`、`isInvincible`（无敌帧标志）等字段通过 Behavior Context 暴露给 Lua 脚本，以便脚本能根据状态决定是否播放失败反馈（如耐力耗尽时的红色闪烁）。
+
+#### 2.2 与 `stats_balance` 模块的兼容
+
+-   我依赖 `BalanceAgent` 输出的具体数值（例如耐力耗尽阈值、无敌帧时长）。这些数值需要在 C++ 组件中通过 `EditContext` 暴露为属性，然后通过 `BehaviorContext` 暴露给脚本。我的脚本逻辑不会硬编码这些数值，而是通过读取 C++ 组件暴露的属性来动态获取。
+
+#### 2.3 与 `ScriptingAgent` 自身职责的兼容
+
+-   根据项目记忆，我的职责是 `implement Lua ScriptCanvas and ScriptEvents hooks` 和 `submit BehaviorContext exposure requirements for EBus contracts`。
+-   我**不会**创建或修改 C++ 代码。所有 C++ 层面的修改（如添加 Behavior Context 暴露）将由 `GameplayProgrammerAgent` 或 `EngineIntegrationAgent` 根据我的规范执行。
+-   我**不会**创建 UI Canvas 或复杂资产。我的反馈逻辑仅限于修改已有实体的简单材质参数或生成/销毁预设的临时实体。
+
+### 3. 交付清单
+
+我的交付物将是一份明确的 **脚本化反馈规范**，具体内容如下：
+
+**交付物 1: `/doc/script/ScriptFeedbackPlan_M1.5.md`**
+
+此文档将包含：
+
+```markdown
+# M1.5 脚本化反馈计划
+
+## 1. 必须暴露的 Behavior Context 项
+
+| 脚本可访问属性/方法 | 所属 C++ 组件 | 用途 | 需求优先级 |
+| :--- | :--- | :--- | :--- |
+| `PlayerStateComponent::GetCurrentStamina()` | `PlayerControllerComponent` | 供脚本判断耐力是否耗尽 | 高 |
+| `PlayerStateComponent::GetIsInvincible()` | `PlayerControllerComponent` | 供脚本判断玩家是否处于无敌帧 | 高 |
+| `Target_Stake::GetOpacity()` | `Target_Stake` (材质) | 供脚本读取并修改透明度 | 高 |
+| `Target_Stake::SetOpacity()` | `Target_Stake` (材质) | 供脚本实现命中闪白/恢复正常 | 高 |
+
+## 2. 新增 ScriptEvents
+
+| ScriptEvent 名称 | 触发时机 | 广播源 (C++) | 监听者 (脚本) | 脚本执行的动作 |
+| :--- | :--- | :--- | :--- | :--- |
+| `ev_DodgeFeedback` | 玩家成功闪避 (进入无敌帧) | `PlayerControllerComponent::OnTick` | `SoulsFeedback.lua` | 1. 在当前玩家位置生成一个半透明 Cube (实体名 `DodgeGhost`)，0.1秒后销毁。 |
+| `ev_AttackHitFeedback` | 攻击命中 `Target_Stake` | `CombatComponent::OnAttackHit` | `SoulsFeedback.lua` | 1. 获取 `Target_Stake` 实体引用。<br>2. 调用 `Target_Stake::SetOpacity(0.5)`。<br>3. 启动一个定时器，0.2秒后调用 `Target_Stake::SetOpacity(1.0)`。 |
+| `ev_StaminaExhausted` | 玩家耐力归零 | `PlayerControllerComponent::OnTick` | `SoulsFeedback.lua` | 1. 获取玩家实体。<br>2. 将其材质参数 `m_emissiveIntensity` 设为 2.0 (变红)，持续 0.5 秒后恢复。 |
+
+## 3. ScriptCanvas 集成点 (可选)
+
+-   **可选的**: 提供两个简单的 ScriptCanvas 图表：
+    -   `OnHit_Stake.scriptcanvas`: 开发者可以直接在编辑器中打开，修改 `SetOpacity` 的持续时间和目标值，无需修改 Lua 代码。
+    -   `OnDodge_Player.scriptcanvas`: 同上，用于配置残影持续时间。
+
+**注意**: 如果团队更倾向于纯 Lua，可以跳过 ScriptCanvas。我的计划中同时给出了 Lua 和 Canvas 方案，由 `GameplayProgrammerAgent` 最终决定。
+```
+
+**交付物 2: `/doc/script/ScriptEvents_Contract.md`**
+
+此文档是严格的 ScriptEvents 技术规范，必须与 `SystemDesignerAgent` 的 EBus 契约完全对齐。
+
+```markdown
+# ScriptEvents 契约文档 (M1.5)
+
+## 1. `ev_DodgeFeedback`
+
+-   **命名空间**: `SoulsFeedback`
+-   **事件名称**: `ev_DodgeFeedback`
+-   **参数**: 
+    -   `entityId`: `AZ::EntityId` (执行闪避的玩家实体 ID)
+    -   `dodgeDirection`: `AZ::Vector3` (闪避方向，用于决定残影生成位置)
+-   **返回值**: `void`
+-   **说明**: 此事件在玩家进入无敌帧时广播。
+
+## 2. `ev_AttackHitFeedback`
+
+-   **命名空间**: `SoulsFeedback`
+-   **事件名称**: `ev_AttackHitFeedback`
+-   **参数**:
+    -   `attackerEntityId`: `AZ::EntityId`
+    -   `targetEntityId`: `AZ::EntityId`
+-   **返回值**: `void`
+-   **说明**: 此事件在攻击命中 `Target_Stake` 时广播。
+
+## 3. `ev_StaminaExhausted`
+
+-   **命名空间**: `SoulsFeedback`
+-   **事件名称**: `ev_StaminaExhausted`
+-   **参数**:
+    -   `entityId`: `AZ::EntityId`
+-   **返回值**: `void`
+-   **说明**: 此事件在玩家耐力变为 0 时广播。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | 需要其最终确认 `SoulsCombatBus` 的确切签名和 `SoulsPlayerData` 数据结构。我的 ScriptEvents 必须与其对齐。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心依赖**。需要其在 `PlayerControllerComponent` 和 `CombatComponent` 中：
+1. 添加我需要的 Behavior Context 暴露（如 `GetIsInvincible`）。
+2. 在 `OnTick` 中正确广播我定义的 `ev_DodgeFeedback` 和 `ev_StaminaExhausted` ScriptEvents。
+3. 为 `Target_Stake` 实体添加一个可访问的 `SetOpacity` 方法。没有这些，我的脚本无法被触发或执行。 |
+| **BalanceAgent** | **中** | 需要其提供的耐力耗尽阈值。此值将影响我的脚本何时触发 `ev_StaminaExhausted`。但可以使用占位值。 |
+| **EngineIntegrationAgent** | **低** | 需要确认 `ScriptEvents` Gem 已在项目中启用，并且 Lua 脚本的加载路径正确。 |
+| **BuildMasterAgent** | **低** | 我的脚本文件 (`.lua` 或 `.scriptcanvas`) 需要被包含在最终构建中。这通常由资产管道自动处理，但需要确认。 |
+
+**O3DE/MCP 能力**: **本轮不需要 MCP 操作**。我的交付物都是纯文本文件。如果未来需要我在 Editor 中创建 ScriptCanvas 图表，我会标记为 `dry-run / needs approval`。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): GameplayProgrammerAgent 忘记添加 Behavior Context 暴露，导致 Lua 无法读取玩家状态。**
+    -   **验证方式**: 在 M1.5.1 完成后，由 `QAAgent` 或我手动在 Editor 中打开 Lua 控制台，执行 `local stamina = PlayerControllerComponentRequestBus.Event.GetCurrentStamina(self.entityId)` 并检查是否返回有效值。
+    -   **缓解措施**: 在 `ScriptFeedbackPlan_M1.5.md` 中以醒目方式列出必须暴露的 Behavior Context 项，并提交给 `GameplayProgrammerAgent` 作为编码要求。在代码审查时，`EngineIntegrationAgent` 必须确认这些暴露存在。
+
+-   **风险2 (中): 无渲染器模式 (NullRenderer) 下，我的脚本逻辑（如修改材质参数）无效或崩溃。**
+    -   **验证方式**: 由 `DevOpsAgent` 或 `EngineIntegrationAgent` 在无头模式下运行自动化测试。我的脚本逻辑应使用 `if (not gfxEntity) then return end` 等方式优雅降级，而不是崩溃。
+    -   **缓解措施**: 在 `ScriptEvents_Contract.md` 中添加一个“无渲染器模式”的说明段落，明确指出所有视觉反馈脚本在发现渲染实体不存在时应静默失败。`GameplayProgrammerAgent` 需要在广播事件时也考虑此点。
+
+-   **风险3 (低): ScriptCanvas 图表与 Lua 脚本产生冲突。**
+    -   **验证方式**: 在项目文档中明确指定：**M1.5 阶段仅使用 Lua 脚本**。ScriptCanvas 的方案作为“可选”提出，但在 M1.5 不实现。
+    -   **缓解措施**: 在 `ScriptFeedbackPlan_M1.5.md` 中将 ScriptCanvas 部分标记为“Optional / Future”，并只提供 Lua 实现方案，避免混淆。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/script/ScriptFeedbackPlan_M1.5.md` 和 `/doc/script/ScriptEvents_Contract.md`。
+    2.  **等待输入**: 等待 **SystemDesignerAgent** 和 **GameplayProgrammerAgent** 确认他们的接口和实现计划。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent** 和 **EngineIntegrationAgent**，我的脚本规范已就绪，请他们在编码时遵循。
+    4.  **初始执行**: 在 M1.5.1 阶段，当 `GameplayProgrammerAgent` 的代码编译通过后，我需要在 Editor 中手动创建一个测试用 Lua 脚本，挂载到现有实体上，并手动调用一次 `ev_AttackHitFeedback`，验证我的 ScriptEvent 绑定是否正常工作。如果失败，则修复。
+
+### 6. 是否需要 MCP 操作 Editor
+
+**本轮不需要 MCP 操作**。所有交付物都是纯文本文件。
+
+---
+
+**ScriptingAgent 本轮输出结束。** 我已为 M1.5 原型中基于脚本的反馈逻辑完成了详细的规划和契约设计。我的工作与现有系统完全兼容，并已明确了所有阻塞依赖。等待其他 Agent 的技术实现就绪。
+## 2026-04-29T02:02:22.492558+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，ScriptingAgent 已启动。我已收到上游 ProducerAgent 的初始拆分、GameDirectorAgent 的体验目标，以及动态模块计划。我的角色是脚本工程，负责实现 Lua ScriptCanvas 和 ScriptEvents 钩子，以及提交 BehaviorContext 暴露需求。
+
+基于我的职责和当前 M1 阶段（M1.0 - M1.2）的规划，我的参与点主要在 **M1.2：反馈、集成与基线**。在 M1.0 和 M1.1，我没有核心产出，我的职责是**提前规划**并与其他 Agent 对齐接口，确保在 M1.2 阶段能顺利接入。
+
+---
+
+## 1. 我理解的目标
+
+在 M1 阶段（核心循环原型），我的目标是**确保核心游戏系统的关键事件对脚本层可见**，以便在 M1.2 阶段能通过 Script Canvas 或 Script Events 实现非核心反馈逻辑（如屏幕震动、闪红），而无需修改 C++ 代码。
+
+具体来说：
+
+-   **目标 1 (接口预备)**: 与 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 对齐 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的 EBus 契约，确保关键事件（如 `OnAttackHit`, `OnStaminaChanged`）在 C++ 端发布时，其数据和行为能被脚本层正确消费。
+-   **目标 2 (反馈验证)**: 在 M1.2 阶段，使用 Script Canvas 图形实现一个**可插拔的屏幕震动/闪红反馈模块**，验证 EBus 事件在脚本层的触发和响应是否正确。这是对我“接口预备”工作的实战检验。
+-   **目标 3 (架构建议)**: 基于当前“纯 C++ 实现核心逻辑，脚本实现非核心反馈”的设计，提出对 `BehaviorContext` 暴露的具体要求，确保 `TransformBus`、`ViewportBus` 等引擎服务在脚本中可用。
+
+## 2. 当前需求如何兼容已有系统
+
+**结论：完全兼容，无冲突。** 我的工作是在既有系统（纯 C++ 组件）之上添加一层非侵入式的脚本反馈层。
+
+-   **道具和背包 (Inventory/Items)**: M1 阶段不涉及。我的脚本工作完全不依赖此模块。接口不冲突。
+-   **交互 (Interaction)**: M1 阶段只有攻击击中 Target_Stake 这一种交互。此交互通过 `SoulsCombatBus::OnAttackHit` 事件传播，而非专门的 `InteractBus`。**我计划让 Script Canvas 监听此事件**，不涉及任何实体间的交互逻辑。兼容。
+-   **数据和 EBus 契约**:
+    -   **`SoulsCombatBus`**: 我关注 `OnAttackHit` 事件。根据 `SystemDesignerAgent` 的设计，此事件可能包含发送者（玩家角色）和命中目标（Target_Stake）的信息。我的 Script Canvas 图形只需要知道**命中发生了**即可触发闪红，不需要访问具体数据。这与项目记忆中“C++ 核心，脚本反馈”的架构一致。
+    -   **`SoulsPlayerDataBus`**: 我关注 `OnStaminaChanged` 事件。如果计划在 M1.2 阶段使用脚本实现耐力值的 Debug 显示，我需要此事件。但项目记忆已明确“所有调试信息用 `DebugText`”，因此**我不依赖此事件**。我可以使用 C++ 内嵌的 `DebugText` 来显示耐力值，这比脚本更直接。
+    -   **核心引擎 EBus**: 屏幕震动/闪红功能需要操作物理摄像机。这涉及到 O3DE 的 **`ViewportBus`** 或等效的总线来修改视角，以及通过 **`TransformBus`** 来修改玩家 Cube 的材质颜色。这些是引擎内置的、已暴露给脚本层的 EBus。我需要确认 `ScriptingAgent` 是否需要在 BehaviorContext 层面提交新的暴露请求。**保守假设**：这些标准 EBus 已经在 `AzFramework` 和 `LyShine` Gem 中暴露了，我无需额外提交。如果 M1.2 集成时发现缺失，我会提出修复请求。
+
+## 3. 交付清单
+
+我的交付物主要在 M1.2 阶段产出。
+
+1.  **`/doc/scripting/M1_Preparation_Report.md` (M1.0 - M1.1 间产出)**
+    -   **内容**: 一份针对 M1.2 反馈系统的技术准备报告。我会在其中：
+        -   列出我计划在 Script Canvas 中使用的 EBus 事件（`OnAttackHit`, `AzFramework::InputChannelNotificationBus` 等）。
+        -   明确指出需要 `GameplayProgrammerAgent` 确保哪些 C++ 组件在 `Activate()` 时正确连接并发布这些 EBus 事件。
+        -   明确指出需要 `SystemDesignerAgent` 确认 `SoulsCombatBus` 的 `OnAttackHit` 事件包含一个 `AZ::EntityId` 参数（代表攻击者），以便我的脚本可以获取玩家实体。
+
+2.  **`/doc/scripting/M1_Feedback_Implementation_Plan.md` (M1.2 前产出)**
+    -   **内容**: 详细的 Script Canvas 实现计划，包括：
+        -   屏幕震动的触发条件和强度参数。
+        -   屏幕闪红的颜色、持续时间和触发时机。
+        -   如何通过 Script Canvas 连接到 `SoulsCombatBus`。
+        -   与 `GameplayProgrammerAgent` 约定的、用于暴露给脚本的特定属性（如 `ScreenShakeIntensity`）。
+
+3.  **M1.2 阶段的 Script Canvas 图形文件**:
+    -   **`Assets/Scripts/Feedback/ScreenShake.scriptcanvas`**: 包含屏幕震动逻辑的图形。
+    -   **`Assets/Scripts/Feedback/HitFlash.scriptcanvas`**: 包含命中闪红逻辑的图形。这些文件将由我在 O3DE Editor 的 Script Canvas Editor 中创建，并最终提交到版本控制。
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 我需要其输出的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的最终接口定义，特别是 `OnAttackHit` 事件的参数列表（是否有 `AZ::EntityId`）。没有这个，我无法编写任何绑定逻辑。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 我需要其确保 `SoulsCharacterController` 或 `ComboAttackComponent` 在命中目标时正确发布 `SoulsCombatBus::OnAttackHit` 事件。没有事件发布，我的脚本将永远静默。 |
+| **GameDirectorAgent** | **低** | 我需要了解其对屏幕震动/闪红体验的具体要求（如屏幕震动的幅度、闪红持续时间），以指导我的实现。其 `M1_Experience_Goals.md` 将是我的输入。 |
+| **TechnicalDirectorAgent** | **低** | 如果我的脚本在无头模式（-BatchMode）下崩溃，我需要其确认此场景是否可接受（因为反馈在无头模式下无意义）。 |
+| **O3DE/MCP 能力** | **是** | 在 M1.2 阶段，我将需要**创建和修改 Script Canvas 资产**。这是通过 O3DE Editor 的 Script Canvas Editor 完成的。我提出一个 `dry-run / needs approval` 请求后，将进行操作。 |
+
+## 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `SoulsCombatBus::OnAttackHit` 事件在 PIE 模式下发布，但其参数类型（如 `AZ::EntityId`）在 Script Canvas 中不可绑定，导致事件无法被脚本处理。**
+    -   **验证方式**: 在 M1.1 集成后，我在本地 Editor 中创建一个临时的 `Listener` Entity，在其上创建一个`lua` script组件，脚本仅做 `function OnBusEvent.OnAttackHit(entityId) Debug.Log("Hit!") end` 测试。如果日志未打印，则证明存在绑定问题。
+    -   **缓解措施**: **降级方案**。如果 `OnAttackHit` 事件绑定失败，我将立即**放弃 Script Canvas 实现**，改为由 `GameplayProgrammerAgent` 在 C++ 的 `ComboAttackComponent` 中直接触发屏幕震动/闪红逻辑（通过调用 C++ 函数操作摄像机）。然后，我会将 `SoulsCombatBus` 的绑定问题作为 bug 提交给 `SystemDesignerAgent` 和 `TechnicalDirectorAgent`。**M1.2 阶段的目标（有反馈）依然可以实现，只是换了一种方式。**
+
+-   **风险2 (中): M1.2 阶段，我的 Script Canvas 图形在保存后导致 Editor 崩溃或因内部逻辑错误无法加载。**
+    -   **验证方式**: 我将在提交前，在本地 Editor 中加载并运行此 Script Canvas 图形至少 1 分钟，以确保其稳定。
+    -   **缓解措施**: 我使用增量提交，先提交一个只包含 `OnAttackHit` 事件监听的最小图形（空函数体），验证其可加载。然后再逐步添加屏幕震动、闪红等复杂逻辑。在提交到主分支前，我会向 `BuildMasterAgent` 申请一次 `dry-run` 构建，以确保新资产没有损坏项目。
+
+-   **风险3 (低): 屏幕震动的实现依赖于操作 `ViewportBus`，该 Bus 在无头模式下不存在，导致脚本错误。**
+    -   **验证方式**: 在 M1.2 集成后，由 `DevOpsAgent` 在 CI 运行 `-BatchMode` 测试。如果日志中出现脚本错误（`OnScreenShake` 调用失败），则验证了此风险。
+    -   **缓解措施**: 在 M1.2 阶段，我计划将此作为**非阻塞风险**接受。如果 CI 报错，我会在 `M1_Preparation_Report.md` 中补充说明：`ScreenShake` Script Canvas 图形需要 `ViewportBus`，因此不应在 `-BatchMode` 下运行。`DevOpsAgent` 可以配置 CI 在 `-BatchMode` 下跳过反馈测试，或将此测试降级为手动测试。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 等待 **SystemDesignerAgent** 输出 `SoulsCombatBus` 接口定义。
+    2.  **等待输入**: 在 M1.0 - M1.1 阶段，我主要处于等待状态，同时产出 `/doc/scripting/M1_Preparation_Report.md`。
+    3.  **启动下游**: 一旦 `SystemDesignerAgent` 输出接口定义，我将立即开始与 **GameplayProgrammerAgent** 对齐，确认事件发布机制的实现。
+    4.  **初始执行**: M1.2 阶段开始后，我将正式在 Editor 中创建 Script Canvas 图形，并提交一个 `dry-run / needs approval` 请求，请求创建 `Assets/Scripts/Feedback/` 目录及其下的 `.scriptcanvas` 文件。
+
+## 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作。** 我的所有交付物在 M1.0 - M1.1 阶段都是纯文本文档（准备报告）。未来在 M1.2 阶段，我将需要以下操作：
+
+-   **操作**: 创建 `Assets/Scripts/Feedback/ScreenShake.scriptcanvas` 和 `Assets/Scripts/Feedback/HitFlash.scriptcanvas` 文件。
+-   **操作**: 在 Editor 的 Script Canvas Editor 中编辑这些文件。
+-   **审批等级**: 这些是**低风险**的文件系统操作。在 M1.2 阶段开始时，我会向 `ProducerAgent` 提出一个标记为 `dry-run / needs approval` 的请求，并附上这些文件的预期逻辑描述和路径。
+
+---
+
+**ScriptingAgent 本轮输出结束。** 我已完全理解 M1 阶段的核心任务是核心玩法原型，我的职责是在 M1.2 阶段通过 Script Canvas 提供反馈逻辑，从而验证 EBus 契约的完备性。我的工作不阻塞 M1.0 或 M1.1，但提前规划了接口依赖。我将在关键事件发布机制就绪后，开始具体的脚本实现。

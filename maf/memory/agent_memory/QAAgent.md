@@ -357,3 +357,605 @@
     4.  **启动下游**: 我的测试报告产出后，将通知 **AutomationTestAgent**，该 Agent 可使用我的用例作为基础，编写自动化测试脚本。
 
 **本轮输出结束**。我已准备好 QA 测试计划和报告模板，等待 M1 构建交付。
+## 2026-04-28T13:58:35.913319+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，QAAgent收到。作为XXProject的QA分析师，我将基于ProducerAgent的最新拆解、GameDirectorAgent的核心玩法定义，以及项目长期记忆，制定M1原型的测试计划。我的工作聚焦于M1.3原型验收阶段，但需要提前与M1.1和M1.2的交付物对接。
+
+---
+
+## QAAgent 交付物
+
+### 1. 你理解的目标
+
+我的核心目标是**确保M1原型的可玩性和稳定性**，验证`CoreLoopSpec.md`中定义的“攻击-反馈”闭环在`Player_Cube`和`Target_Stake`上的实际表现。具体来说：
+
+-   **功能验证**：确认玩家Cube能按照`PlayerControllerComponent`的映射进行移动（WASD）和攻击（鼠标左键）。确认攻击命中后，`Target_Stake`能执行颜色闪烁反馈，且玩家Cube有攻击硬直和缩放动画。
+-   **性能基线**：在M1.3阶段，手动运行Profiler，采集并填充`PerformanceAgent`和`DevOpsAgent`提供的`PerformanceBaseline.md`模板中的实际性能数据（如平均FPS、Draw Calls等）。
+-   **兼容性检查**：确保所有新增的C++组件（`AttackComponent`）与既有引擎组件（`PhysX Character Controller`, `PhysX Collider`）在无头测试和编辑环境中都能稳定运行，不产生崩溃或EBus事件挂起。
+-   **测试自动化准备**：产出详细的**手动测试用例**，供QA团队在M1.3阶段执行。同时，为`AutomationTestAgent`的自动化脚本提供人工验证的补充。
+
+### 2. 当前需求如何兼容已有系统
+
+**高度兼容。** 当前M1原型完全基于项目长期记忆中的既有资产和设计。
+
+-   **道具/背包/交互/数据系统**：**M1完全不涉及**。这些属于M3/M4的`inventory_items`和`quest_progress`模块。我的测试用例无需涉及任何物品拾取、背包操作或任务追踪。所有验证都基于纯碰撞和视觉反馈。
+-   **EBus契约**：我的测试将严格遵循`GameDirectorAgent`定义的M1版`CombatBus`契约，即：
+    -   `CombatBus::Attack(EntityId sourceEntityId)`：玩家按下鼠标左键时触发。
+    -   `CombatBus::OnAttackHit(EntityId targetEntityId, float damage)`：攻击命中目标时广播，触发反馈。
+    -   `CombatBus::OnAttackComplete(EntityId sourceEntityId)`：攻击硬直结束时广播，恢复玩家移动。
+    -   我将验证这些事件是否在正确的时机被触发，且参数正确。
+-   **命名与资产**：测试用例中使用的实体名称（从`AutomationTestAgent`的规则和`EnvironmentArtAgent`的布局中继承）为：`Player_Cube` 和 `Target_Stake`。所有材质引用路径为`Assets/Materials/Prototype/`。我的测试脚本（如果将来需要）将通过`GameEntityContextRequestBus::FindEntityByName("Player_Cube")`来获取实体ID。
+
+### 3. 你要交付的具体清单
+
+我的主要交付物是**M1手动测试计划**，位于`/test/manual/M1_QATestPlan.md`。
+
+**交付物路径**: `/test/manual/M1_QATestPlan.md`
+
+**交付物内容概要**：
+```markdown
+# M1 Prototype Manual QA Test Plan
+
+## 1. 测试环境
+-   **硬件**: [待填写: 开发用PC，如i7-12700K，RTX 3060，32GB RAM]
+-   **软件**: Windows 11, O3DE 23.10.0, XXProject Profile Build
+-   **构建版本**: [待填写: M1.3构建的Commit Hash]
+
+## 2. 测试范围 (Scope)
+
+### 包含的功能 (In Scope)
+-   玩家Cube在20x20m竞技场内的自由移动 (WASD)
+-   第三人称视角控制 (鼠标)
+-   攻击操作 (鼠标左键)
+-   攻击命中 `Target_Stake` 后的反馈 (目标颜色闪烁，玩家硬直与缩放)
+-   攻击冷却 (0.5s)
+-   基础性能指标 (FPS, Draw Calls)
+
+### 不包含的功能 (Out of Scope)
+-   所有UI元素 (无血条、体力条、伤害数字)
+-   音效和粒子特效
+-   目标重生逻辑 (M1中练习桩永久存活)
+-   高级Soullike特性 (连招、闪避、背刺)
+-   Lua脚本逻辑 (所有逻辑使用C++)
+
+## 3. 测试用例 (Test Cases)
+
+### TC_M1_001: 玩家基础移动
+-   **前置条件**: 游戏已加载 `M1_TrainingGround` 关卡。
+-   **测试步骤**:
+    1.  按 `W` 键向前移动至少3秒。
+    2.  按 `S` 键向后移动至少3秒。
+    3.  按 `A` 键向左移动至少3秒。
+    4.  按 `D` 键向右移动至少3秒。
+-   **期望结果**: 玩家Cube在场景中平滑移动，且不与地板或墙壁发生穿透。移动时相机视角保持跟随。
+
+### TC_M1_002: 玩家攻击操作与硬直
+-   **前置条件**: 玩家Cube位于 `Target_Stake` 前方2m范围内。
+-   **测试步骤**:
+    1.  按下鼠标左键 (攻击)。
+    2.  在攻击硬直的0.3秒内，尝试按 `WASD` 键移动。
+    3.  等待攻击硬直结束 (0.5秒冷却)。
+-   **期望结果**:
+    1.  按下左键后，玩家Cube应执行一次缩放动画 (1.0 -> 0.8 -> 1.0，持续0.1秒)。
+    2.  在硬直期间 (0.3秒)，玩家Cube不能响应 `WASD` 移动指令。
+    3.  硬直结束后，玩家可以正常移动。
+
+### TC_M1_003: 攻击命中与目标反馈
+-   **前置条件**: 玩家Cube位于 `Target_Stake` 前方2m范围内。
+-   **测试步骤**:
+    1.  按下鼠标左键攻击。
+-   **期望结果**:
+    1.  攻击命中后，`Target_Stake` 的材质应立即从灰色变为红色 (或执行其他明确可见的闪烁)，持续时间约0.2秒。
+    2.  闪烁后，`Target_Stake` 恢复为原始灰色材质。
+    3.  攻击冷却计时开始 (0.5秒)，在此期间再次按左键应无响应 (或播放短促的“无效”动画)。
+
+### TC_M1_004: 攻击未命中 (空挥)
+-   **前置条件**: 玩家Cube远离 `Target_Stake` (超过2.5m)。
+-   **测试步骤**:
+    1.  按下鼠标左键攻击。
+-   **期望结果**:
+    1.  玩家Cube执行攻击动画 (缩放)。
+    2.  玩家进入硬直状态 (0.3s不可移动)。
+    3.  `Target_Stake` **不应**有任何颜色变化或反馈。
+
+### TC_M1_005: 攻击冷却验证
+-   **前置条件**: 玩家Cube在 `Target_Stake` 前方。
+-   **测试步骤**:
+    1.  连续快速按下鼠标左键 (每秒3-4次)，持续3秒。
+-   **期望结果**: 玩家Cube应每间隔约0.5秒执行一次有效的攻击动画。如果按得很快，部分点击会被吞掉 (处于冷却中)，次数大于0.5次/秒的输入应被忽略。
+
+### TC_M1_006: 性能基线采样 (手动)
+-   **前置条件**: 打开Profiler (Ctrl+Shift+P)，执行空场景测试。
+-   **测试步骤**:
+    1.  加载 `M1_TrainingGround` 关卡。
+    2.  在Profiler中记录静态场景 (`empty_scene`) 的帧时间、Draw Calls等指标。
+    3.  玩家Cube移动并攻击 `Target_Stake`，记录战斗场景 (`combat_scene`) 的性能数据。
+-   **期望结果**: 数据填入 `PerformanceBaseline.md`。预期平均FPS > 60，CPU帧时间 < 12ms。
+
+## 4. 测试通过/失败标准 (Pass/Fail Criteria)
+-   **PASS条件**: TC_M1_001 至 TC_M1_005 全部通过。TC_M1_006 的性能数据在预期目标范围内 (允许 < 20%的偏差)。
+-   **FAIL条件**: 任何一个核心功能测试 (TC_001-005) 失败，或性能数据严重偏离目标 (FPS < 30)。出现任何Editor/Launcher崩溃视为失败。
+
+## 5. 测试工具
+-   O3DE Editor (用于加载和运行关卡)
+-   Profiler (内置 `Ctrl+Shift+P`)
+-   手动计时工具 (手机秒表或系统时钟)
+-   屏幕录制软件 (用于记录测试过程)
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **高** | 依赖其产出的`CoreLoopSpec.md`，定义了核心玩法循环和KPI。我的测试用例基于此设计。 |
+| **GameplayProgrammerAgent** | **高** | 依赖其编写并编译成功的`AttackComponent`和`PlayerControllerComponent`。没有这些代码，我无法进行任何功能测试。这是**阻塞依赖**。 |
+| **BuildMasterAgent** | **高** | 依赖其报告**编辑器和启动器Profile构建成功**。只有当构建成功后，我才能在Editor中加载关卡并执行测试。 |
+| **EnvironmentArtAgent** | **高** | 依赖其在`M1_TrainingGround`关卡中正确放置`Player_Cube`和`Target_Stake`的Prefab实例。如果实体位置不对（例如玩家不在可移动区域），我的测试将无法进行。 |
+| **PerformanceAgent** | **中** | 依赖其提供的`PerformanceBaseline.md`模板和`perf_budget_config.yaml`。我将填充实际数据并更新这些文件。 |
+| **AutomationTestAgent** | **低** | 我的手动测试计划将补充其自动化脚本覆盖不到的场景（如攻击未命中、长按攻击的感官体验）。我们共享测试结果，但不存在阻塞依赖。 |
+| **BalanceAgent / CombatDesignerAgent** | **低** | 他们定义的数值（如攻击范围2m、硬直0.3s）已经固化到我的测试用例期望中。如果数值改变，我的测试步骤也会相应调整，但不影响M1.3的执行。 |
+| **DevOpsAgent** | **低** | 我的性能数据将填入`PerformanceBaseline.md`，最终被其CI脚本使用。但在M1.3阶段，我只需手动记录数据，无需MCP操作。 |
+
+**O3DE/MCP 能力**: **本轮不需要任何 MCP 操作**。我的所有交付物是纯文本文件（测试计划）。所有需要在Editor或IDE中进行的操作（如运行游戏、打开Profiler）将在M1.3阶段由我（QAAgent，作为人类或自动化工具）手动执行。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `AttackComponent` 的`OnAttackHit`事件在`Player_Cube`与`Target_Stake`的碰撞体未正确配置层级时无法正确触发。**
+    -   **验证方式**: 在`BuildMasterAgent`确认Profile构建成功后，我（QAAgent）首先在Editor中加载`M1_TrainingGround`关卡，检查`Player_Cube`和`Target_Stake`的碰撞体层级设置。如果没有配置特定的攻击检测层级，我会手动将`Target_Stake`的碰撞体层级改为`Target`，并在Editor中测试一次攻击命中。如果命中不了，则标记为BUG。
+    -   **缓解措施**: 在`GameplayProgrammerAgent`的代码设计中，应使用显式层级过滤（`AZ::Physics::HitDetectionFilter`）只检测属于`Target`层级的碰撞体（或类似机制）。如果层级未正确配置，我将在测试报告中明确指出这是配置问题，而非代码逻辑问题。
+
+-   **风险2 (中): 攻击硬直的实现可能影响`PlayerControllerComponent`的移动更新，导致角色在硬直结束后出现“瞬移”现象。**
+    -   **验证方式**: 在TC_M1_002执行时，我会仔细监控角色坐标。如果攻击硬直结束时的第一帧移动坐标有跳跃（例如从攻击起点瞬间移动到目标点），则视为BUG。
+    -   **缓解措施**: 测试计划的期望结果已明确规定“在硬直期间不能移动”，但没有规定硬直结束后需要平滑过渡。如果出现瞬移，需与`GameplayProgrammerAgent`沟通，看是否需要在`OnAttackComplete`事件后加一帧的缓冲。
+
+-   **风险3 (低): 目标颜色闪烁的实现（材质属性修改）可能导致性能开销，特别是在快速连续攻击时。**
+    -   **验证方式**: 在TC_M1_005（快速攻击）执行时，使用Profiler观察`MaterialComponent`的CPU耗时。如果单帧内切换材质频繁，CPU帧时间可能超过4ms。
+    -   **缓解措施**: 如果性能开销过高，建议将`Target_Stake`的材质闪烁改为使用简单的`RenderMesh`开关（显示/隐藏一个红色子Mesh），或者使用`AZStd::fixed_vector`预分配材质引用来避免动态分配。在测试报告中将此标记为“可优化项”，不阻塞M1验收。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出上述`/test/manual/M1_QATestPlan.md`。
+    2.  **等待输入**: 等待 **BuildMasterAgent** 确认M1.2构建成功，且 **EnvironmentArtAgent** 确认关卡布局正确。
+    3.  **预备执行**: 一旦M1.3构建就绪，我将手动运行所有测试用例，记录结果，并将性能数据填入`/report/PerformanceBaseline.md`。
+    4.  **启动下游**: 通知**GameDirectorAgent**测试结果。如果所有核心测试通过，我将在最终QA报告中签署“M1原型验收通过”。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有MCP操作（如运行Profiler、修改实体属性）将在我（QAAgent）执行手动测试时发生，这些操作是在Editor内进行的，不在MCP管道外。对于任何需要在CI或自动化中进行的MCP操作，我会在后续与`DevOpsAgent`和`AutomationTestAgent`的协作中提出。
+
+---
+
+**QAAgent本轮输出结束。** 我已制定了M1原型的手动测试计划，覆盖了核心移动、攻击、反馈和性能基线。等待上游的构建和关卡布局就绪后，我将开始执行测试并填充交付物。
+## 2026-04-28T14:34:34.215956+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，QAAgent 已就位。我正在解析 ProducerAgent 的上游上下文，并与 XXProject 长期记忆对齐，开始执行我的职责。
+
+---
+
+### 1. 你理解的目标
+
+我的核心目标是在 **M1 原型交付** 的收尾阶段，通过系统性的质量保证活动，确保 M1 交付物（可玩的核心循环、基础耐力系统、最小可行视觉反馈、自动化测试、性能基线）达到可验收的质量标准。
+
+具体来说，我的任务是：
+1.  **产出测试计划**：设计一份全面的测试计划，涵盖 M1 的所有功能模块，包括手动测试和自动化测试的用例。
+2.  **执行测试**：在 M1.2 完成后，执行手动测试用例，并监督/确认自动化测试用例的执行结果。
+3.  **报告缺陷**：发现并报告所有阻塞性的 Bug。
+4.  **确认验收标准**：最终确认 M1 的所有验收标准（ProducerAgent 定义的）是否均已被满足。
+
+### 2. 当前需求如何兼容已有系统
+
+当前 M1 原型需求与 XXProject 已有系统高度兼容，所有设计、命名、EBus 契约均已在长期记忆中确立。我的测试计划将完全基于这些系统进行设计：
+
+-   **核心玩法 (core_loop, stats_balance)**：
+    -   测试将验证 `CombatBus::OnAttackHit` 事件是否在物理 Overlap 检测后正确广播。
+    -   测试将验证 `PlayerControllerComponent` 对 WASD 移动、攻击键、闪避键的响应。
+    -   测试将验证 `BalanceAgent` 定义的数值：攻击消耗 20 耐力，攻击冷却 0.5s，闪避消耗 20 耐力，闪避冷却 0.3s，耐力自动恢复。
+
+-   **场景与实体 (level_world)**：
+    -   测试将依赖 `EditorToolsAgent` 创建的 `M1_TrainingGround` 关卡，并验证 `Player_Cube` 和 `Target_Stake` 实体的命名、位置和组件挂载是否正确。
+    -   测试不会假设任何未被 `GameplayProgrammerAgent` 和 `EditorToolsAgent` 明确定义的自定义组件或标签存在。
+
+-   **自动化测试 (automation_test)**：
+    -   我的手动测试计划将与 `AutomationTestAgent` 的 `TestComponent` 自动化测试用例互补，覆盖其无法覆盖的边界情况（如玩家输入延迟、视觉反馈主观感受）。
+    -   我将直接引用 `AutoTestPlan.md` 中定义的自动化测试用例范围，避免重复。
+
+-   **反馈系统 (feedback_audio_vfx)**：
+    -   测试将验证 `VFXAgent` 的命中闪白效果和 `AudioAgent` 的基础攻击/命中音效是否在命中时正确触发。
+    -   我将关注反馈的**可感知性**（是否明显）和**性能影响**（是否导致帧率下降）。
+
+-   **性能基线 (performance_telemetry)**：
+    -   我的性能相关测试用例将直接引用 `PerformanceAgent` 的 `perf_budget_config.yaml` 和 `PerformanceBaseline.md` 中的阈值。
+    -   我将手动运行 Profiler 采集性能数据，并与基线进行对比，确认是否达标。
+
+**无冲突**：M1 的所有系统都是独立设计的，我的测试计划只需验证其集成后的行为是否符合预期，不会与任何既有系统产生冲突。
+
+### 3. 你要交付的具体清单
+
+我的交付物是一份**测试计划文档**，以及一份**初始测试报告占位符**。
+
+#### 交付物 1: `/test/TestPlan_M1.md` (M1 测试计划)
+
+```markdown
+# Test Plan - Milestone 1 (The Endless Arena)
+
+## 1. 测试目标
+- 验证核心攻击循环（移动 -> 攻击 -> 命中 -> 目标变色 -> 冷却）的正确性。
+- 验证基础耐力系统（消耗、冷却、恢复）的正确性。
+- 验证最小可行视觉反馈（闪白效果、音效）的触发和效果。
+- 验证自动化测试套件（`M1` 套件）的完整通过。
+- 记录性能基线数据，确保各项指标达标。
+
+## 2. 测试范围
+
+### 2.1 在测功能 (In Scope)
+- **玩家控制**：WASD 移动、鼠标/按键攻击、按键闪避。
+- **攻击逻辑**：
+    - 攻击触发物理 Overlap 检测。
+    - 攻击命中 `Target_Stake` 后，`CombatBus::OnAttackHit` 广播。
+    - `Target_Stake` 材质颜色从灰色变为红色（0.2秒后恢复）。
+- **耐力系统**：
+    - 攻击消耗 20 耐力，闪避消耗 20 耐力。
+    - 耐力不足时，攻击/闪避无法执行。
+    - 耐力在待机时自动恢复（直到满值）。
+    - 攻击/闪避有独立的冷却时间（0.5s / 0.3s）。
+- **视觉/听觉反馈**：
+    - 命中时播放闪白粒子特效。
+    - 命中时播放攻击音效。
+- **自动化测试**：`M1` 测试套件所有用例通过。
+
+### 2.2 不在测功能 (Out of Scope)
+- 所有 M2/M3/M4 阶段的功能（敌人 AI、武器、背包、HUD、存档等）。
+- 极端性能压力测试（如同时生成100个目标）。
+- 多平台兼容性测试（仅限 PC / RTX 3060 测试环境）。
+
+## 3. 测试用例
+
+### 3.1 手动测试用例
+
+| ID | 名称 | 步骤 | 预期结果 | 优先级 |
+| :--- | :--- | :--- | :--- | :--- |
+| M1_MANUAL_001 | 玩家移动 | 1. 启动游戏。 2. 按 WASD 移动。 | 玩家 Cube 在平面上向对应方向平滑移动。 | P0 |
+| M1_MANUAL_002 | 攻击命中 | 1. 玩家移动到 `Target_Stake` 旁边。 2. 按攻击键。 | 攻击命中，`Target_Stake` 变红（~0.2s），播放闪白特效和音效。 | P0 |
+| M1_MANUAL_003 | 攻击未命中 | 1. 玩家远离 `Target_Stake`（超出攻击范围，如5m）。 2. 按攻击键。 | 攻击动画播放（无特殊效果），`Target_Stake` 无变化。 | P1 |
+| M1_MANUAL_004 | 耐力消耗（攻击） | 1. 玩家在耐力满值（100）时。 2. 连续攻击 5 次。 | 第6次攻击无法执行（耐力耗尽），耐力条（未来实现）应为空。第一次攻击后耐力应为 80。 | P0 |
+| M1_MANUAL_005 | 耐力自动恢复 | 1. 玩家攻击一次（耐力消耗至 80）。 2. 等待 3 秒。 | 耐力恢复至 100。 | P0 |
+| M1_MANUAL_006 | 闪避功能 | 1. 玩家输入闪避键。 | 玩家 Cube 向面对方向快速翻滚一段距离（约 2m）。 | P0 |
+| M1_MANUAL_007 | 闪避冷却 | 1. 玩家连续按两次闪避键。 | 第一次闪避成功，第二次因冷却（0.3s）而无法执行。 | P1 |
+| M1_MANUAL_008 | 攻击冷却 | 1. 玩家快速连续按两次攻击键。 | 第一次攻击成功后，第二次攻击因冷却（0.5s）而无法执行。 | P1 |
+| M1_MANUAL_009 | 耐力混合消耗 | 1. 耐力满值。 2. 闪避一次。 3. 攻击一次。 | 闪避后耐力剩 80，攻击后耐力剩 60。 | P1 |
+| M1_MANUAL_010 | 视觉反馈（闪白） | 触发 M1_MANUAL_001。 | 观察攻击命中点，确认有明显的闪白粒子效果。 | P1 |
+| M1_MANUAL_011 | 听觉反馈（音效） | 触发 M1_MANUAL_001。 | 听确认有攻击命中音效。 | P1 |
+| M1_MANUAL_012 | 性能基线FPS | 1. 启动 Profiler。 2. 在场景中正常操作（攻击/移动） 30 秒。 3. 记录平均 FPS。 | 平均 FPS > 120。 | P1 |
+
+### 3.2 自动化测试用例 (引用 `AutoTestPlan.md`)
+
+| ID | 名称 | 验证点 | 优先级 |
+| :--- | :--- | :--- | :--- |
+| M1_AUTO_001 | 攻击冷却测试 | 两次攻击之间的时间间隔 > 500ms。 | P1 |
+| M1_AUTO_002 | 耐力消耗测试 | 攻击后耐力值减少 20。 | P1 |
+| M1_AUTO_003 | 攻击命中检测 | `CombatBus::OnAttackHit` 事件在攻击命中时被广播。 | P1 |
+
+## 4. 测试环境
+- **硬件**：Intel i7-10700K, 32GB RAM, NVIDIA RTX 3060
+- **软件**：Windows 10/11, O3DE 23.10.0+
+- **测试对象**：`build/bin/profile/XXProject.Launcher.exe` (Profile 构建)
+
+## 5. 缺陷报告规范
+- **严重程度**：
+    - **S0 (Critical)**: 游戏无法启动、核心攻击循环崩溃、自动化测试完全失败。
+    - **S1 (Major)**: 功能缺失或不符合规格（如攻击不消耗耐力）。
+    - **S2 (Minor)**: 非功能性缺陷（如视觉问题、音效延迟）。
+- **报告格式**：
+    - 缺陷 ID
+    - 严重程度 (S0/S1/S2)
+    - 标题
+    - 详细步骤
+    - 预期结果 vs 实际结果
+    - 附件（日志、截图、视频）
+
+## 6. 验证具体验收标准
+
+| 验收标准 | 验证方式 | 通过/失败 |
+| :--- | :--- | :--- |
+| 攻击触发 `CombatBus::OnAttackHit` | **M1_MANUAL_002, M1_AUTO_003** | [待填写] |
+| 攻击命中时目标变色 | **M1_MANUAL_002** | [待填写] |
+| 自动化测试通过 | **查看自动化测试控制台输出** | [待填写] |
+| 平均 FPS > 120 | **M1_MANUAL_012** | [待填写] |
+| 攻击反馈延迟 < 50ms | **手动计时或 Profiler 数据** | [待填写] |
+```
+
+#### 交付物 2: `/report/TestReport_M1.md` (初始测试报告 - 占位)
+
+```markdown
+# Test Report - Milestone 1
+
+## 1. 测试摘要
+**测试时间**: [待填写]
+**测试人**: [待填写]
+**测试版本**: [待填写 - Build Commit Hash]
+
+## 2. 测试结果总览
+| 总用例数 | 通过 | 失败 | 阻塞 |
+| :--- | :--- | :--- | :--- |
+| [待填写] | [待填写] | [待填写] | [待填写] |
+
+## 3. 缺陷列表
+| 缺陷 ID | 严重程度 | 标题 | 状态 |
+| :--- | :--- | :--- | :--- |
+| [待填写] | [待填写] | [待填写] | 未解决 |
+
+## 4. 性能数据
+| 指标 | 目标值 | 实际值 | 结论 |
+| :--- | :--- | :--- | :--- |
+| 平均 FPS | > 120 | [待填写] | [待填写] |
+| 攻击反馈延迟 | < 50ms | [待填写] | [待填写] |
+
+## 5. 验收结论
+[待填写 - 是否通过]
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 我需要其完成 `AttackComponent`, `PlayerControllerComponent` 的代码实现，并且这些组件在目标实体上正确挂载。没有可执行的程序，我的测试计划无法执行。 |
+| **EditorToolsAgent** | **中** | 我需要其提供 `M1_TrainingGround` 场景文件和实体命名。我的测试用例（如 `M1_MANUAL_001`）依赖于场景的正确性。 |
+| **AutomationTestAgent** | **中** | 我需要其提供可执行的 `M1` 测试套件，并告知我如何运行它们（例如通过 Editor 的 `-RunAutomationSuite` 命令）。我将引用其测试结果作为验收依据。 |
+| **PerformanceAgent / TelemetryAgent** | **中** | 我需要其提供的性能基线报告和 Profiler 使用指导。我的 `M1_MANUAL_012` 测试用例将直接参考其数据。 |
+| **VFXAgent / AudioAgent** | **低** | 我需要其实现命中闪白和音效，以便我能测试 `M1_MANUAL_010` 和 `M1_MANUAL_011`。但如果这些未在 M1.2 完成，我仍能测试核心循环。 |
+| **DevOpsAgent** | **低** | 我需要其能成功构建 Profile 模式的 Launcher。如果构建失败，我的测试无法进行。 |
+
+**O3DE/MCP 能力**: 本轮 **不需要 MCP 操作**。我的所有交付物为纯文本文档。执行测试时，我需要手动启动 Launcher 编辑器，但这不属于 MCP 管道操作。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): 程序化攻击和闪避的冷却/耐力消耗存在 Bug，导致核心循环无法正确验证。**
+    -   **验证方式**: 在 M1.1 交付后立即执行 `M1_MANUAL_002, 004, 006`。如果发现任何 S0 级别的缺陷（如攻击不消耗耐力、闪避不工作），立即报告并阻塞 M1.2 的启动。
+    -   **缓解措施**: 在测试计划中明确标注这些用例为 **P0**，要求 `GameplayProgrammerAgent` 在代码提交前先基于其本地调试进行自测。
+
+-   **风险2 (中): 自动化测试套件 `M1` 在 PIE 模式下运行不稳定，或与手动测试结果矛盾。**
+    -   **验证方式**: 在 M1.2 开始后，要求 `AutomationTestAgent` 在其开发机上先成功运行 `M1` 套件至少 5 次而不崩溃。我会在测试计划中注明，当手动测试与自动化测试矛盾时，**以手动测试观察为准**（如果观察结果明确可复现），自动化测试结果为辅助。
+    -   **缓解措施**: 与 `AutomationTestAgent` 确认，其测试用例中的断言应使用宽松断言（如 `EXPECT_NEAR`）以避免帧率抖动导致的假阳性。
+
+-   **风险3 (低): 视觉/听觉反馈在测试环境中无法正确触发。**
+    -   **验证方式**: 检查 `VFXAgent` 和 `AudioAgent` 的配置，确认粒子发射器和音效源正确挂载在实体上，且 `CombatBus::OnAttackHit` 事件能正确触发它们。
+    -   **缓解措施**: 此风险较低，即使反馈系统未就绪，核心玩法测试（移动、攻击、耐力）依然可以独立进行。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/test/TestPlan_M1.md` 和 `/report/TestReport_M1.md`。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 和 **EditorToolsAgent** 完成 M1.1 的交付（Lancher 可执行 + 场景创建）。等待 **AutomationTestAgent** 提供可运行的测试套件。
+    3.  **启动下游**: 通知 **ProducerAgent** 我的测试计划已就绪。我将等待 M1.2 完成后开始执行手动测试。
+    4.  **初始执行**: 在 M1.2 交付的编译完成后，由我（QAAgent）手动启动 Launcher，执行所有 **P0** 手动测试用例（`M1_MANUAL_001` 到 `M1_MANUAL_006`），并记录结果。如果一切正常，开始执行 P1 用例。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。我的所有工作（撰写测试计划、报告）都是纯文本输出。当我在未来执行手动测试时，需要手动打开 `XXProject.Launcher.exe` 和 Profiler，这不需要 MCP 授权。
+
+---
+
+**QAAgent 本轮输出结束。** 我已产出了 M1 的详细测试计划和初始报告占位。等待上游 Agent 完成 M1.1 和 M1.2 的交付，我的测试工作就可以启动。
+## 2026-04-28T16:09:49.761686+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，QAAgent已就位。根据当前上下文，M1.5原型已启动，我已接收到产出物（如GameExperienceGoal.md、动态模块计划等）。我将基于此，结合既有项目记忆，输出我的测试计划。
+
+---
+
+## QAAgent M1.5 测试计划
+
+### 1. 我理解的目标
+
+我的目标是为 **M1.5 “Soulslike核心战斗循环” 原型** 制定明确的测试计划。此原型不包含UI、AI、复杂武器系统。我的测试将聚焦于验证玩家核心体验：**基于耐力管理的攻击与闪避循环**。
+
+基于 `GameDirectorAgent` 的 `GameExperienceGoal.md` 和 `ProducerAgent` 的拆分，我需确保：
+1.  **功能正确性**: 移动、攻击、闪避、耐力消耗与回复、命中反馈（目标变色）、目标摧毁/重置等核心功能按设计运行。
+2.  **体验一致性**: 核心交互流程（进入状态 -> 探索控制 -> 初次遭遇 -> 资源管理 -> 应对威胁 -> 失败与学习 -> 完成循环）可被验证。
+3.  **性能稳定性**: 原型在目标硬件上满足 FPS (>60fps)、延迟 (<150ms) 等性能预算（由 `PerformanceAgent` 定义，我负责执行基线测试）。
+4.  **无破坏性回归**: 新的 `SoulsCombatBus` 和 `StaminaComponent` 的引入，不破坏既有 `CombatBus` 和 `PlayerControllerComponent` 的功能（如果它们被复用）。
+
+### 2. 当前需求如何兼容已有系统（我的视角）
+
+**核心**: 复用 `CombatBus`、`SystemBusContract.md` 中定义的 EBus 契约，并基于新定义的 `SoulsCombatBus` 和 `SoulsPlayerData` 扩展测试用例。
+
+-   **与 `CombatBus` 兼容**:
+    -   **既有事件测试**: 我会验证 `CombatBus::OnAttackHit` 仍然正确触发（当攻击命中目标时）。这是Soulslike“命中反馈”的基础。
+    -   **新事件测试**: 我需要测试新 `SoulsCombatBus` 的事件：
+        -   `DodgeRequest`: 测试当玩家按下闪避键时，此事件是否被正确发出，并携带正确的参数（`staminaCost`， `invincibilityDuration`）。
+        -   `PlayerEvaded`: 测试当闪避成功执行（DodgeRequest被正确处理）且无敌帧生效时，此事件是否被广播。
+    -   **数据契约测试**: 我需要测试 `SoulsPlayerData` 数据结构是否被正确读取和修改。
+        -   测试 `stamina` 值在攻击后是否确实减少了 `attackStaminaCost` (例如：15点)。
+        -   测试 `stamina` 值在闪避后是否确实减少了 `dodgeStaminaCost` (例如：25点)。
+        -   测试耐力耗尽（`stamina <= 0`）时，`isStaminaExhausted` 标志位是否被正确设置，并且攻击/闪避操作是否被阻止。
+
+-   **与 `level_world` 兼容**:
+    -   **实体命名**: 我需要 `LevelDesignerAgent` 提供最终的预制体名称，并与 `AutomationTestAgent` 确认 `FindEntityByName`（或路径）的准确性。假设遵循既有记忆：`Player_Cube`, `Target_Stake`。
+    -   **场景环境**: 我的测试用例不需要复杂的场景设计。一个封闭的竞技场（如 `Soulslike_Arena.prefab`）只要包含上述两个实体即可。环境光照不影响功能测试。
+
+-   **与 `feedback_audio_vfx` 兼容**:
+    -   **视觉反馈测试**: 我需要验证当 `OnAttackHit` 触发时，目标 `Target_Stake` 的材质颜色是否按设计闪烁（例如，变白0.2秒）。这可以通过检查材质的 `BaseColor` 参数在 tick 前后的变化来验证。
+    -   **听觉反馈测试** (M1.5弱项): 由于音效是听觉反馈，自动化测试难以验证。我会将此列为**手动测试**用例，由QA在试玩时确认。
+
+-   **与 `stats_balance` 兼容**:
+    -   **占位数值**: 在 `BalanceAgent` 提供最终数值前，我将使用占位数值（`maxStamina=100`, `attackStaminaCost=15`, `dodgeStaminaCost=25`, `staminaRegenRate=20/s`）进行测试。一旦最终数值确定，我需要重新执行所有耐力相关的测试用例。
+
+-   **风险与假设**:
+    -   **假设**: 假设 `SoulsCharacterController` 的实现遵循 **Event-Driven State Machine**，通过 `isAttacking`， `isDodging`， `isStaminaExhausted` 标志位控制行为。
+    -   **兼容性测试重点**: 我将重点测试**状态标志冲突**场景。例如：在 `isDodging` 状态下按下攻击键，预期行为是攻击被忽略（或取消闪避？我需遵循《GameExperienceGoal.md》中“闪避可以取消攻击”的设计，但M1.5不要求）。我会假设在M1.5阶段，闪避和攻击是互斥的（不能同时执行）。
+
+### 3. 交付清单
+
+我将交付两份核心文档：
+
+**交付物 1: `/doc/qa/TestPlan_M1_5_Performance.md` (性能测试计划)**
+- **内容**: 定义M1.5原型的性能测试目标、方法和指标。我会引用 `PerformanceAgent` 的 `PerformanceBaseline_M1.5.md` (初始占位)。
+- **主要性能指标**:
+    | 指标 | 目标值 | 测试方法 | 通过标准 |
+    | :--- | :--- | :--- | :--- |
+    | 攻击到命中延迟 | < 150ms | 使用 `TelemetryAgent` 日志采集 | 100次攻击中，90%低于150ms |
+    | 闪避无敌帧时长 | 0.2-0.4秒 | 手动测试（感觉） | QA确认感觉合理 |
+    | FPS (平均) | > 60 | `PerformanceAgent` 的Profiler数据 | 15分钟持续战斗，平均FPS>60 |
+    | 内存占用 | < 1.5GB | `PerformanceAgent` 报告 | 原型满载状态下内存<1.5GB |
+
+**交付物 2: `/doc/qa/AcceptanceCriteria_M1_5.md` (功能验收标准)**
+- **内容**: 基于 `GameExperienceGoal.md`，定义具体的、可执行的验收测试用例。
+- **测试用例列表 (部分)**:
+
+    | ID | 测试用例名称 | 测试步骤 | 预期结果 | 类型 |
+    | :--- | :--- | :--- | :--- | :--- |
+    | M1.5-FUNC-001 | 基本移动 | 1. 启动Editor PIE模式。<br>2. 移动左摇杆（WASD）。 | 玩家Cube沿摄像机方向平滑移动。 | 自动化 |
+    | M1.5-FUNC-002 | 基础攻击 | 1. 启动PIE。<br>2. 面对 `Target_Stake` 按下攻击键（RB/R1）。 | 1. 玩家Cube执行前摇动画。<br>2. `Target_Stake` 闪烁白色（0.2秒）。<br>3. 耐力值减少15点。 | 自动化 |
+    | M1.5-FUNC-003 | 基础闪避 (无敌帧) | 1. 启动PIE。<br>2. 在 `Target_Stake` 前按下闪避键（Circle/B）。 | 1. 玩家Cube向前翻滚。<br>2. 在翻滚期间，玩家不可被攻击（无受击判定盒）。<br>3. 耐力值减少25点。 | 自动化 + 手动验证无碰撞 |
+    | M1.5-FUNC-004 | 耐力耗尽阻止操作 | 1. 启动PIE。<br>2. 连续攻击4-5次，耗尽耐力。<br>3. 耐力为0时，再次按下攻击键/闪避键。 | 1. 攻击/闪避操作不生效。<br>2. 玩家Cube有清晰反馈（如沉重脚步声或红色闪烁）。<br>3. 耐力值仍为0。 | 自动化 |
+    | M1.5-FUNC-005 | 耐力自然回复 | 1. 启动PIE，耗尽耐力。<br>2. 等待5秒，不进行任何操作。 | 耐力值从0开始增加，每秒回复20点。 | 自动化 |
+    | M1.5-FUNC-006 | 目标摧毁与重置 | 1. 启动PIE。<br>2. 对 `Target_Stake` 造成足够多次攻击（假设1次命中即摧毁）。 | 1. `Target_Stake` 变为透明或消失。<br>2. 在短暂延迟后，场景重置（或出现胜利提示）。 <br>3. 玩家回到初始位置，耐力重置。 | 手动+自动化 |
+    | M1.5-FUNC-007 | 未命中目标（空挥） | 1. 启动PIE，面向空地按下攻击键。 | 1. 玩家Cube执行前摇动画。<br>2. 无命中反馈。<br>3. 耐力值减少15点。 | 自动化 |
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 我的所有功能测试（M1.5-FUNC-001 到 007）都依赖其实现 `SoulsCharacterController`， `StaminaComponent` 和 `ComboAttackComponent`。没有代码，我无法执行任何测试。 |
+| **DevOpsAgent** | **中 (阻塞)** | 我的自动化测试脚本（如果我要编写，M1.5我倾向于手动+简单脚本）需要集成到CI中。我需要 `DevOpsAgent` 提供 `ci_config.yaml` 中的测试环境（Editor PIE模式）和执行命令。 |
+| **AutomationTestAgent** | **高 (阻塞)** | 我需要其 `TestComponent.cpp` 来运行自动化测试。如果 `AutomationTestAgent` 编写了自动化测试，我需要确保我的手动测试用例与其覆盖范围不重复。 |
+| **PerformanceAgent** | **中** | 我的性能测试指标（FPS，延迟）将引用 `PerformanceAgent` 定义的 `perf_budget_config.yaml` 和 `PerformanceBaseline_M1.5.md`。 |
+| **LevelDesignerAgent** | **中** | 需要其提供最终的 `Soulslike_Arena.prefab` 文件，以便我加载场景执行测试。 |
+| **BalanceAgent** | **低** | 我的耐力测试（FUNC-002, 003, 004）使用了占位数值。当 `BalanceAgent` 的最终数值确定后，我需要更新我的预期结果并重新测试。 |
+| **TelemetryAgent** | **低** | 我的延迟测试（FUNC-002）将依赖 `TelemetryAgent` 的日志系统来采集数据。 |
+
+**O3DE/MCP 能力**: 本轮**不需要 MCP 操作**。我的交付物是文档。执行测试时，我将在本地手动运行Editor PIE模式，或通过命令行调用。如果我需要编写自动化测试脚本并提交到仓库（M1.5.3阶段），我会标记为 `dry-run / needs approval`。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): 核心代码延迟或缺失，导致我无法执行任何测试**。
+    -   **验证方式**: 持续监控 `GameplayProgrammerAgent` 的代码提交。一旦 `AttackComponent` 和 `StaminaComponent` 的代码提交，我立即尝试编译并运行基本的攻击测试。
+    -   **缓解措施**: 提前通知 `ProducerAgent`，如果M1.5.1的代码编译失败，我的测试计划将阻塞。测试计划是我的工作，但测试执行是下游依赖。
+
+-   **风险2 (中): 自动化测试的集成点不明确**。 `AutomationTestAgent` 和我的测试计划可能会重叠或遗漏关键场景。
+    -   **验证方式**: 在M1.5.1完成后的设计评审中，与 `AutomationTestAgent` 和 `GameplayProgrammerAgent` 对表，明确哪些测试用例由自动化执行，哪些由我（QA）手动执行。M1.5阶段，所有核心功能（攻击、闪避、耐力）都应该是可自动化的。
+    -   **缓解措施**: 在我的验收标准文档中，明确每个用例的“测试类型”（自动化/手动）。此信息将帮助 `AutomationTestAgent` 决定其 `TestComponent.cpp` 的实现范畴。
+
+-   **风险3 (低): “无UI”状态下，耐力反馈可能不足，导致手动测试难以判断**。
+    -   **验证方式**: 在手动测试中，如果玩家无法感知耐力值，此风险发生。
+    -   **缓解措施**: 在M1.5.2集成阶段，由我（QA）进行一轮手动试玩。如果玩家普遍感到困惑，我将将此作为**阻塞性Bug**报告，要求 `GameplayProgrammerAgent` 增强反馈（如角色喘息声、屏幕闪烁）。这是体验风险，会直接影响验收。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出上述测试计划文档 (`/doc/qa/TestPlan_M1_5_Performance.md`, `/doc/qa/AcceptanceCriteria_M1_5.md`)。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 完成核心代码的提交。这是启动任何测试执行的**硬性前提**。
+    3.  **启动下游**: 通知 **ProducerAgent**、**DevOpsAgent** 和 **AutomationTestAgent** 我的测试计划已就绪，并就M1.5的验收标准达成一致。
+    4.  **初始执行**: 在M1.5.1编译通过后，立即拉取最新构建，手动运行 **M1.5-FUNC-001 (基本移动)** 和 **M1.5-FUNC-002 (基础攻击)**，以初步确认代码工作正常。
+
+### 6. 是否需要 MCP 操作 Editor
+
+**本轮不需要 MCP 操作**。我的所有工作（文档输出、测试执行）在当前环境下完成。未来，如果需要将测试结果集成到CI仪表盘中，我需要一个MCP操作来创建/修改CI配置文件，但我会在需要时标记为 `dry-run / needs approval`。
+
+---
+
+**QAAgent 本轮输出结束。** 我已为M1.5原型定义了一组清晰、兼容既有系统的功能验收标准和性能测试计划。所有依赖项已明确，风险已缓解。我的下步行动将前置到等待 `GameplayProgrammerAgent` 的代码。
+## 2026-04-29T02:02:22.492002+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，QAAgent 已启动。我已收到上游 ProducerAgent 的任务路由和 GameDirectorAgent 的体验目标，现在基于我的职责，针对 M1.x 阶段（core_loop + level_world）的测试工作进行定义。
+
+---
+
+### 1. 我理解的目标
+
+我的核心职责是确保 M1.x 阶段产出的原型在功能层面符合预期，并验证其是否达到了 GameDirectorAgent 定义的“可接受最低体验”标准。具体来说：
+
+- **目标 1 (核心循环功能验证)**: 验证玩家使用 Cube 角色在 `M1.5_TrainingGround` 场景中，能够正确执行移动、攻击、闪避、耐力管理这四组核心操作，并且所有操作都符合 SystemDesignerAgent 定义的 EBus 契约。这包括：键位输入能否正确触发游戏逻辑，耐力值是否能正确消耗和回复，攻击能否命中 Target_Stake，闪避无敌帧是否生效。
+- **目标 2 (反馈系统验证)**: 验证 M1.2 阶段加入的屏幕震动、闪红、简单音效等反馈是否正确触发。例如，攻击命中时是否播放了正确的命中音效，耐力耗尽时屏幕是否出现闪红。
+- **目标 3 (验收标准交付)**: 产出清晰的手动测试报告，涵盖核心循环的所有路径，并明确标记每个功能的通过/失败状态。这份报告将作为 M1 阶段是否完成的最终依据。
+
+### 2. 当前需求如何兼容已有系统
+
+**结论: 完全兼容，无冲突。**
+
+我已审查了项目记忆、ProducerAgent 的拆分和 GameDirectorAgent 的体验目标。M1.x 原型的功能范围非常明确，与既有系统中的其他模块无交集。
+
+- **道具和背包 (Inventory/Items)**: M1.x 阶段**不涉及**。我的测试范围不包含任何物品获取、使用或背包操作。因此，与 `inventory_items` 模块的 EBus 契约无交集。我可以安全地假设此模块不存在于当前可执行文件中。
+- **交互 (Interaction)**: M1.x 阶段只有攻击击中 `Target_Stake` 这一种交互方式。这是通过 `OnCollide` 事件直接触发的，**不涉及**任何 `InteractBus` 或 `PlayerInteractComponent`。这与项目记忆和上游的“无复杂AI”目标一致。我的测试用例将只关注攻击判定与 Target_Stake 的碰撞。
+- **数据 (SoulsPlayerData)**: M1.x 阶段只使用 `SoulsPlayerData` 结构体的一个最小子集。这些数据完全由 `GameplayProgrammerAgent` 的 C++ 组件内部管理，并通过 `DebugText` 显示。我的测试将基于观察屏幕上显示的数值（如耐力值、生命值）来验证逻辑是否正确，**不依赖于读取任何 `SoulsPlayerDataBus` 的数据**。这与项目记忆中的“M1.5 无 UI”完全一致。
+- **EBus 契约**: 我的测试计划将引用 `SystemDesignerAgent` 即将输出的 `SoulsCombatBus` 定义。例如，我会确认当玩家执行攻击时，`SoulsCombatBus` 上的 `OnAttackStart` 事件是否被正确广播。这将验证 SystemDesignerAgent 的接口设计与 GameplayProgrammerAgent 的实现是否一致。
+
+**兼容性检查**: 我特别关注项目记忆中提到的风险 H2：“`ComboAttackComponent` 中的击中检测 (`OnCollide`) 在 PIE 模式下是否按预期触发”。如果 `OnCollide` 在 PIE 模式下无法正常工作，我的手动测试将立即发现此问题，并将其作为 P0 (最高优先级) 缺陷报告。`AutomationTestAgent` 的“手动射线检测兜底”方案，在我的手动测试中也可作为替代验证手段，但我会优先使用原定的碰撞检测流程。
+
+### 3. 交付清单
+
+我的交付物是纯文本测试文档和报告，不涉及任何代码、场景或资产修改。
+
+1.  **`/doc/test/TestPlan_M1.md`**
+    - **内容**: 为 M1.x 原型定义的、详细的、可执行的手动测试计划。这将覆盖所有核心功能和可能的边界情况。
+    - **关键条目示例**:
+        - **T1. 移动测试 (WASD)**: 验证 WASD 键是否能正确控制 Cube 在场景中前后左右移动。
+        - **T2. 耐力消耗测试**: 验证攻击和闪避是否会消耗耐力；观察 `DebugText` 显示的耐力值是否按预期减少。
+        - **T3. 耐力回复测试**: 验证停止攻击/闪避后，耐力是否能按 `staminaRegenDelay` 和 `staminaRegenRate` 设定值回复。
+        - **T4. 攻击命中测试**: 验证鼠标左键按下后，是否能生成白色攻击判定位 Cube，并且该 Cube 在物理上与红色 Sphere (Target_Stake) 碰撞后，**Target_Stake 颜色是否发生变化**。
+        - **T5. 闪避无敌帧测试**: 验证按下空格键后，Cube 是否向前翻滚一段距离，并且在翻滚期间（约0.3秒）是否处于无敌状态（即，如果玩家在翻滚期间撞到 Target_Stake，是否不会触发任何伤害或碰撞反应）。
+        - **T6. 耐力耗尽测试**: 验证当耐力值降到 0 时，再次尝试攻击或闪避是否会失败（角色不做任何动作）。
+        - **T7. 反馈验证**: 验证攻击命中、闪避、受击时，屏幕是否出现预期的闪红、震动和音效。
+
+2.  **`/doc/test/TestReport_M1.md` (最终版本)**
+    - **内容**: 基于手动测试执行的结果，输出完整的测试报告。
+    - **格式**:
+        ```markdown
+        # M1.x 原型测试报告
+        ## 测试环境
+        - **平台**: Windows 10 / O3DE Editor PIE
+        - **构建版本**: [构建编号或Commit Hash]
+        ## 测试结果概览
+        - **总用例数**: 7
+        - **通过**: 5
+        - **失败**: 2
+        ## 失败用例详情
+        - **T4 (攻击命中测试)**: **失败**。攻击判定位 Cube 未与 Target_Stake 碰撞。日志显示 `[TELEMETRY] AttackHit` 事件未触发。**P0 缺陷**。
+        - **T6 (耐力耗尽测试)**: **失败**。耐力值归零后，角色仍能执行一次攻击，但耐力值未变化。**P1 缺陷**。
+        ## 缺陷列表 (链接到缺陷报告)
+        - [BUG-001] 攻击判定碰撞失效
+        - [BUG-002] 耐力耗尽后攻击未正确禁用
+        ```
+    - **元数据**: 报告中将包含测试日期、测试人员（QAAgent）、版本号等元数据。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 没有其实作的 `SoulsCharacterController`、`StaminaComponent` 和 `ComboAttackComponent`，我没有任何可执行的原型进行测试。我需要等待其代码提交并编译通过后，才能运行测试。 |
+| **SystemDesignerAgent** | **高 (阻塞)** | 我需要其输出的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的最终接口定义，来设计我的测试用例（例如，确认 `OnAttackHit` 事件的参数和触发条件）。 |
+| **LevelDesignerAgent** | **高 (阻塞)** | 我需要其创建的 `M1.5_TrainingGround` 场景，并在其中布置 `Player_Cube` 和 `Target_Stake`。这是我在 PIE 模式下进行所有交互测试的前提。 |
+| **GameDirectorAgent** | **中** | 我的测试报告将验证其定义的体验目标（如E1-E5）是否达到。我需要其 `M1_Experience_Goals.md` 文档作为测试验收标准的一部分。 |
+| **PerformanceAgent / TelemetryAgent** | **低** | 其输出的日志和性能数据，可以作为我分析缺陷时的辅助依据。例如，如果攻击延迟过长，我可能会引用其性能报告中的“攻击延迟”指标。 |
+| **DevOpsAgent** | **低** | 其确保的 CI 编译成功，是我能获取到可执行原型的前提。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有工作都是纯文本文档。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): M1.1 阶段，`OnCollide` 事件在 PIE 模式下完全不触发，导致无法进行攻击命中测试**。
+    -   **验证方式**: 在我的手动测试中，这是最优先验证的用例（T4）。我会在 M1.1 集成后的第一时间进行此测试。
+    -   **缓解措施**: 如果确认 `OnCollide` 事件不触发，我将立即报告此问题为 **P0 阻塞缺陷**。同时，我将建议 `GameplayProgrammerAgent` 采用项目记忆中提到的降级方案：在 `ComboAttackComponent` 中添加一个使用 `PhysicsSystemRequestBus` 的手动射线检测作为兜底。我的测试计划中将包含一个“备选测试用例”，使用射线检测来验证攻击逻辑是否能正确消耗耐力并触发反馈。
+
+-   **风险2 (中): `DebugText` 显示的内容不完整或格式错误，导致我无法确认耐力值的变化**。
+    -   **验证方式**: 在 M1.1 集成后，我会执行一次完整的测试，观察屏幕上的 `DebugText`。如果耐力值、生命值等关键数据没有显示，或者显示的值看起来不合理（如耐力值恒为100），我将报告此问题。
+    -   **缓解措施**: 这不是我直接修复的问题。我将通知 `GameplayProgrammerAgent`，并建议他添加 `AZ_TracePrintf` 日志作为辅助调试手段。通过分析日志文件，我也可以验证耐力值的变化是否符合预期。
+
+-   **风险3 (低): 手动测试的执行进度受限于 `BuildMasterAgent` 的编译速度**。
+    -   **验证方式**: 我会持续关注 CI 流水线的状态。如果编译长时间阻塞，我会主动与 `DevOpsAgent` 和 `BuildMasterAgent` 沟通，了解阻塞原因。
+    -   **缓解措施**: 我的工作大部分是纯文本设计，我可以先完成测试计划的文档（`/doc/test/TestPlan_M1.md`），待可执行原型就绪后，立即开始执行并填写报告。这不会造成我个人的工作延迟。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 在收到 `SystemDesignerAgent` 的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 接口定义后，**立即输出 `/doc/test/TestPlan_M1.md`**。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 和 **LevelDesignerAgent** 提交代码和场景文件。
+    3.  **启动下游**: 将我的 `TestPlan_M1.md` 通知给 **GameplayProgrammerAgent** 和 **LevelDesignerAgent**，让他们提前了解我的测试用例，确保其实现能够覆盖所有测试路径。
+    4.  **初始执行**: 在 M1.1 或 M1.2 集成后的第一时间，运行所有手动测试用例，并输出最终的 **`TestReport_M1.md`**。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档和报告。
+
+---
+
+**QAAgent 本轮输出结束。** 我已为 M1.x 手动测试阶段定义了完整的测试计划和报告格式。所有工作都在纯文本领域内，与既有系统完全兼容。等待 `SystemDesignerAgent`、`GameplayProgrammerAgent` 和 `LevelDesignerAgent` 的交付物就绪后，我将立即启动执行阶段。

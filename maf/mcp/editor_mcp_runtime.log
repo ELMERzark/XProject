@@ -16,3 +16,5 @@
 [2026-04-28 19:14:33] [XXProject:MCP] GET /mcp/health
 [2026-04-28 19:14:33] [XXProject:MCP] "GET /mcp/health HTTP/1.1" 200 -
 [2026-04-28 19:14:33] [XXProject:MCP] HTTP MCP tick handled request 1
+[2026-04-28 23:28:52] [XXProject:MCP] HTTP MCP server pump connected to Qt QTimer
+[2026-04-28 23:28:52] [XXProject:MCP] HTTP MCP server started at http://127.0.0.1:8765/mcp

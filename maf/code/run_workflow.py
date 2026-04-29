@@ -14,8 +14,10 @@ if str(CURRENT_DIR) not in sys.path:
 from xxproject_maf.agent_catalog import AgentCategory, get_agents_by_category
 from xxproject_maf.agent_runtime import check_model_config, run_single_turn_sync
 from xxproject_maf.editor_action_spec import build_editor_action_plan_from_result, render_editor_action_plan_markdown
+from xxproject_maf.game_feature_package import build_game_feature_package, render_game_feature_package_markdown
 from xxproject_maf.memory_store import ProjectMemoryStore
 from xxproject_maf.mcp_tools import MCPToolGateway
+from xxproject_maf.module_router import infer_game_modules, render_module_plan
 from xxproject_maf.o3de_codegen import apply_codegen_plan, build_codegen_plan_from_result, render_plan_markdown
 from xxproject_maf.prototype_workflow import (
     DEFAULT_MAX_AGENT_RUNS,
@@ -90,6 +92,11 @@ def run_chat(prompt: str, *, agent_name: str, env_file: str | None) -> int:
 
 
 def print_selected_agents(task: str, *, depth: str, max_agent_runs: int) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    modules = infer_game_modules(task, depth=depth)
+    print("Dynamic game-system modules:")
+    for module in modules:
+        print(f"- {module.module_id} [{module.phase}]: {module.title}")
+    print("")
     requested = select_prototype_agents(task, depth=depth)
     selected, skipped = cap_selected_agents(requested, max_agent_runs=max_agent_runs)
     print("Prototype workflow selected agents:")
@@ -101,6 +108,50 @@ def print_selected_agents(task: str, *, depth: str, max_agent_runs: int) -> tupl
         for agent_name in skipped:
             print(f"- {agent_name}")
     return selected, skipped
+
+
+def wait_for_manual_build_if_needed(*, codegen_applied: bool, editor_mode: str, build_status: str, no_build_pause: bool) -> str:
+    if no_build_pause or not codegen_applied or editor_mode != "after-build" or build_status == "passed":
+        return build_status
+
+    print("\n[BUILD 1/1] Codegen has been applied. Manual Editor build gate is now paused.")
+    print("Please build Editor / project manually in your normal O3DE environment.")
+    print("After the build succeeds, type `continue` and press Enter.")
+    print("If the build failed, type `failed`. Press Enter without input to stop before MCP.\n")
+    try:
+        answer = input("Manual build status [continue/failed/stop]: ").strip().lower()
+    except EOFError:
+        return build_status
+    if answer == "continue":
+        print("[BUILD 1/1] Manual build marked as passed. Editor MCP planning can continue.")
+        return "passed"
+    if answer == "failed":
+        print("[BUILD 1/1] Manual build marked as failed. Editor MCP remains gated.")
+        return "failed"
+    print("[BUILD 1/1] Manual build not confirmed. Editor MCP remains gated.")
+    return build_status
+
+
+def print_mcp_progress(*, editor_plan: object | None, editor_mode: str, build_status: str) -> None:
+    if editor_mode == "off":
+        print("[MCP 0/0] Editor MCP stage disabled.")
+        return
+    if editor_mode == "after-build" and build_status != "passed":
+        print(f"[MCP 0/0] gated: waiting for Editor build to pass. build_status={build_status}")
+        return
+    if editor_plan is None:
+        print("[MCP 0/0] no Editor MCP plan was created.")
+        return
+    tool_plans = getattr(editor_plan, "tool_plans", ())
+    if not tool_plans:
+        print("[MCP 0/0] no editor_action_spec tool calls found.")
+        return
+    total = len(tool_plans)
+    for index, tool_plan in enumerate(tool_plans, start=1):
+        print(
+            f"[MCP {index}/{total}] {tool_plan.tool.name} by {tool_plan.actor} "
+            f"dry_run={tool_plan.dry_run} status={tool_plan.status}"
+        )
 
 
 def run_prototype(
@@ -116,6 +167,9 @@ def run_prototype(
     max_agent_runs: int,
     codegen_mode: str,
     editor_mode: str,
+    package_mode: str,
+    build_status: str,
+    no_build_pause: bool,
 ) -> int:
     try:
         _selected, _skipped = print_selected_agents(task, depth=depth, max_agent_runs=max_agent_runs)
@@ -129,8 +183,10 @@ def run_prototype(
             return 0
 
         print("\nRunning MAF prototype workflow...")
-        print("This calls a finite number of model Agents, then applies only explicit O3DE codegen specs from their output.")
-        print("Editor MCP actions are planned only from explicit editor_action_spec blocks and stay dry-run by default.")
+        print(render_module_plan(infer_game_modules(task, depth=depth)))
+        print("This calls a finite number of model Agents, then assembles a staged Game Feature Package.")
+        print("C++ code is applied only from explicit O3DE codegen specs.")
+        print("Editor MCP actions are gated until the Editor build passes, unless --editor-mode plan is used.")
         print("Persistent memory is loaded before the run and updated after the run.\n")
         result = run_prototype_workflow_sync(
             task,
@@ -150,19 +206,24 @@ def run_prototype(
     markdown = result.to_markdown()
     codegen_report = ""
     editor_report = ""
+    package_report = ""
+    codegen_plan = None
+    editor_plan = None
+    codegen_applied = False
     if codegen_mode != "off":
-        plan = build_codegen_plan_from_result(result)
-        codegen_report = render_plan_markdown(plan)
+        codegen_plan = build_codegen_plan_from_result(result)
+        codegen_report = render_plan_markdown(codegen_plan)
         print("\n" + codegen_report)
         should_apply = codegen_mode == "apply"
-        if codegen_mode == "ask" and plan.has_work:
+        if codegen_mode == "ask" and codegen_plan.has_work:
             try:
                 answer = input("Apply this O3DE C++ codegen plan to XXProject/Gem? [y/N]: ").strip().lower()
                 should_apply = answer in {"y", "yes"}
             except EOFError:
                 should_apply = False
-        if should_apply and plan.has_work:
-            apply_result = apply_codegen_plan(plan)
+        if should_apply and codegen_plan.has_work:
+            apply_result = apply_codegen_plan(codegen_plan)
+            codegen_applied = apply_result.applied
             codegen_report = apply_result.report
             print("\n" + codegen_report)
             if use_memory:
@@ -180,8 +241,17 @@ def run_prototype(
                 agents=("GameplayProgrammerAgent", "EngineIntegrationAgent"),
             )
 
-    if editor_mode != "off":
+    build_status = wait_for_manual_build_if_needed(
+        codegen_applied=codegen_applied,
+        editor_mode=editor_mode,
+        build_status=build_status,
+        no_build_pause=no_build_pause,
+    )
+
+    editor_allowed = editor_mode == "plan" or (editor_mode == "after-build" and build_status == "passed")
+    if editor_mode != "off" and editor_allowed:
         editor_plan = build_editor_action_plan_from_result(result, default_dry_run=True)
+        print_mcp_progress(editor_plan=editor_plan, editor_mode=editor_mode, build_status=build_status)
         editor_report = render_editor_action_plan_markdown(editor_plan)
         print("\n" + editor_report)
         if use_memory and editor_plan.has_work:
@@ -189,6 +259,38 @@ def run_prototype(
                 task=task,
                 report=editor_report,
                 agents=tuple(editor_plan.source_agents) or ("LevelDesignerAgent", "EditorToolsAgent"),
+            )
+    elif editor_mode == "after-build":
+        print_mcp_progress(editor_plan=None, editor_mode=editor_mode, build_status=build_status)
+        editor_report = (
+            "## Editor MCP Action Plan\n\n"
+            "- Title: Editor MCP gated by build validation\n"
+            "- Reason: Editor scene/entity/prefab output waits until codegen is applied and the Editor build passes.\n"
+            f"- Build status: `{build_status}`\n\n"
+            "### Planned Tool Calls\n- none\n\n"
+            "### Validation Notes\n"
+            "- This follows the workflow rule: code first, build Editor, then Editor MCP.\n"
+            "- Re-run with `--build-status passed` after a successful build, or use `--editor-mode plan` for dry-run planning only.\n"
+        )
+        print("\n" + editor_report)
+
+    if package_mode != "off":
+        package = build_game_feature_package(
+            result,
+            codegen_plan=codegen_plan,
+            editor_plan=editor_plan,
+            codegen_applied=codegen_applied,
+            codegen_mode=codegen_mode,
+            editor_mode=editor_mode,
+            build_status=build_status,
+        )
+        package_report = render_game_feature_package_markdown(package)
+        print("\n" + package_report)
+        if use_memory:
+            ProjectMemoryStore(memory_dir).append_feature_package(
+                task=task,
+                report=package_report,
+                agents=("ProducerAgent", "GameplayProgrammerAgent", "EngineIntegrationAgent", "EditorToolsAgent", "BuildMasterAgent"),
             )
 
     if output:
@@ -198,6 +300,8 @@ def run_prototype(
             markdown = markdown.rstrip() + "\n\n" + codegen_report
         if editor_report:
             markdown = markdown.rstrip() + "\n\n" + editor_report
+        if package_report:
+            markdown = markdown.rstrip() + "\n\n" + package_report
         path.write_text(markdown, encoding="utf-8", newline="\r\n")
         print(f"Report written: {path.as_posix()}")
     else:
@@ -230,7 +334,10 @@ def main() -> int:
     parser.add_argument("--memory-dir", help="Optional persistent memory directory. Default: XXProject/maf/memory.")
     parser.add_argument("--no-memory", action="store_true", help="Disable loading and saving persistent workflow memory for this run.")
     parser.add_argument("--codegen-mode", choices=("off", "plan", "ask", "apply"), default="ask", help="O3DE C++ codegen stage. Default: ask.")
-    parser.add_argument("--editor-mode", choices=("off", "plan"), default="plan", help="Editor MCP action planning stage. Default: plan.")
+    parser.add_argument("--editor-mode", choices=("off", "after-build", "plan"), default="after-build", help="Editor MCP action planning stage. Default: after-build.")
+    parser.add_argument("--package-mode", choices=("off", "plan"), default="plan", help="Staged Game Feature Package report. Default: plan.")
+    parser.add_argument("--build-status", choices=("not-run", "passed", "failed"), default="not-run", help="Known Editor build status for MCP gating. Default: not-run.")
+    parser.add_argument("--no-build-pause", action="store_true", help="Do not pause after applying codegen for manual Editor build confirmation.")
     parser.add_argument("--yes", action="store_true", help="Apply generated O3DE code without an interactive confirmation prompt.")
     args = parser.parse_args()
 
@@ -264,6 +371,9 @@ def main() -> int:
             max_agent_runs=args.max_agent_runs,
             codegen_mode="apply" if args.yes else args.codegen_mode,
             editor_mode=args.editor_mode,
+            package_mode=args.package_mode,
+            build_status=args.build_status,
+            no_build_pause=args.no_build_pause,
         )
 
     parser.print_help()

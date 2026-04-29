@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -33,16 +34,22 @@ class CodegenPlan:
     title: str
     reason: str
     source_agents: list[str] = field(default_factory=list)
+    source_modules: list[str] = field(default_factory=list)
     files: list[GeneratedFile] = field(default_factory=list)
     type_ids: dict[str, str] = field(default_factory=dict)
     cmake_entries: list[str] = field(default_factory=list)
     module_includes: list[str] = field(default_factory=list)
     module_descriptors: list[str] = field(default_factory=list)
     validation_notes: list[str] = field(default_factory=list)
+    validation_errors: list[str] = field(default_factory=list)
 
     @property
     def has_work(self) -> bool:
         return bool(self.files or self.type_ids or self.cmake_entries or self.module_includes or self.module_descriptors)
+
+    @property
+    def has_validation_errors(self) -> bool:
+        return bool(self.validation_errors)
 
 
 @dataclass(frozen=True)
@@ -112,6 +119,7 @@ def build_codegen_plan(task: str, source: str | Iterable[tuple[str, str]] | None
 
     if not plan.has_work:
         plan.validation_notes.append("Codegen spec blocks were found, but no valid files, TypeIds, CMake entries, or module registrations passed validation.")
+    plan.validation_errors.extend(_validate_generated_include_paths(plan))
     return plan
 
 
@@ -122,6 +130,7 @@ def render_plan_markdown(plan: CodegenPlan) -> str:
         f"- Title: {plan.title}",
         f"- Reason: {plan.reason}",
         f"- Source agents: {', '.join(plan.source_agents) if plan.source_agents else 'none'}",
+        f"- Source modules: {', '.join(plan.source_modules) if plan.source_modules else 'none'}",
         "",
         "### Files",
     ]
@@ -134,6 +143,8 @@ def render_plan_markdown(plan: CodegenPlan) -> str:
     lines.extend(f"- `{entry}`" for entry in plan.module_includes) if plan.module_includes else lines.append("- none")
     lines.extend(["", "### Module Descriptors"])
     lines.extend(f"- `{entry}`" for entry in plan.module_descriptors) if plan.module_descriptors else lines.append("- none")
+    lines.extend(["", "### Validation Errors"])
+    lines.extend(f"- {error}" for error in plan.validation_errors) if plan.validation_errors else lines.append("- none")
     lines.extend(["", "### Validation Notes"])
     lines.extend(f"- {note}" for note in plan.validation_notes) if plan.validation_notes else lines.append("- none")
     return "\n".join(lines).rstrip() + "\n"
@@ -149,6 +160,14 @@ def apply_codegen_plan(plan: CodegenPlan, *, project_root: Path | None = None) -
         report = render_apply_report(plan, changed, skipped, notes, applied=False)
         return CodegenApplyResult(False, tuple(changed), tuple(skipped), tuple(notes), report)
 
+    if plan.has_validation_errors:
+        notes.extend(f"ERROR: {error}" for error in plan.validation_errors)
+        skipped.extend(file.relative_path for file in plan.files)
+        skipped.extend(plan.cmake_entries)
+        skipped.extend(plan.module_descriptors)
+        report = render_apply_report(plan, changed, skipped, notes, applied=False)
+        return CodegenApplyResult(False, tuple(changed), tuple(skipped), tuple(notes), report)
+
     for generated in plan.files:
         path = root / generated.relative_path
         valid, note = _validate_project_path(generated.relative_path, require_file=True)
@@ -160,7 +179,7 @@ def apply_codegen_plan(plan: CodegenPlan, *, project_root: Path | None = None) -
             skipped.append(_display_path(path, root))
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(generated.content, encoding="utf-8", newline="\r\n")
+        _write_utf8_crlf(path, generated.content)
         changed.append(_display_path(path, root))
 
     if _ensure_type_ids(root / TYPE_IDS_PATH.relative_to(PROJECT_ROOT), plan.type_ids):
@@ -275,6 +294,9 @@ def _unwrap_codegen_spec(payload: Any) -> dict[str, Any] | None:
 def _merge_spec_into_plan(plan: CodegenPlan, spec: dict[str, Any], *, agent_name: str) -> None:
     if spec.get("summary"):
         plan.validation_notes.append(f"{agent_name}: {spec['summary']}")
+    for module_id in _as_string_list(spec.get("modules")):
+        if module_id and module_id not in plan.source_modules:
+            plan.source_modules.append(module_id)
     for note in _as_string_list(spec.get("validation_notes")):
         plan.validation_notes.append(f"{agent_name}: {note}")
 
@@ -302,8 +324,9 @@ def _merge_spec_into_plan(plan: CodegenPlan, spec: dict[str, Any], *, agent_name
         if not isinstance(content, str) or not content.strip():
             plan.validation_notes.append(f"{agent_name}: skipped `{raw_path}` because content is empty.")
             continue
-        if _looks_like_placeholder_content(content):
-            plan.validation_notes.append(f"{agent_name}: skipped `{raw_path}` because content looks like a schema placeholder.")
+        placeholder_reason = _placeholder_content_reason(content)
+        if placeholder_reason:
+            plan.validation_errors.append(f"{agent_name}: `{raw_path}` has placeholder content instead of complete C++: {placeholder_reason}")
             continue
         normalized_path = _normalize_project_path(raw_path)
         if any(existing.relative_path == normalized_path for existing in plan.files):
@@ -337,16 +360,45 @@ def _as_string_list(value: Any) -> list[str]:
     return [str(item).strip() for item in value] if isinstance(value, list) else []
 
 
-def _looks_like_placeholder_content(content: str) -> bool:
+def _placeholder_content_reason(content: str) -> str:
     stripped = content.strip()
     placeholders = {
         "full file content here",
         "完整头文件内容",
         "完整 cpp 文件内容",
+        "complete file content here",
         "full cpp file content here",
         "full header file content here",
+        "...",
+        "…",
     }
-    return stripped in placeholders
+    lowered = stripped.lower()
+    if lowered in placeholders:
+        return "schema placeholder text"
+
+    prose_markers = (
+        "... (",
+        "…",
+        "完整内容见下方",
+        "完整内容如下",
+        "完整代码见下方",
+        "完整代码如下",
+        "见下方",
+        "详见下方",
+        "省略",
+        "略去",
+        "omitted",
+        "same as above",
+        "see below",
+    )
+    marker_source = lowered if lowered.isascii() else stripped
+    for marker in prose_markers:
+        if marker in marker_source:
+            return f"contains `{marker}` marker"
+
+    if stripped.startswith(("...", "…")) or stripped.endswith(("...", "…")):
+        return "starts or ends with ellipsis"
+    return ""
 
 
 def _resolve_type_id_value(value: str) -> str:
@@ -408,7 +460,7 @@ def _ensure_type_ids(path: Path, type_ids: dict[str, str]) -> bool:
     insert = "\n    // MAF Codegen TypeIds\n" + "\n".join(lines) + "\n"
     marker = "\n} // namespace XXProject"
     text = text.replace(marker, insert + "} // namespace XXProject") if marker in text else text.rstrip() + insert
-    path.write_text(text, encoding="utf-8", newline="\r\n")
+    _write_utf8_crlf(path, text)
     return True
 
 
@@ -425,7 +477,7 @@ def _ensure_cmake_entries(path: Path, entries: list[str]) -> bool:
         text = text.replace(marker, insert + marker)
     else:
         text = text.replace(")\n", insert + ")\n")
-    path.write_text(text, encoding="utf-8", newline="\r\n")
+    _write_utf8_crlf(path, text)
     return True
 
 
@@ -446,8 +498,117 @@ def _ensure_module_registrations(path: Path, includes: list[str], descriptors: l
             text = text.replace(descriptor_marker, f"{descriptor_line}\n{descriptor_marker}") if descriptor_marker in text else text
             changed = True
     if changed:
-        path.write_text(text, encoding="utf-8", newline="\r\n")
+        _write_utf8_crlf(path, text)
     return changed
+
+
+def _write_utf8_crlf(path: Path, text: str) -> None:
+    path.write_text(_to_crlf(text), encoding="utf-8", newline="")
+
+
+def _to_crlf(text: str) -> str:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return normalized.replace("\n", "\r\n")
+
+
+def _validate_generated_include_paths(plan: CodegenPlan) -> list[str]:
+    generated_paths = {_normalize_project_path(file.relative_path) for file in plan.files}
+    errors: list[str] = []
+
+    for file in plan.files:
+        including_path = PurePosixPath(file.relative_path)
+        for include_path in _quoted_includes(file.content):
+            if not _should_validate_local_include(include_path, generated_paths):
+                continue
+            resolved = _resolve_local_include(including_path, include_path, generated_paths)
+            if resolved:
+                continue
+            suggestion = _suggest_include_fix(including_path, include_path, generated_paths)
+            if suggestion:
+                errors.append(
+                    f"{file.relative_path}: include `{include_path}` does not resolve from `{including_path.parent.as_posix()}`. "
+                    f"Use `{suggestion}` or move the header to the matching public Include path."
+                )
+            else:
+                errors.append(
+                    f"{file.relative_path}: include `{include_path}` does not match any generated XXProject header/source path."
+                )
+
+    module_path = PurePosixPath("Gem/Source/XXProjectModule.cpp")
+    for include_line in plan.module_includes:
+        for include_path in _quoted_includes(include_line):
+            if not _should_validate_local_include(include_path, generated_paths):
+                continue
+            if not _resolve_local_include(module_path, include_path, generated_paths):
+                suggestion = _suggest_include_fix(module_path, include_path, generated_paths)
+                errors.append(
+                    f"XXProjectModule.cpp module include `{include_path}` cannot resolve against generated files."
+                    + (f" Suggested include: `{suggestion}`." if suggestion else "")
+                )
+    return errors
+
+
+def _quoted_includes(text: str) -> list[str]:
+    pattern = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
+    return [match.group(1).replace("\\", "/").strip() for match in pattern.finditer(text)]
+
+
+def _should_validate_local_include(include_path: str, generated_paths: set[str]) -> bool:
+    include = include_path.strip().replace("\\", "/")
+    if not include or include.startswith(("<", "/")) or ".." in PurePosixPath(include).parts:
+        return True
+    generated_suffixes = {_strip_gem_root(path) for path in generated_paths}
+    generated_basenames = {PurePosixPath(path).name for path in generated_paths}
+    generated_first_dirs = {
+        PurePosixPath(suffix).parts[1]
+        for suffix in generated_suffixes
+        if len(PurePosixPath(suffix).parts) > 2 and PurePosixPath(suffix).parts[0] in ALLOWED_GEM_ROOTS
+    }
+    first_part = PurePosixPath(include).parts[0] if PurePosixPath(include).parts else ""
+    return (
+        include.startswith("XXProject/")
+        or include in generated_basenames
+        or include in generated_suffixes
+        or first_part in generated_first_dirs
+    )
+
+
+def _resolve_local_include(including_path: PurePosixPath, include_path: str, generated_paths: set[str]) -> str | None:
+    include = PurePosixPath(include_path)
+    candidates = [
+        (including_path.parent / include).as_posix(),
+        PurePosixPath("Gem/Include", include).as_posix(),
+    ]
+    for candidate in candidates:
+        if candidate in generated_paths:
+            return candidate
+        disk_path = PROJECT_ROOT / candidate
+        if disk_path.exists():
+            return candidate
+    return None
+
+
+def _suggest_include_fix(including_path: PurePosixPath, include_path: str, generated_paths: set[str]) -> str:
+    include_name = PurePosixPath(include_path).name
+    matching = sorted(path for path in generated_paths if PurePosixPath(path).name == include_name)
+    if not matching:
+        return ""
+
+    same_dir = (including_path.parent / include_name).as_posix()
+    if same_dir in matching:
+        return include_name
+
+    for path in matching:
+        if path.startswith("Gem/Include/"):
+            return path.removeprefix("Gem/Include/")
+
+    first_match = matching[0]
+    relative = posixpath.relpath(first_match, including_path.parent.as_posix())
+    return relative if not relative.startswith("../") else include_name
+
+
+def _strip_gem_root(path: str) -> str:
+    return path.removeprefix("Gem/")
 
 
 def _validate_project_codegen(root: Path, plan: CodegenPlan) -> list[str]:

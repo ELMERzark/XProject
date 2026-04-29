@@ -3,11 +3,6 @@
 #include <AzCore/Module/Module.h>
 
 #include "XXProjectSystemComponent.h"
-#include "Gameplay/HealthComponent.h"
-#include "Gameplay/CombatComponent.h"
-#include "Gameplay/PlayerControllerComponent.h"
-#include <Gameplay/CombatComponent.h>
-#include <Gameplay/PlayerControllerComponent.h>
 
 #include <XXProject/XXProjectTypeIds.h>
 
@@ -25,9 +20,6 @@ namespace XXProject
         {
             // Push results of [MyComponent]::CreateDescriptor() into m_descriptors here.
             m_descriptors.insert(m_descriptors.end(), {
-                PlayerControllerComponent::CreateDescriptor(),
-                CombatComponent::CreateDescriptor(),
-                HealthComponent::CreateDescriptor(),
                 XXProjectSystemComponent::CreateDescriptor(),
             });
         }

@@ -11,6 +11,7 @@ from typing import Any, Callable, Iterable
 from .agent_catalog import get_agent_spec
 from .client_factory import create_chat_client, ensure_agent_framework_source_path
 from .memory_store import ProjectMemoryStore
+from .module_router import GameSystemModule, agents_for_modules, infer_game_modules, render_module_plan
 
 
 CONTROL_FLOW = (
@@ -72,7 +73,7 @@ ASK_DEPTH_QUESTIONS = {
     "deep": 8,
 }
 
-DEFAULT_MAX_AGENT_RUNS = 24
+DEFAULT_MAX_AGENT_RUNS = 32
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ class AgentExecution:
 class PrototypeWorkflowResult:
     task: str
     selected_agents: tuple[str, ...]
+    selected_modules: tuple[GameSystemModule, ...]
     executions: tuple[AgentExecution, ...]
     final_report: str
     model_summary: dict[str, str | None]
@@ -124,6 +126,7 @@ class PrototypeWorkflowResult:
             "",
         ]
         lines.extend(f"- {name}" for name in self.selected_agents)
+        lines.extend(["", "## Dynamic Game-System Modules", "", render_module_plan(self.selected_modules), ""])
         lines.extend(["", "## 总结计划", "", self.final_report.strip(), "", "## 各 Agent 执行输出", ""])
         for item in self.executions:
             lines.extend([f"### {item.phase} / {item.agent_name}", "", item.output.strip(), ""])
@@ -141,6 +144,7 @@ def select_prototype_agents(task: str, *, depth: str = "standard") -> tuple[str,
     """Select agents for a prototype task without asking the user to name agents manually."""
 
     selected: list[str] = list(CONTROL_FLOW)
+    selected.extend(agents_for_modules(infer_game_modules(task, depth=depth)))
     if depth in {"standard", "full"}:
         selected.extend(STANDARD_ALWAYS)
     if depth == "full":
@@ -279,6 +283,7 @@ def _execution_policy_block(max_agent_runs: int, skipped_agents: tuple[str, ...]
 def _intake_prompt(
     task: str,
     selected_agents: tuple[str, ...],
+    selected_modules: tuple[GameSystemModule, ...],
     project_memory: str,
     *,
     ask_depth: str,
@@ -299,6 +304,11 @@ Execution bias:
 - Route GameplayProgrammerAgent and EngineIntegrationAgent to produce an explicit o3de_codegen_spec when gameplay C++ is needed.
 - Missing ordinary prototype details should become conservative assumptions, not blockers.
 - Blocking questions must stay within ask_depth and must not prevent a minimal M1 code slice unless code would be impossible or unsafe.
+- Game-related design and game-related code must be produced by MAF agents only. The external orchestrator only routes, validates, and applies specs.
+- Code specs come before Editor MCP specs. Scene/entity/prefab work is gated until codegen and build validation are complete.
+
+Dynamic module plan:
+{render_module_plan(selected_modules)}
 
 当前原型任务：
 {task}
@@ -333,6 +343,8 @@ Execution requirement:
 - When details are missing, choose conservative M1 prototype defaults and record assumptions in validation_notes.
 - Only skip o3de_codegen_spec when code would be impossible or unsafe to write at all, and explain the concrete blocker.
 - For a gameplay prototype, prefer a minimal compilable first slice over a large perfect design.
+- For large requests, output code by module. Each codegen spec should make clear which Dynamic module it implements.
+- Do not let Editor MCP or prefab requirements drive code ordering; code and EBus contracts must be emitted first.
 
 Required schema:
 ```json
@@ -341,6 +353,7 @@ Required schema:
     "version": 1,
     "summary": "Short explanation of the C++ change.",
     "source_agents": ["GameplayProgrammerAgent", "EngineIntegrationAgent"],
+    "modules": ["core_loop"],
     "type_ids": [
       {"name": "ExampleComponentTypeId", "value": "{AUTO_UUID}"}
     ],
@@ -368,8 +381,15 @@ Required schema:
 ```
 
 Spec constraints:
+- modules must list the Dynamic module ids implemented by this code, for example core_loop, stats_balance, combat_skills.
 - Only write under Gem/Include or Gem/Source.
 - Include complete .h/.cpp content in files[].content; do not reference missing future files.
+- Never put prose placeholders in files[].content, such as "...", "完整内容见下方", "完整代码如下", "see below", or "omitted".
+- If the complete compilable content is too long for one response, split the feature into a smaller module spec instead of using placeholders.
+- Generated C++ files are applied as UTF-8 text with CRLF line endings; do not require BOM or platform-specific encoding.
+- Private headers beside a .cpp must be included by basename, for example #include "PlayerControllerComponent.h" from Gem/Source/Gameplay/PlayerControllerComponent.cpp.
+- Public headers under Gem/Include/XXProject must be included as #include "XXProject/..." from other folders.
+- Do not include #include "Gameplay/PlayerControllerComponent.h" from Gem/Source/Gameplay/PlayerControllerComponent.cpp unless the header is actually generated at Gem/Source/Gameplay/Gameplay/PlayerControllerComponent.h.
 - Add every new .h/.cpp to cmake_entries.
 - Add every new AZ::Component TypeId to type_ids. Use {AUTO_UUID} when needed.
 - Add AZ::Component descriptors to module_descriptors and their includes to module_includes.
@@ -385,7 +405,8 @@ def _editor_action_spec_prompt_block(agent_name: str) -> str:
     return """
 Editor MCP action planning rule:
 If your delivery requires changing the O3DE Editor scene, entities, components, prefabs, lighting, encounters, or materials,
-you MUST emit an explicit JSON block named editor_action_spec. The workflow will only create dry-run MCP plans from this spec.
+you may emit an explicit JSON block named editor_action_spec only after codegen/build gates are clear, or as a dry-run-only future plan when requested.
+The workflow will only create dry-run MCP plans from this spec.
 
 Required schema:
 ```json
@@ -423,6 +444,7 @@ Spec constraints:
 - Always set dry_run to true. Saving assets or levels requires later human approval.
 - Use project asset paths in the Assets/... form.
 - Do not assume C++ components are attachable until the codegen plan has been applied, built, and the Editor restarted.
+- If custom C++ components are required but the Editor build has not passed, output dependencies and gates instead of actionable entity/component attachment specs.
 - For material changes, explain whether the old material should be reused, variantized, or edited per entity.
 """.strip()
 
@@ -431,6 +453,7 @@ def _agent_prompt(
     agent_name: str,
     task: str,
     producer_plan: str,
+    selected_modules: tuple[GameSystemModule, ...],
     prior_context: str,
     project_memory: str,
     *,
@@ -461,6 +484,15 @@ Producer 初始拆分：
 
 已有上游上下文：
 {prior_context}
+
+Dynamic module plan:
+{render_module_plan(selected_modules)}
+
+Workflow ordering rule:
+- Design agents must output detailed module-level specs and map each module to the responsible code-output agents.
+- Engineering agents must output code specs before any Editor MCP scene/entity/prefab work.
+- Editor-facing agents must not assume custom C++ components exist until BuildMasterAgent reports a successful Editor build.
+- The orchestrator is forbidden from writing game design or game code; all game content must come from MAF agent outputs.
 {ebus_note}
 {codegen_note}
 {editor_action_note}
@@ -481,6 +513,7 @@ Producer 初始拆分：
 def _final_prompt(
     task: str,
     context: str,
+    selected_modules: tuple[GameSystemModule, ...],
     project_memory: str,
     *,
     ask_depth: str,
@@ -502,6 +535,9 @@ def _final_prompt(
 Agent 输出：
 {context}
 
+Dynamic module plan:
+{render_module_plan(selected_modules)}
+
 请汇总为一份首轮可执行计划：
 1. 当前任务和已有项目记忆的兼容结论。
 2. 原型一句话定义。
@@ -514,6 +550,8 @@ Agent 输出：
 9. 仍需用户回答的问题，数量必须遵守询问深度限制；不要要求继续无限循环。
 10. 如果上游 Agent 输出了 o3de_codegen_spec JSON，请原样保留并汇总，不要改写成纯文字。
 11. 如果上游 Agent 输出了 editor_action_spec JSON，请原样保留并汇总，不要改写成纯文字。
+12. 按 Dynamic module plan 输出模块级交付矩阵：模块、设计 Agent、代码输出 Agent、依赖、当前 phase、是否已具备 codegen spec。
+13. 明确写出：Editor MCP 场景/Entity 阶段必须等待代码生成和 Editor 编译成功。
 
 要求：中文，清晰、能直接作为项目推进文档。本轮结束后必须停止。
 """.strip()
@@ -540,6 +578,7 @@ async def run_prototype_workflow(
 
     client, config = create_chat_client(env_file)
     timeout_seconds = _resolve_agent_timeout_seconds()
+    selected_modules = infer_game_modules(task, depth=depth)
     requested_agents = select_prototype_agents(task, depth=depth)
     selected_agents, skipped_agents = cap_selected_agents(requested_agents, max_agent_runs=max_agent_runs)
     memory_store = ProjectMemoryStore(memory_dir)
@@ -556,6 +595,7 @@ async def run_prototype_workflow(
         _intake_prompt(
             task,
             selected_agents,
+            selected_modules,
             project_memory,
             ask_depth=ask_depth,
             max_agent_runs=max_agent_runs,
@@ -579,6 +619,7 @@ async def run_prototype_workflow(
                 agent_name,
                 task,
                 producer_plan,
+                selected_modules,
                 context,
                 project_memory,
                 ask_depth=ask_depth,
@@ -603,6 +644,7 @@ async def run_prototype_workflow(
                 agent_name,
                 task,
                 producer_plan,
+                selected_modules,
                 context,
                 project_memory,
                 ask_depth=ask_depth,
@@ -623,6 +665,7 @@ async def run_prototype_workflow(
         _final_prompt(
             task,
             final_context,
+            selected_modules,
             project_memory,
             ask_depth=ask_depth,
             max_agent_runs=max_agent_runs,
@@ -636,6 +679,7 @@ async def run_prototype_workflow(
     result = PrototypeWorkflowResult(
         task=task,
         selected_agents=selected_agents,
+        selected_modules=selected_modules,
         executions=tuple(executions),
         final_report=final_report,
         model_summary=config.public_summary(),

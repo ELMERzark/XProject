@@ -5,14 +5,14 @@
 - 项目：XXProject
 - 更新时间：2026-04-28
 - 适用范围：`maf/run_maf.bat`、`maf/run_maf.sh`
-- 目标：让 MAF agent 的工作流输出驱动 O3DE C++ 代码生成和 Editor MCP dry-run 计划，而不是由固定模板或关键词规则生成代码。
+- 目标：让 MAF agent 的工作流输出驱动分阶段 GameFeaturePackage，包括 O3DE C++ 代码生成、Editor MCP dry-run 计划、构建验证计划和后续审批门。
 
 ## 核心原则
 
 当前规则已经改为：
 
 ```text
-用户需求 -> MAF 多 Agent 分析 -> Agent 输出结构化 spec -> 工作流校验 -> 人工确认 -> 写入代码或形成 Editor dry-run 计划
+用户需求 -> MAF 多 Agent 分析 -> Agent 输出结构化 spec -> 工作流校验 -> GameFeaturePackage -> 人工确认 -> 写入代码或形成 Editor dry-run 计划
 ```
 
 工作流不会再因为“第三人称、动作、拾取、敌人、背包”等关键词自动生成固定 C++ 文件。  
@@ -44,7 +44,58 @@ Ubuntu：
 
 默认 `--codegen-mode ask`，会在发现有效 `o3de_codegen_spec` 后先打印计划，再询问是否写入 `XXProject/Gem`。
 
-默认 `--editor-mode plan`，会在发现有效 `editor_action_spec` 后打印 Editor MCP dry-run 计划。
+默认 `--editor-mode after-build`，Editor MCP 场景/Entity/Prefab 阶段会等待代码生成和 Editor 编译通过。
+
+默认 `--package-mode plan`，会把本轮产物组织为一个分阶段 GameFeaturePackage。
+
+当用户确认应用 codegen 后，工作流会暂停，等待用户手动编译 Editor。编译成功后在同一窗口输入：
+
+```text
+continue
+```
+
+然后才会继续后续 MCP gate。
+
+## GameFeaturePackage
+
+GameFeaturePackage 是 `run_maf` 当前的主执行包。它不是单个文件，而是一次游戏功能开发的阶段化结果。
+
+默认阶段：
+
+```text
+1. Design and Memory Intake
+2. C++ Gameplay Slice
+3. CMake and Module Registration
+4. Build Validation
+5. Editor MCP Scene Package
+6. Approval and Continuation Gates
+```
+
+每个阶段都会标记状态：
+
+```text
+completed  已完成
+ready      已准备好，等待确认或应用
+applied    已应用
+planned    已规划，尚未执行
+dry_run    只生成 dry-run 计划
+waiting    缺少必要结构化 spec
+skipped    本轮被参数关闭
+```
+
+这就是为什么一次 soullike 需求不会马上变成完整游戏：完整游戏会拆成多轮 package。
+
+推荐拆分：
+
+```text
+M1: 可移动主角 + 灰盒训练场 + 摄像机
+M2: 攻击、生命、受击反馈
+M3: 敌人、简单 AI、锁定/距离判断
+M4: 关卡扩展、道具、存档、UI
+M5: 构建验证、QA、性能和自动化测试
+```
+
+如果本轮只看到几个 C++ 文件，说明本轮只完成了某个阶段的 Gameplay Slice。后续需要继续运行 workflow，让记忆接上上一轮结果。
 
 ## Codegen Mode
 
@@ -80,6 +131,20 @@ Ubuntu：
 
 等价于本轮使用 `--codegen-mode apply`。
 
+## Package Mode
+
+```bat
+--package-mode off
+```
+
+不输出 GameFeaturePackage，只保留原始 agent 报告、codegen 计划和 Editor dry-run 计划。
+
+```bat
+--package-mode plan
+```
+
+默认模式。输出分阶段 GameFeaturePackage，并写入长期记忆。
+
 ## Agent 输出格式
 
 需要 C++ 代码时，`GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 必须输出类似下面的 JSON：
@@ -90,6 +155,7 @@ Ubuntu：
     "version": 1,
     "summary": "添加一个示例 gameplay 组件。",
     "source_agents": ["GameplayProgrammerAgent", "EngineIntegrationAgent"],
+    "modules": ["core_loop"],
     "type_ids": [
       {"name": "ExampleComponentTypeId", "value": "{AUTO_UUID}"}
     ],
@@ -160,13 +226,46 @@ Ubuntu：
 - `module_includes` 和 `module_descriptors` 会写入 `Gem/Source/XXProjectModule.cpp`。
 - 所有写入文件使用 UTF-8 + CRLF。
 
+## Codegen include preflight
+
+Workflow now validates generated local `#include "..."` paths before applying files.
+
+Typical blocked case:
+
+```cpp
+// Gem/Source/Gameplay/PlayerControllerComponent.cpp
+#include "Gameplay/PlayerControllerComponent.h"
+```
+
+If the generated header is actually:
+
+```text
+Gem/Source/Gameplay/PlayerControllerComponent.h
+```
+
+then the `.cpp` should include:
+
+```cpp
+#include "PlayerControllerComponent.h"
+```
+
+For public headers under `Gem/Include/XXProject/...`, use:
+
+```cpp
+#include "XXProject/..."
+```
+
+When this check fails, `apply` is blocked and GameFeaturePackage marks the C++ stage as `blocked`; `GameplayProgrammerAgent` / `EngineIntegrationAgent` must emit a corrected `o3de_codegen_spec`.
+
 ## Editor MCP 规则
 
-`editor_action_spec` 会被解析为 MCP dry-run 计划：
+`editor_action_spec` 会在 build gate 通过后被解析为 MCP dry-run 计划：
 
 - 只接受已登记的 MCP 工具名。
 - 即使 agent 写了 `dry_run: false`，当前 workflow 也会强制改为 dry-run。
 - 高风险或批量操作会显示风险等级和审批策略。
+- 默认 `after-build` 模式下，未提供 `--build-status passed` 时不会输出可执行 Editor MCP 计划。
+- MCP 阶段会打印 `[MCP x/y]` 进度，明确当前是 gated、无 spec、还是 dry-run planned。
 - 当前阶段不直接调用 HTTP MCP 执行 Editor 修改。
 - 后续接入执行时仍然需要 dry-run 报告和人工确认。
 

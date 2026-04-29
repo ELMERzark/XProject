@@ -380,3 +380,532 @@ graph TD
     4.  **初始执行**: 在M1阶段结束后，我将与**GameplayProgrammerAgent**和**ScriptingAgent**对齐，确认锁定系统的具体实现细节，然后开始准备M2的UX验证。
 
 **本轮输出结束**。我已产出了UE设计文档，并明确了与既有系统的兼容方案。等待依赖Agent的产出后，我将更新UX需求，并准备M2的交互流程验证。
+## 2026-04-28T13:58:35.913137+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，UXDesignerAgent 收到。作为 XXProject 的 UX 设计师，我将基于 ProducerAgent 和 GameDirectorAgent 已输出的设计文档，以及项目长期记忆中既有的系统契约，输出 M1 原型阶段的 UX 设计交付物。
+
+---
+
+## UXDesignerAgent 交付物
+
+### 1. 理解的目标
+
+根据 `CoreLoopSpec.md`（GameDirectorAgent 输出）和 MAF 工作流路由，M1 原型**明确不做任何 UI/HUD**。因此，我的 M1 目标不是设计菜单或交互界面，而是：
+-   **验证“无 UI”状态下的玩家体验风险**：评估在没有血条、伤害数字、冷却提示的纯几何体场景中，玩家是否能通过视觉和物理反馈理解游戏状态。
+-   **设计“隐式 UI”反馈原则**：定义材质颜色闪烁、Cube 缩放等非界面手段应遵循的 UX 一致性原则，确保“攻击命中”、“攻击冷却”等状态能被玩家直观感知。
+-   **为 M2/M3 的 UI/HUD 模块预埋设计约束**：确保后续武器、技能、生命值等 UI 的设计不与 M1 的纯几何体美术风格冲突，且可平滑演化。具体来说，定义 UI 与游戏世界（World Space）的交互边界。
+
+我的设计将完全基于“M1 无 UI”这一用户故事约束，产出 UX 可用性风险评估和 UI 演化约束，而非实际的界面原型。
+
+### 2. 当前需求如何兼容既有系统
+
+当前需求与项目长期记忆中的 UI/HUD 模块（`ui_hud`，M3 阶段）以及道具/交互系统（`inventory_items`，M3 阶段；`quest_progress`，M4 阶段）是**高度兼容且不存在冲突**的。
+
+-   **UI/HUD 模块**：既有记忆要求 `ui_hud` 在 M3 才开始设计。M1 的“无 UI”策略完全符合此时间线。我产出的“UI 演化约束”将直接作为 M3 时 `UXDesignerAgent`（即我自己）的输入，确保 HUD 的引入不会破坏已有的纯几何体视觉一致性。
+-   **道具/交互系统**：`inventory_items` 和 `quest_progress` 分别属于 M3 和 M4，M1 完全不涉及。我的设计不会为此创造任何 UI 规范或交互逻辑。
+-   **EBus 契约**：我关注的是 `CombatBus::OnAttackHit` 和 `CombatBus::OnAttackComplete` 这两个事件。我的 UX 设计会明确要求 `GameplayProgrammerAgent` 在实现时，**确保这些事件在无 UI 时足够显式**，以便后续的 UI 层（M3）可以通过监听相同的事件来驱动血条和伤害数字。即，EBus 事件本身就是 UI 和数据层解耦的桥梁。
+
+**无兼容风险**。当前需求比既有记忆更简化，我只需要确保 M1 的非 UI 反馈不与未来的 UI 设计原则产生根本矛盾（例如：M1 用颜色闪烁表示受击，M3 的 UI 层不应改用闪烁来表示完全不同的状态，如“buff 激活”）。
+
+### 3. 具体交付清单
+
+**交付物 1**: `/doc/ux/M1_UIRiskAssessment.md` - **M1 UX 风险评估报告**
+
+**交付物内容概要**:
+```markdown
+# M1 UX 风险评估报告：无 UI 下的 soullike 玩法感知
+## 评估日期: [M1 阶段]
+## 评估范围: 20x20m 封闭竞技场，仅包含 Player_Cube 和 Target_Stake。
+
+### 1. 风险 1：玩家无法感知“攻击冷却”
+-   **风险描述**: 由于没有 UI 显示冷却倒计时或冷却图标，玩家在攻击后 0.5 秒冷却期内连续按左键时，可能认为“攻击无效”是 Bug。
+-   **严重程度**: **高**。直接影响核心战斗循环的可理解性。
+-   **缓解方案（设计约束）**:
+    -   **隐式反馈**: 冷却期间，`Player_Cube` 应保持攻击动作的缩放状态（保持 Scale 0.8），作为视觉提示。此设计需 **GameplayProgrammerAgent** 在 `OnAttackComplete` 事件触发前保持 `Player_Cube` 的缩放状态，而非立即恢复。
+    -   **输入屏蔽**: 冷却期内，鼠标左键按下应无任何反应（不触发射线检测、不触发任何动画）。这是避免玩家困惑的最简单方式。
+-   **验收标准**: QA 连续快速按下 10 次攻击键，确认只有前 2 次（不同冷却期内）触发了目标变色反馈，且 `Player_Cube` 在冷却期间保持缩放状态。其余 8 次无任何视觉变化。
+
+### 2. 风险 2：玩家无法判断“攻击硬直”的结束
+-   **风险描述**: 攻击硬直 (0.3s) 期间玩家无法移动，但无任何 UI 提示“硬直结束”。玩家可能在硬直结束后特意等待一段时间再移动，导致操作延迟感。
+-   **严重程度**: **中**。
+-   **缓解方案（设计约束）**:
+    -   **物理反馈**: 硬直结束时，播放一个轻微的 `Player_Cube` Z 轴上下弹跳动画（幅度 0.05m，时长 0.1s），暗示“你可以动了”。此动画必须在 `OnAttackComplete` 事件广播后立即触发。
+    -   **隐式反馈**: 硬直期间，降低 `Player_Cube` 的运动速度（速度因子设为 0），硬直结束后恢复。玩家只要尝试推动摇杆就能感知到状态变化。
+-   **验收标准**: 手动操作：攻击后快速按下 W，确认 `Player_Cube` 在硬直期内无法移动，硬直结束后立即开始移动，且移动前有一次轻微弹跳。
+
+### 3. 风险 3：玩家不知道“目标是否还活着”
+-   **风险描述**: 根据 `CoreLoopSpec.md`，`Target_Stake` 是永久存活的练习桩，每次攻击都会变色。但如果变色时间过短（0.2s），玩家可能从未注意到目标已受击，特别是当玩家视角偏离目标时。
+-   **严重程度**: **中**。
+-   **缓解方案（设计约束）**:
+    -   **变色持续时间**: 将 `Target_Stake` 的命中闪光持续时间从 0.2s 延长至 **0.5s**。这能确保即使玩家在攻击时视线不在目标上，返回视角时也能看到颜色变化。
+    -   **音频提示（M2 实现）**: 告知 `CombatDesignerAgent` 和 `AudioAgent`：M2 必须添加一个极短的受击音效（如“thud”），作为非视觉的反馈通道。
+-   **验收标准**: 手动测试：攻击目标后立即鼠标旋转 180 度，等待 2 秒后转回，确认目标颜色已恢复（与命中前一致）。此测试验证变色持续时间足够长（0.5s）。
+```
+
+**交付物 2**: `/doc/ux/UI_EvolutionConstraints.md` - **UI 演化约束文档** (供 M3 使用)
+
+**交付物内容概要**:
+```markdown
+# UI 演化约束文档：从 M1 纯几何体到 M3 正式 UI 的平滑过渡
+
+## 1. 颜色语义约束
+-   **M1 定义的颜色含义**:
+    -   `灰色` (默认): `Target_Stake` 的闲置状态（可攻击）。
+    -   `红色` (命中闪光，0.5s): 目标受击反馈。
+-   **M3/M4 约束**: 
+    -   避免将 `红色` 用于 UI 中的“危险”或“失败”以外的语义（如：致命伤害、关卡失败）。
+    -   如需要显示“敌人血量”，UI 血条应使用与目标命中闪光不同的颜色（如：绿色或蓝色）。
+    -   `Player_Cube` 的颜色保留为纯色（例如：白色），不用于任何状态反馈。
+
+## 2. 输入映射约束
+-   **鼠标左键**: 定义为“攻击/确认”。锁定此语义。M3 的 UI（如主菜单、道具菜单）如果使用鼠标左键作为确认键，必须确保在 UI 激活时不会穿透触发游戏内的攻击动作。应在 `InputMappingGroup` 中为 `Gameplay` 和 `Menu` 设置单独的路由。
+-   **鼠标移动**: 定义为“视角/光标控制”。在 M3 的 UI 状态下，光标模式需从“隐藏 + 锁定”切换为“显示 + 自由”，且需确保切换时的光标位置不会造成意外点击。
+
+## 3. 信息层级约束
+-   **M1 无 UI**: 所有信息通过世界空间反馈传递。
+-   **M3 引入 UI 后的原则**: 
+    1.  **不重复 M1 的反馈**: 如果 UI 添加了血条，不应移除或取代 M1 的命中闪光（二者可共存）。
+    2.  **UI 不遮挡关键视觉反馈**: `Target_Stake` 的命中闪光是玩家确认受击的唯一视觉方式，任何 HUD 元素（如生命值条）不应出现在目标实体正上方的屏幕中心区域（即，HUD 应位于屏幕边缘或角落）。
+    3.  **延迟引入**: UI 设计应在所有核心交互反馈（音频、VFX）就绪后再设计，避免 UI 成为唯一反馈通道，从而增加玩家的认知负担。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 我的风险缓解方案（如“保持攻击缩放状态”、“硬直结束时弹跳动画”）需要其在 `PlayerControllerComponent` 和 `CombatComponent` 中实现。**必须**在代码中暴露 `OnAttackComplete` 事件的精确时间点。没有此实现，我的 UX 评估无法验证。 |
+| **CombatDesignerAgent** | **高 (阻塞)** | 需要其确认“攻击动画保持缩放状态”是否符合其手感设计，以及硬直结束时的弹跳动画是否增强而非削弱手感。 |
+| **GameDirectorAgent** | **中** | 我的风险缓解方案需复核是否符合其 `CoreLoopSpec.md` 中定义的体验目标（如 <100ms 延迟）。 |
+| **QAAgent** | **中** | 我的验收标准将作为其 `M1_QATestPlan.md` 中部分测试用例的输入。 |
+| **AutomationTestAgent** | **低** | 我的“攻击冷却”测试标准（快速连按 10 次攻击）可作为其自动化测试用例的来源。 |
+
+**O3DE/MCP 能力**: **本轮不需要任何 MCP 操作**。我的交付物都是纯文本设计文档。未来（M3）如果需要设计 UI 原型，我可能会使用 `Editor UI` 或 `Canvas` 组件，但那是未来的事，我会在请求中标记为 `dry-run / needs approval`。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): 风险1 的缓解方案（保持攻击缩放状态）可能与 CombatDesignerAgent 的攻击手感设计冲突**。
+    -   **验证方式**: 在 `GameplayProgrammerAgent` 实现代码后，由 QA 手动测试：连续攻击，感受攻击缩放的保持状态是否符合“冷却”的预期。如果让玩家感觉“角色卡住了”而非“在冷却”，则需要与 `CombatDesignerAgent` 沟通修改。
+    -   **缓解措施**: 我已经在交付物 1 中写明了验收标准。如果此标准未通过，则说明缓解方案无效。此时需 `CombatDesignerAgent` 介入，提供替代方案（例如：冷却期间角色周围产生一个肉眼可见的气泡/光环粒子（由 M2 `FeedbackAgent` 实现））。
+
+-   **风险2 (中): 硬直结束时的弹跳动画（0.05m，0.1s）过于细微，玩家无法感知**。
+    -   **验证方式**: 由 QA 在 Editor 中录制一段视频，给非项目成员观看，询问他们是否能感知到角色能移动前的提示。
+    -   **缓解措施**: 如果无法感知，则移除弹跳动画，完全依靠“尝试移动时角色立即响应”这一隐式反馈。评估是否足够。
+
+-   **风险3 (低): M1 的 UX 风险评估可能被视为“不需要”，从而被跳过**。
+    -   **验证方式**: 无。这是流程风险。
+    -   **缓解措施**: 本交付物将直接作为 QA 测试用例的一部分（见 `QAAgent` 路由），确保其得到执行。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出上述两份文档 `/doc/ux/M1_UIRiskAssessment.md` 和 `/doc/ux/UI_EvolutionConstraints.md`。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 实现代码，并等待 **CombatDesignerAgent** 确认手感数值。
+    3.  **启动下游**: 通知 **QAAgent** 我的验收标准已就绪，请其整合进其测试计划。
+    4.  **初始执行**: 在 M1.2 交付后，由 QA 根据我的验收标准执行手动测试，并反馈结果。如果风险缓解方案无效，我将迭代我的 UX 设计。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+**如果未来（M3）需要设计 UI 原型**，我会请求 `O3DE Editor` 的 **read_only** 权限来查看当前的 Prefab 和材质设置，并基于此设计 UI 布局。所有涉及创建 UI 元素的操作，我都会标记为 `dry-run / needs approval`。
+
+---
+
+**UXDesignerAgent 本轮输出结束。** 我已完成 M1 原型的 UX 风险评估和 UI 演化约束定义。核心结论是：M1 应坚持“无 UI”，仅通过世界空间的物理和视觉反馈传递状态信息。目前的方案与既有系统完全兼容，无阻塞问题。
+## 2026-04-28T14:34:34.215767+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，UXDesignerAgent 已就位。我正在读取 ProducerAgent 的上下文和项目长期记忆。
+
+---
+
+### 1. 我理解的目标
+
+基于 ProducerAgent 的里程碑分解和项目现有记忆，本阶段（M1）我作为 UXDesignerAgent 的目标是：
+
+**不参与任何实际的 HUD 或菜单设计与实现。**
+
+根据 ProducerAgent 的明确分工路由，`UXDesignerAgent` 在本轮 M1 阶段未被路由参与工作。我的所有设计产出（HUD 流程图、交互原型）都属于 **M3（`ui_hud` 模块）** 阶段。
+
+因此，我的核心任务是：
+1.  **确认现状**：审查现有的设计文档（尤其是 `GameplayDesignerAgent` 和 `SystemDesignerAgent` 即将产出的 `CoreLoopSpec.md` 和 `SystemBusContract.md`），确保它们为未来的 UI 设计预留了接口和数据结构。
+2.  **产出前瞻性文档**：产出一份面向 M3 阶段的 **HUD 交互需求蓝图**，作为未来启动 `ui_hud` 模块时的设计基准和上下文。
+3.  **声明不参与**：明确告知 ProducerAgent 和其他 Agent，我在 M1 阶段没有可执行的 UI 设计任务，避免被误路由。
+
+### 2. 当前需求如何兼容已有系统
+
+当前需求（M1 核心循环）与未来我的 UI 设计工作完全解耦，因此没有兼容性问题。我的前瞻性规划必须基于项目记忆中的已有设计，确保未来 M3 启动时能无缝衔接。
+
+- **道具、背包、交互**：这些属于 M3（`inventory_items`）和 M2 模块，M1 完全不涉及。我的 HUD 蓝图不会为这些系统设计 UI，但会预留占位（例如“未来道具栏位置”），确保未来 UI 开发者知道在哪里插入。
+- **数据和 EBus 契约**：
+    - 我需要关注的 EBus 是 **`CombatBus`**（攻击、命中）和未来可能出现的 **`StatsBus`**（耐力变化）。
+    - 我的 HUD 蓝图将要求：所有需要在 UI 上显示的数据（如耐力值、生命值）**必须通过明确的 EBus 事件广播**（例如 `OnStaminaChanged(float newValue, float maxValue)`）。
+    - 我反对在 UI 侧主动轮询数据，这会造成不必要的性能开销。这与 `PerformanceAgent` 的性能目标一致。
+
+### 3. 你要交付的具体清单
+
+我的交付物是一份前瞻性的 **HUD 交互需求文档**，用于在 M3 阶段指导具体的 UI 实现。
+
+**交付物路径**: `/doc/ux/HUD_Requirements_M1_Blueprint.md`
+
+**交付物内容概要**:
+
+```markdown
+# HUD 交互需求蓝图 - M1 核心循环 (面向 M3 阶段)
+
+**警告**: 本文档是面向 M3 (`ui_hud` 模块) 的前瞻性设计。**M1 阶段绝不实现**。所有 Agent 在 M1 阶段不得引用本文档中的任何内容作为实现要求。
+
+## 1. HUD 组成元素（M3 目标）
+- **耐力条 (Stamina Bar)**
+    - **数据源**: 监听 `StatsBus::OnStaminaChanged(float newValue, float maxValue)` 事件。
+    - **视觉设计**: 玩家视角左下角，环形或条状，使用醒目的青蓝色。
+    - **交互反馈**: 当耐力不足时（< 20），耐力条闪烁或变为红色。
+    - **位置**: 左下角，与血条平行或叠加。
+- **生命值 (Health Bar)** (预留)
+    - **数据源**: 监听 `StatsBus::OnHealthChanged(float newValue, float maxValue)` 事件。
+    - **位置**: 左下角，耐力条上方。
+- **攻击冷却指示器 (Cooldown Indicator)**
+    - **数据源**: 监听 `CombatBus::OnAttackCooldownStarted()` 和 `OnAttackCooldownEnded()` 事件。
+    - **视觉**: 在屏幕中央或准星附近，当攻击冷却时显示一个灰色的半透明圆形遮罩，冷却完成后消失或变为绿色。
+- **锁定/准星 (Crosshair)**
+    - **类型**: 简单的十字准星。
+    - **视觉反馈**: 当玩家靠近 `Target_Stake` 的攻击范围内（约 2m），准星变为红色或扩大，作为可攻击提示。
+
+## 2. 交互流程（M3 阶段 UI 流程图需涵盖）
+- **战斗中**:
+    - 玩家按下攻击键时：准星高亮，耐力条立即显示减少的数值。
+    - 攻击命中时：准星闪白，目标 `Target_Stake` 材质变色（该逻辑由 GameplayProgrammerAgent 实现，但 UI 可通过监听 `CombatBus::OnAttackHit` 在准星处播放一个微小的 UI 动画）。
+    - 攻击冷却期间：攻击冷却指示器显示。
+    - 耐力耗尽时：耐力条变红，攻击和闪避按钮被禁用（由 GameplayProgrammerAgent 实现），UI 显示一个简短的“耐力耗尽”提示。
+
+## 3. 对其他 Agent 的约束要求（必须遵守）
+- **GameplayProgrammerAgent (M1/M3)**:
+    - 必须在 `StatsComponent` 中实现 `StatsBus`，广播 `OnStaminaChanged` 和 `OnHealthChanged` 事件。
+    - 必须在 `CombatComponent` 中实现 `CombatBus`，广播 `OnAttackCooldownStarted` 和 `OnAttackCooldownEnded` 事件。
+    - **M1 绝对不需要**：任何 UI 相关的 C++ 代码或组件。
+- **BalanceAgent (M1/M3)**:
+    - 必须提供耐力最大值（假设 100）、生命值最大值（假设 100）、攻击冷却时间（0.5s）等数值，用于 UI 的百分比计算。
+- **SystemDesignerAgent (M1)**:
+    - 在最终版的 `SystemBusContract.md` 中，必须包含 `StatsBus` 和 `CombatBus` 的事件签名，确保我 M3 阶段开发时能准确监听。
+
+## 4. 与既有资产命名规范的兼容性
+- 未来 UI 元素命名符合记忆2.2中规范：
+    - `HUD_StaminaBar`
+    - `HUD_HealthBar`
+    - `HUD_AttackCooldownIndicator`
+    - `HUD_Crosshair`
+- 未来 UI 资产目录符合记忆 2.1 中结构，即 `Assets/UI/HUD/`。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **中 (未来)** | 其即将产出的 `SystemBusContract.md` 必须定义 `StatsBus` 和 `CombatBus` 的精确事件签名。如果缺失，我未来的 UI 代码将无法编译。 |
+| **BalanceAgent** | **低 (未来)** | 其提供的数值范围（如耐力最大值）将决定 UI 显示元素的百分比刻度。 |
+| **GameplayProgrammerAgent** | **低 (未来)** | 其实现的 C++ 组件必须广播我所需的 EBus 事件，我的 UI 才能更新。但 M1 我完全不依赖其代码。 |
+| **TechnicalDirectorAgent** | **低 (未来)** | 需要确认 `LyShine` UI 系统是否支持从 EBus 事件驱动 UI 元素的 `setValue` 操作（而非每帧轮询），这直接影响我的 UI 性能设计。 |
+
+**O3DE/MCP 能力**: **本轮不需要任何 MCP 操作**。我的所有交付物是纯文本设计文档。未来 M3 阶段，当我需要创建 UI Canvas 或在 Editor 中放置 UI 元素时，我会标记为 `dry-run / needs approval`。
+
+### 5. 风险、验证方式、下一步执行建议
+
+- **风险1 (高): 未来 `SystemBusContract.md` 中缺少 `StatsBus` 或 `CombatBus` 的 UI 相关事件签名，导致我 M3 阶段无法开始 UI 开发**。
+    - **验证方式**: 在 M1.1 结束后，主动审查 `SystemDesignerAgent` 的产出，确认是否存在 `OnStaminaChanged` 等事件。如果没有，立即提出兼容需求。
+    - **缓解措施**: 在我输出的 `HUD_Requirements_M1_Blueprint.md` 中明确声明：“`SystemBusContract.md` 必须包含 `StatsBus` 和 `CombatBus` 的 UI 事件签名”，并要求 ProducerAgent 在 M1.1 的验收标准中添加此检查项。
+
+- **风险2 (中): M1 的开发人员可能忽略我的需求，导致 C++ 组件的 EBus 事件不符合 UI 预期**。
+    - **验证方式**: 我可以在 M1.2 结束时（代码已提交后），查看 `GameplayProgrammerAgent` 的代码提交记录，确认是否添加了相关的 EBus 事件（例如 `StatsBus.h` 文件）。
+    - **缓解措施**: 在 `HUD_Requirements_M1_Blueprint.md` 的“对其他 Agent 的约束要求”部分，用加粗字体明确列出必须实现的事件。
+
+- **风险3 (低): 我的前瞻性文档被误认为是 M1 的实际 UI 需求，导致无谓的开发工作**。
+    - **验证方式**: 在文件头部和尾部用醒目的红色文字标注 **“M1 绝不实现，仅供 M3 参考”**。
+    - **缓解措施**: 在产出物中附加清晰的警告，并与 ProducerAgent 确认此文档的定位。
+
+- **下一步执行建议**:
+    1.  **立即行动**: 输出上述 `/doc/ux/HUD_Requirements_M1_Blueprint.md`。
+    2.  **等待输入**: **不需要等待**。我已经完成了我在 M1 阶段的职责。
+    3.  **启动下游**: 通知 **ProducerAgent**：我已完成 M1 阶段的 UI 设计前瞻性规划，所有 UI 实现任务已推迟至 M3 阶段。请其确保在 M3 启动时，将我的 `HUD_Requirements_M1_Blueprint.md` 作为关键前置文档，分发给所有参与 `ui_hud` 模块的 Agent。
+    4.  **初始执行**: 无。等待 M3 阶段启动。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。我的所有交付物为纯文本文件，在文本编辑器中即可完成。
+
+---
+
+**UXDesignerAgent 本轮输出结束**。我已完成了 M1 阶段的 UI 前瞻性规划，为 M3 阶段的 `ui_hud` 模块开发奠定了设计基础。我的工作与 M1 的 C++ 实现完全解耦，不产生任何阻塞。
+## 2026-04-28T16:09:49.761269+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，UXDesignerAgent 已根据 ProducerAgent 的初始拆分和项目长期记忆就位。我将专注于 `ui_hud` 模块的设计职责。
+
+---
+
+### 1. 我理解的目标
+
+根据 `ProducerAgent` 的规划和 `core_loop` 模块的初始设计，M1.5 原型明确排除了任何 UI 系统。我的核心目标是为未来 M3 阶段的 `ui_hud` 模块做好设计规划，确保当 M3 启动时，HUD 设计能够无缝接入既有系统，并兼容 Soulslike 的核心体验目标。
+
+**核心设计目标**: 设计一个符合 Soulsilike 风格的 HUD 交互框架，在 M3 阶段能够清晰地向玩家传递**角色状态**（生命、耐力）和**战斗反馈**（命中、受击），核心交互逻辑必须与 `core_loop` 模块中定义的 `SoulsCombatBus` 事件和数据契约完全对齐。
+
+**非目标（M1.5 阶段绝对不做）**：
+- 创建任何 UI Canvas、按钮、进度条等实际 UI 资产。
+- 编写任何 C++ UI 组件或 `LyShine` 脚本。
+- 定义 UI 的视觉风格（配色、字体、材质），这由 `UIArtAgent` 负责。
+- 实现 `ui_hud` 模块的代码。
+
+### 2. 当前需求如何兼容已有系统
+
+我的设计必须完全兼容已有系统的命名、数据和 EBus 契约。核心原则是：在 M3 阶段，HUD 是一个**被动消费者**，只读取 `SoulsCombatBus` 上广播的数据，不修改游戏状态。
+
+#### 2.1 核心兼容性假设
+
+| 系统 | 兼容性 | 具体说明 |
+| :--- | :--- | :--- |
+| **`SoulsCombatBus`** | **高** | HUD 将监听此总线上的以下事件来驱动显示更新：<br>- `UIBus::OnStaminaChanged(float currentStamina, float maxStamina)`<br>- `UIBus::OnHealthChanged(float currentHealth, float maxHealth)`<br>- `UIBus::OnAttackCooldownReady(bool isReady)`<br>- `UIBus::OnPlayerStateChanged(PlayerState newState)` (用于显示“耐力枯竭”、“闪避中”等状态标识) |
+| **`SoulsPlayerData`** | **中** | HUD 需要直接访问 `SoulsPlayerData` 结构体中的字段，特别是 `stamina`, `maxStamina`, `health`, `maxHealth`。我假设此结构体将通过一个明确的 EBus 方法暴露，例如 `PlayerDataRequestBus::GetSoulsPlayerData() -> bool`。 |
+| **`CombatBus`** | **高** | 原有的 `CombatBus::OnAttackHit` 事件将继续用于触发命中反馈（如屏幕震动、命中特效的 UI 叠加层），这将是 M3 反馈系统的一部分。 |
+| **`GameExperienceGoal.md`** | **高** | 我的 HUD 设计将严格遵循 `GameExperienceGoal.md` 中定义的体验指标：<br>- 耐力耗尽时，UI 必须有强烈的视觉反馈（如耐力条变红并闪烁）。<br>- 闪避期间，UI 应显示一个短暂的无敌帧标识（一个白色轮廓或图标）。 |
+| **`VisualFeedbackComponent` (未来)** | **中** | 我假设 `GameplayProgrammerAgent` 将会在 M3 阶段创建一个 `VisualFeedbackComponent`，该组件负责处理命中反馈的视觉逻辑（如目标颜色闪烁），而我的 HUD 仅负责玩家状态和全局反馈，两者职责分离。 |
+| **`LyShine` 系统** | **高** | 所有 UI 资产将使用 `LyShine` 创建。HUD 根 Canvas 将设置为**全屏渲染模式，覆盖在 3D 场景之上**。 |
+
+#### 2.2 可能与 `i_hud` 模块产生冲突的点及应对
+
+- **潜在冲突**: `GameDirectorAgent` 的 `GameExperienceGoal.md` 中明确排除了 M1.5 的 UI。这意味着在 M1.5 内部测试阶段，玩家将完全依赖角色行为反馈来理解状态。这与我（UX 设计师）的设计意图一致，但在 M3 阶段，我必须提供一个 UI，它需要与 M1.5 种锻练出的“无 UI”手感体验相互补充，而非矛盾。
+- **我的应对**: 在 M3 设计文档中，我会特强调 UI 应该**最小化侵入性**，只在需要时出现（例如，耐力条只在耐力低于 50% 或耗尽时显示）。这确保了从 M1.5 到 M3 的平滑过渡。
+
+### 3. 交付清单
+
+我的交付物全部是设计文档，用于指导 M3 阶段的开发。**M1.5 阶段不生成任何代码或 UI 资产**。
+
+**交付物 1: `/doc/ui/Soulslike_HUD_Interaction_Flow.md`**
+
+```markdown
+# M1.5 UI HUD 交互流程图 (M3 阶段实施计划)
+
+**生效范围**: 本文档是针对 M3 `ui_hud` 模块的设计蓝图。M1.5 阶段不实现。它定义了 HUD 元素对 `SoulsCombatBus` 事件的响应方式和用户体验。
+
+## 1. HUD 元素列表 (M3 必须包含)
+
+| 元素名称 | 数据源 | 触发条件 | 反馈方式 | 优先级 |
+| :--- | :--- | :--- | :--- | :--- |
+| **耐力条 (Stamina Bar)** | `UIBus::OnStaminaChanged` | 耐力值变化时更新。 | 垂直进度条，位于屏幕右下角。颜色分段：>60% 为绿色，30%-60% 为黄色，<30% 为橙色。耗尽时（0%）变为红色并闪烁，持续 2 秒。 | 最高 |
+| **生命条 (Health Bar)** | `UIBus::OnHealthChanged` | 生命值变化时更新。 | 水平进度条，位于屏幕左下角。颜色恒定，为一个饱和度较低的深红色。 | 高 |
+| **攻击状态指示器** | `UIBus::OnAttackCooldownReady` | 切换冷却状态时。 | 当攻击准备就位时，在生命条右侧显示一个白色的、有动感的图标（一把剑的轮廓）。当攻击冷却中，图标变为灰色并缩小。 | 高 |
+| **玩家状态指示器** | `UIBus::OnPlayerStateChanged` | 玩家状态改变时。 | 显示一个简短的文本提示（如“耐力枯竭”、“闪避中”、“准备攻击”）或一个图标，位于屏幕中心偏下位置。仅持续 1.5 秒。 | 中 |
+| **交互提示 (Interact Prompt)** | 未来的 `InteractionBus` | 玩家靠近可交互对象时显示。 | 一个显示“按钮 X”的图标和说明文字，位于屏幕中央。 | 未来 |
+
+## 2. 交互流程：耐力耗尽时的全过程
+
+1.  **触发**: 玩家耐力值降至 0。`UIBus::OnStaminaChanged(0, 100)` 和 `UIBus::OnPlayerStateChanged(StaminaExhausted)` 被广播。
+2.  **HUD 响应**:
+    -   **耐力条**: 立即从橙色变为红色，并开始以 0.5 秒的间隔闪烁（alpha 值在 0.3 和 1.0 之间切换）。持续 2 秒后停止闪烁，但保持红色，直到耐力自然回复到 30% 以上。
+    -   **状态指示器**: 屏幕中心下方显示“耐力枯竭!”文字，持续 1.5 秒。文字使用红色，并稍微放大。
+    -   **生命条**: 无变化。
+3.  **玩家行为**: 玩家停止攻击，等待耐力回复。
+4.  **恢复**: 当耐力回复到 >30%，`UIBus::OnStaminaChanged` 再次触发。耐力条颜色转变为黄色，闪烁停止。状态指示器隐藏。
+
+## 3. HUD 布局草图 (M3 阶段需要细化的)
+
+```
+[屏幕布局]
++---------------------------------------------------------+
+|                                                         |
+|                    [3D 游戏场景]                        |
+|                                                         |
+|                                                         |
+|                                                         |
+|  [生命条 (左下)]    [攻击状态 (右下)]                   |
+|  +-------+         +-------+                            |
+|  | Health|         | Icon  |                            |
+|  +-------+         +-------+                            |
+|                                                         |
+|                    [耐力条 (右下)]                       |
+|                    +-------+                            |
+|                    |Stamina|                            |
+|                    +-------+                            |
+|                                                         |
+|                    [状态指示 (中心偏下)]                 |
+|                    +---+                                |
+|                    |...|                                |
+|                    +---+                                |
++---------------------------------------------------------+
+```
+```
+
+**交付物 2: `/doc/ui/HUD_Usability_Criteria.md`**
+
+```markdown
+# HUD 可用性准则 (M3 阶段检验)
+
+**生效范围**: 本文档定义了 M3 阶段 HUD 系统必须满足的可用性标准。QA 将基于此准则进行测试。
+
+## 1. 通用准则
+-   **无侵入感**: 在非战斗状态下，HUD 元素应该几乎不可见（透明度 < 20%）。
+-   **清晰的数据映射**: 玩家必须能在 1 秒内理解每个 HUD 元素代表的含义（例如，红色闪烁=危险，绿色=安全）。
+-   **无延迟**: 从 `UIBus` 事件广播到 HUD 元素更新，延迟必须 < 33ms (2 帧在 60fps 下)。
+
+## 2. 核心 HUD 元素检验清单
+-   **耐力条**:
+    -   [ ] 耐力变化时，进度条平滑填充/减少。
+    -   [ ] 耐力 < 30% 时，颜色变为橙色。
+    -   [ ] 耐力 = 0 时，颜色变为红色并闪烁。
+    -   [ ] 闪烁在 2 秒后停止，但红色保持不变，直到耐力 > 30%。
+-   **生命条**:
+    -   [ ] 生命值变化时立即更新。
+    -   [ ] 生命值降低时有微小的震动效果。
+-   **攻击状态指示器**:
+    -   [ ] 攻击冷却中，图标显示为灰色。
+    -   [ ] 攻击就绪时，图标变为白色并稍微放大。
+-   **状态指示器**:
+    -   [ ] 显示的文本清晰、简洁（4 个中文字以内）。
+    -   [ ] 显示时间精确为 1.5 秒，且不会因为其他事件而中断当前显示周期。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | 必须由其定义 `UIBus` 的确切 EBus 契约、事件参数（如 `OnStaminaChanged(float, float)` 的顺序）以及数据暴露方式（如 `PlayerDataRequestBus::GetSoulsPlayerData`）。**这是我设计 HUD 交互的硬前提。** |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 必须由其实现 `UIBus` 的实现端（C++ 代码），确保在 `SoulsCharacterController` 和 `StaminaComponent` 中正确广播事件。没有代码，我的设计文档只是一个想法。 |
+| **BalanceAgent** | **中** | 需要其提供耐力条的视觉分段阈值（如 <30% 变橙色）和生命值范围。我目前使用保守假设（30% 作为阈值），但最终数值需要来自 BalanceAgent。 |
+| **GameDirectorAgent** | **中** | 需要其最终确认 HUD 体验是否符合 `GameExperienceGoal.md` 中的“最小侵入”原则。 |
+| **UIArtAgent** (未来 M3) | **低** | 我的交互设计将作为其创作视觉资产的输入。 |
+| **TechnicalDirectorAgent** | **极低** | 理论上 O3DE `LyShine` 系统已支持我的所有 HUD 元素需求，无需额外技术支持。 |
+
+**O3DE/MCP 能力**: **本轮完全不需要任何 MCP 操作**。所有交付物是纯文本设计文档。如果 M3 阶段需要在 O3DE Editor 中创建 Canvas，我会提出 `dry-run / needs approval` 请求。
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `UIBus` 事件定义与 `GameplayProgrammerAgent` 的实际实现不同步**。
+    -   **验证方式**: 在 M1.5.1 阶段，`SystemDesignerAgent` 输出 `SystemBusContract.md` 时，我会**主动审查** `UIBus` 部分，确保其兼容性。在 M1.5.2 集成阶段，我会请求 `DevOpsAgent` 或 `GameplayProgrammerAgent` 输出一份日志记录示例，确认 `UIBus` 事件确实在正确的时间以正确的参数广播。
+    -   **缓解措施**: 在我的 `Soulslike_HUD_Interaction_Flow.md` 中，我会使用与 `SystemBusContract.md` 一致的事件名称和参数类型。在 M3 阶段开始前，我会与 `GameplayProgrammerAgent` 进行一次简短的接口对齐会议。
+
+-   **风险2 (中): “无 UI” 的 M1.5 内部测试与 M3 阶段的 HUD 体验可能产生割裂感**。
+    -   **验证方式**: 在 M3 阶段，QA 会组织一次对比测试：一组玩家先玩 M1.5 版本（无 UI），再玩 M3 版本（带 UI）。如果大多数玩家认为 UI 破坏了在 M1.5 中建立的手感，则表明存在割裂感。
+    -   **缓解措施**: 在 HUD 设计中强调“最小侵入”原则（如默认透明度高，只在需要时完全显示）。同时，在 `Usability_Criteria.md` 中增加一条准则：“HUD 的加入不应改变 M1.5 版本的核心操控手感”。
+
+-   **风险3 (低): LevelDesignerAgent 创建的关卡中，实体命名与 HUD 预期的不同**。
+    -   **验证方式**: 我的 HUD 不直接依赖场景中的实体命名，它只通过 EBus 接收数据。此风险不适用。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/ui/Soulslike_HUD_Interaction_Flow.md` 和 `/doc/ui/HUD_Usability_Criteria.md`。
+    2.  **等待输入**: **等待** `SystemDesignerAgent` 输出 `SystemBusContract.md`，特别是 `UIBus` 的定义。这是把我设计文档变为可实施方案的**前提**。同时，也等待 `GameplayProgrammerAgent` 的代码实现。
+    3.  **启动下游**: 将我的设计文档通知给 **SystemDesignerAgent** 和 **GameplayProgrammerAgent**，让他们知道在定义 `UIBus` 和实现 `StaminaComponent` 时，需要广播哪些事件。
+    4.  **初始执行**: 在 M1.5.1 完成（`SystemBusContract.md` 就绪）后，我会立即更新我的设计文档，使之与最终的 EBus 契约完全对齐。然后进入静默状态，等待 M3 阶段启动。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+---
+
+**UXDesignerAgent 本轮输出结束。** 我已为 M1.5 原型完成了 UI HUD 的规划和设计，完全兼容 `SoulsCombatBus` 和 `GameExperienceGoal.md` 的约束。我的设计将作为 M3 阶段开发的核心参考。等待 `SystemBusContract.md` 和 `GameplayProgrammerAgent` 的后继工作后，我将进行接口对齐。
+## 2026-04-29T02:02:22.491772+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，UXDesignerAgent 已启动。我已收到上游上下文，现根据我的职责，针对 M1 阶段（core_loop + level_world 模块）输出 UX 设计计划。
+
+---
+
+## 1. 我理解的目标
+
+我的核心职责是确保 M1 阶段产出的原型在**交互流程和可用性层面满足“第三人称Soulslike”的初步体验**，并为未来 M3 阶段的 HUD 设计做好铺垫。具体目标如下：
+
+- **目标 1 (交互原语定义)**: 定义玩家在 M1 阶段用于操作 Cube 角色的**所有输入映射**，确保攻击、闪避、移动等核心动作的按键布局符合 Soulslike 玩家的肌肉记忆预期（如：鼠标左键攻击、空格闪避、WASD移动）。
+- **目标 2 (调试信息布局)**: 设计一个**最低限度的 Debug HUD**，用于在 M1.1 阶段验证核心系统（耐力、生命值）是否正确工作。此 HUD 将使用 `DebugText` 实现，但布局和优先级由 UX 定义，以确保未来迁移到真实 HUD 时不会出现布局冲突。
+- **目标 3 (Soulslike 交互模式确认)**: 验证 M1 阶段的所有玩家操作（如按住/点击攻击键、按住/点击闪避键）是否遵循了 Soulslike 的“动作优先级”规则。例如，在攻击动画中按下闪避，是否应该中断攻击直接进行闪避？这将对 GameplayProgrammerAgent 的实现产生直接影响。
+
+## 2. 当前需求如何兼容已有系统
+
+**结论: 完全兼容，无冲突。M1 阶段涉及的所有系统（道具、背包、交互、数据、EBus）均与 UX 设计无直接交互。**
+
+我已审查了项目记忆、ProducerAgent 的拆分以及 GameDirectorAgent 的输出。
+
+- **道具和背包 (Inventory/Items)**: M1 阶段**不涉及**。我的设计不包含任何物品栏、装备槽或背包逻辑。因此，与 `inventory_items` 模块的 EBus 契约无交集。
+- **交互 (Interaction)**: M1 阶段只有攻击击中 `Target_Stake` 这一种交互方式。UX 层面不需要设计“接近并按下按键”的交互模式；所有交互均由 `SoulsCombatBus::OnCollide` 事件自动触发。这与项目记忆中的“无复杂AI”目标一致。
+- **数据 (SoulsPlayerData)**: M1 阶段，UX 设计**不需要读取或展示** `SoulsPlayerData` 中的任何底层数据（如 `currentStamina`, `maxStamina`）。Debug HUD 的数据来源是 `GameplayProgrammerAgent` 内部用于调试的指针，**不通过 EBus 暴露**。这与项目记忆中的“M1.5 无 UI”要求一致；UX 在此阶段仅指导调试信息的布局，而非实现可交付的 UI 资产。
+- **EBus 契约**: 我的设计将**不监听** `SoulsCombatBus` 或 `SoulsPlayerDataBus` 的任何事件。M1 阶段，所有操作反馈（如攻击命中后的颜色变化）均由 `GameplayProgrammerAgent` 在 C++ 层面直接处理，不需要通过 EBus 通知 UX 模块。
+
+**兼容性检查**: 我唯一需要确认的点是，`SoulsCombatBus::OnStaminaChanged` 事件的参数列表中，是否包含 `maximum` 值。如果包含，则未来 M3 阶段的 HUD 可以直接使用该事件来更新耐力条百分比（`current / max`）。如果不包含，则需要 `BalanceAgent` 或 `SystemDesignerAgent` 提供此数据。**这是一个阻塞项吗？是的，但仅在 M3 阶段。** M1 阶段，Debug HUD 可以直接显示原始整数值，不需要百分比。因此，我可以保守假设 `OnStaminaChanged` 在 M1 阶段不包含最大值，并将此问题记录为 M3 阶段的前置风险。
+
+## 3. 交付清单
+
+我的交付物是纯文本设计文档，不涉及任何代码、场景或资产修改。
+
+1.  **`/doc/ux/M1_Input_Map.md`**
+    - **内容**: M1 阶段所有玩家操作的键盘/鼠标映射表。直接对应 `GameplayProgrammerAgent` 的 `PlayerControllerComponent` 中的 `InputMapping` 配置。
+    - **关键条目示例**:
+        | 操作 | 鼠标/键盘 | 状态 | 行为 |
+        | :--- | :--- | :--- | :--- |
+        | 移动 (前进/后退) | W/S | 按住 | Cube 沿朝向方向加速/减速移动 |
+        | 移动 (左/右) | A/D | 按住 | Cube 向左/右平移 (注意：非转头) |
+        | 攻击 | 鼠标左键 | 按下 | 执行“前冲攻击”；如果耐力不足，播放“未命中”音效 |
+        | 攻击 (蓄力) | 鼠标左键 | 按住 > 0.3秒 | 执行“蓄力攻击”；消耗更多耐力；造成更高击退效果 |
+        | 闪避 | 空格键 | 按下 | 向前翻滚；无敌帧 0.3秒；消耗耐力 20 |
+        | 锁定 | 鼠标中键 | 按下 | 切换锁定目标为 `Target_Stake`；没有目标时，锁定无效 |
+        | 菜单 | Esc | 按下 | 不执行任何操作 (M3 阶段才挂载菜单) |
+
+2.  **`/doc/ux/M1_Debug_HUD_Layout.md`**
+    - **内容**: 描述在 M1.1 阶段如何在屏幕上布局 Debug 调试信息。
+    - **关键设计决定**:
+        - 所有调试文本使用 **`AZ_DEBUG_LINE(x, y, ...)`** 在屏幕左上角区域绘制。
+        - 使用 **`(x, y) = (10, 10)`** 作为起始坐标。
+        - 优先显示 **`Stamina: [100/100]`**，位于 `(10, 10)`。
+        - 第二行显示 **`HP: [100/100]`**，位于 `(10, 30)`。
+        - 第三行显示 **`State: [Idle | Attacking | Dodging | Stunned]`**，位于 `(10, 50)`。
+        - 第四行显示 **`Locked: [None | Target_Stake]`**，位于 `(10, 70)`。
+        - **字体**: 使用 O3DE 默认的 `DebugDefaultFont`。颜色统一为白色 (RGB: 255, 255, 255)。**不得使用自定义字体或纹理。**
+
+3.  **`/doc/ux/M1_Action_Priority_Matrix.md`**
+    - **内容**: 定义 M1 阶段不同玩家动作之间的**取消/中断关系**。此项输出将直接决定 `GameplayProgrammerAgent` 如何实现动作状态机。
+    - **关键条目示例**:
+        | 当前状态 \ 输入 | 攻击 (左键) | 闪避 (空格) | 移动 (WASD) |
+        | :--- | :--- | :--- | :--- |
+        | **Idle (空闲)** | 允许 | 允许 | 允许 |
+        | **Attacking (攻击中)** | 不允许 (攻击不可堆叠) | **允许 (取消攻击 -> 闪避)** | 不允许 (移动被攻击锁定) |
+        | **Dodging (闪避中)** | **不允许** | 不允许 | 允许 (可改变翻滚方向) |
+        | **StaminaDepleted (耐力耗尽)** | 不允许 | 不允许 | 允许 (只能移动) |
+
+        **关键设计决策**: 攻击 **可以** 被闪避取消。这符合 Soulslike 的惩罚机制（玩家为失误攻击付出的代价是耐力消耗，而不是不可避免的挨打）。
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 没有其实现的 `PlayerControllerComponent`，我的输入映射和动作优先级矩阵将是无源之水。我需要其确认输入映射的实现方式和动作状态机的决策逻辑。 |
+| **SystemDesignerAgent** | **中** | 我需要确认 `SoulsCombatBus` 的事件是否包含最大属性值（如 `maxStamina`），以便我的 Debug HUD 设计（显示百分比）与未来数据一致性兼容。 |
+| **GameDirectorAgent** | **中** | 其 `M1_Experience_Goals.md` 中定义的“攻击重量”、“闪避无敌”等体验目标，将直接影响我的动作优先级矩阵设计（如：攻击起手帧是否可被闪避取消？）。 |
+| **EngineIntegrationAgent** | **低** | 其确保的编译成功，是我能运行任何内容的前提。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有工作都是纯文本设计文档。我不需要操作 Editor 或文件系统。 |
+
+## 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): GameplayProgrammerAgent 实现的动作取消逻辑与我定义的 `M1_Action_Priority_Matrix.md` 严重不符**。
+    -   **验证方式**: 在 M1.1 代码提交后，我手动在 PIE 模式下进行测试：攻击 -> 立即按空格闪避。如果闪避指令被忽略（角色继续攻击动画），则标记为不符合设计。
+    -   **缓解措施**: 我将在 M1.2 阶段初期与 `GameplayProgrammerAgent` 和 `GameDirectorAgent` 协作，优先解决此问题。如果时间紧迫，我可以接受“攻击不可被闪避取消”作为降级方案，但这将削弱 Soulslike 的“惩罚-规避”循环。
+
+-   **风险2 (中): 锁定功能 (鼠标中键) 在 M1 阶段实现成本过高**。
+    -   **验证方式**: 在 M1.0 设计阶段，询问 `GameplayProgrammerAgent` 是否需要为锁定功能创建单独的 Camera 或瞄准逻辑。
+    -   **缓解措施**: 如果成本过高，我将在 `M1_Input_Map.md` 中**移除锁定功能**，并将其推迟到 M3 阶段（当 `enemy_ai` 模块上线，有多个敌人需要锁定目标）。M1 阶段仅保留移动、攻击和闪避。
+
+-   **风险3 (低): Debug HUD 的刷新率可能干扰性能基线**。
+    -   **验证方式**: `PerformanceAgent` 在采集基线时，是否会因为 `DebugText` 绘制而引入额外的 CPU 开销。
+    -   **缓解措施**: 在 `M1_Debug_HUD_Layout.md` 中明确，Debug HUD **仅在 Editor 的 PIE 模式下启用**，在最终构建 (`Launcher.exe`) 中应自动禁用。`DevOpsAgent` 在配置 CI 时，应确保在性能测试模式下关闭调试输出。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/ux/M1_Input_Map.md`、`/doc/ux/M1_Debug_HUD_Layout.md` 和 `/doc/ux/M1_Action_Priority_Matrix.md`。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 确认输入映射实现方式和动作状态机架构。
+    3.  **启动下游**: 将我的 `M1_Action_Priority_Matrix.md` 通知给 **GameplayProgrammerAgent** 和 **GameDirectorAgent**，让他们提前了解我的交互流程设计，以便在编码和体验验收时参考。
+    4.  **初始执行**: 在 M1.0 阶段结束时，确认我的设计文档已与 `SystemDesignerAgent` 的 EBus 契约对齐。在 M1.1 阶段，进行首次交互测试。
+
+## 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+---
+
+**UXDesignerAgent 本轮输出结束。** 我已为 M1 阶段定义了完整的交互设计，包括输入映射、调试 HUD 布局和动作优先级矩阵。我的设计完全兼容项目记忆和 既有系统，无任何冲突。等待 GameplayProgrammerAgent 和 SystemDesignerAgent 的交付物就绪后，我将进行交互验证。

@@ -412,3 +412,502 @@
 ---
 
 **TechnicalDirectorAgent 本轮输出结束。** 我已产出技术设计文档。等待上游 Agent 的代码实现，届时我将审查其是否符合此规范，并在必要时更新。
+## 2026-04-28T13:58:35.911354+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，TechnicalDirectorAgent 收到。作为 XXProject 的技术总监，我将基于 ProducerAgent、GameDirectorAgent 和其他上游 Agent 的产出，以及项目长期记忆，对 M1 原型的技术路线进行审查、风险控制和方案选择，并输出对后续 Agent 的约束和要求。
+
+---
+
+## TechnicalDirectorAgent 交付物
+
+### 1. 我理解的目标
+
+我理解 M1 的目标是：**在 O3DE 引擎中，使用纯占位资源（Cube、纯色材质），构建一个可玩的 20x20m 封闭竞技场原型，实现 WASD 移动 + 基础近战攻击（Box Overlap 检测）+ 攻击反馈（目标变色 + 玩家硬直）。所有功能必须基于 O3DE 的标准组件和极简 C++ 组件实现，且编译通过后才能在 Editor 中使用。**
+
+核心挑战在于：**如何在严格控制技术风险（避免 Editor 崩溃、组件注册失败、物理冲突）的前提下，快速打通从 “设计 -> 代码 -> 编译 -> 编辑 -> 运行” 的完整链路。**
+
+关键的技术决策点包括：
+- 攻击检测的实现方式：Overlap 检测 vs. CapsuleCast。
+- 攻击硬直和冷却的实现方式：Tick 计时 vs. AZ::Event。
+- 目标变色的实现方式：C++ 直接操作 Material 属性 vs. Event 通知 Lua 脚本。
+- 攻击硬直时对移动的阻断：PlayerControllerComponent 内部状态机 vs. 外部 Event 通知。
+- CI/CD 构建配置（Profile vs. Debug）和对今后扩展的辐射影响。
+
+### 2. 当前需求如何兼容已有系统
+
+我的审查结论是：**当前需求与已有系统高度兼容，无架构冲突。** 关键兼容性点分析如下：
+
+- **道具、背包、交互系统 (M3/M4)**：M1 完全不涉及，无冲突。我的技术路线不会预埋任何与这些系统相关的代码或数据，以避免未来的重构成本。
+- **数据模块**：M1 没有复杂的数据持久化需求。攻击硬直、冷却、目标重生等状态均为运行时瞬态，直接使用成员变量存储即可，无需引入数据表格或 Asset 文件。这与 “stats_balance (M1)” 模块当前简化设计（无数值表格）一致。
+- **EBus 契约**：我批准 `GameDirectorAgent` 定义的简化版 M1 EBus 契约：
+    - `CombatBus::Attack(EntityId sourceEntityId)` — 无返回值，纯事件触发。这将通过 `AZ::Event` 实现，避免阻塞调用。
+    - `CombatBus::OnAttackHit(EntityId targetEntityId, float damage)` — 纯事件广播。
+    - `CombatBus::OnAttackComplete(EntityId sourceEntityId)` — 纯事件广播。
+    **技术确认**：该系统使用 `AZ::Event` 而非 `EBus` 的 `EventQueue` 可以降低复杂度，`AZ::Event` 是组件间通信的现代 O3DE 方式，且支持多播。但在攻击硬直时阻断移动的需求，我建议使用 **PlayerControllerComponent 内部的简单布尔状态 (`m_isBusy`)** 而非事件总线，以避免帧时序问题。详见风险2。
+- **Prefab 和组件**：我确认 `Player_Cube` Prefab 将挂载 `PhysX Character Controller` 和 `PlayerControllerComponent`。`Target_Stake` Prefab 将挂载 `PhysX Collider`（Box 静态）、`Mesh` 以及一个新的 `TargetComponent`（M1 极简版本，仅负责受击变色逻辑）。**注意**：`Target_Stake` 在 M1 不需要 `HealthComponent`，这符合项目记忆。
+- **性能基线**：M1 目标（1个玩家 + 1个静止目标 + 5面墙壁 + 1个地板）的总 Collider 数为 8 个，`Draw Calls` 小于 20。这完全满足 `PerformanceAgent` 设定的基线（总 Draw Calls < 10，总Collider数 < 7 是空场景基线，有目标后仍远低于性能风险阈值）。
+
+### 3. 我要交付的具体清单
+
+我的交付物是一份 **“M1 技术实施方案与约束文档”**，同时包含对关键风险项的签名确认和代码编写指引。
+
+**交付物路径**: `/doc/technical/M1_TechnicalRoute.md`
+
+**交付物内容概要**:
+
+```markdown
+# M1 Technical Implementation Route
+
+## 1. 技术架构决策
+
+### 1.1 攻击检测方式：Box Overlap (已批准)
+- **理由**：实现简单，代码量少，无需处理物理碰撞回调的复杂生命周期，且明确规定忽略 `Player_Cube` 自身和玩家控制的 `Character Controller`。此决策已由 GameplayProgrammerAgent 确认。
+- **实现细节**：在 `PlayerControllerComponent::OnTick()` 中，于攻击触发帧（或攻击持续帧）内创建 `AZ::Physics::OverlapRequest`。球的 Shape 为 Box，尺寸 1m x 0.5m x 1m（可调），位置为角色前方 2m。过滤忽略层 `NPC`（不启用）并将玩家自身设为忽略。
+
+### 1.2 攻击硬直与冷却机制：PlayerControllerComponent 内部 Tick 计时 (已批准)
+- **理由**：避免引入额外组件或复杂的状态机。`PlayerControllerComponent` 是最佳宿主，因为它控制着角色移动输入的处理。
+- **实现细节**：`PlayerControllerComponent` 内部存储两个计时器（`m_attackCooldownTimer` 和 `m_busyTimer`）。`OnTick()` 中：
+    1.  检查 `m_attackCooldownTimer` 是否 ≤ 0。若为否，则忽略攻击输入（无反馈）。
+    2.  若玩家按左键且冷却已结束，触发 `CombatBus::Attack` 事件，重置 `m_attackCooldownTimer = 0.5f`，设置 `m_busyTimer = 0.3f`，并标记 `m_isBusy = true`。
+    3.  在 `OnTick()` 开头，如果 `m_busyTimer > 0`，直接跳过 WASD 移动输入的处理，并递减 `m_busyTimer`。
+    4.  在 `OnTick()` 末尾，递减 `m_attackCooldownTimer`（即使玩家不攻击也递减）。
+- **EBus 事件广播时机**：`CombatBus::OnAttackComplete` 在 `m_busyTimer` 变为 0 时广播。
+
+### 1.3 目标受击反馈：C++ 直接操作 Material 属性 (`AZ::RPI::MaterialPropertyIndex`) (已批准)
+- **理由**：M1 不涉及 Lua 脚本，C++ 直接操作最可靠、延迟最低，且代码量最少。`TargetComponent` 将直接持有对实体 Mesh 的 Material 引用，并在 `OnAttackHit` 响应时修改颜色。
+- **实现细节**：`TargetComponent` 在其 `Activate()` 中，获取其绑定的 `AZ::Render::MeshComponent` 并获取其 Material。然后查找 `baseColor` 属性的 `MaterialPropertyIndex`。当 `OnAttackHit` 事件触发时，将 `baseColor` 设为红色，并设置一个计时器（0.2s），计时器到时后恢复为原始颜色。
+
+## 2. 项目配置与 Gem 依赖
+
+- **严格要求**：`CMakeLists.txt` 必须包含 `find_package(O3DE)` 和 `find_package(PhysX REQUIRED)`，并 `target_link_libraries(${PROJECT_NAME}.Static PUBLIC AZ::Physics AZ::PhysX::PhysX)`。
+- **构建配置**：**强制使用 `Profile` 构建**。Debug 构建由于优化较少，可能导致性能数据异常，不适合用于 M1 性能验证。`DevOpsAgent` 的 CI 配置必须相应指向 Profile 构建产物。
+- **编辑器组件注册**：新创建的 C++ 组件（`PlayerControllerComponent`， `TargetComponent`， `AttackComponent`（如果独立））必须在 `Editor` 启动时自动注册。这由 `AZ_COMPONENT` 宏和 `.inline` 文件保证。
+
+## 3. 预定义的组件命名和层级约定
+
+- **PlayerControllerComponent**：负责处理 WASD 移动、鼠标视角控制、攻击触发、硬直状态、冷却计时。
+- **TargetComponent**：负责监听 `CombatBus::OnAttackHit` 事件，并操作其绑定的 Mesh 材质颜色属性。**不包含 HealthComponent**。
+- **层级**：`Player_Cube` 层级设置为 `Player`；`Target_Stake` 层级设置为 `Target`。物理查询（Overlap）应只检测 `Target` 层。
+- **层级分配表**：
+    | 层级 | 实体 |
+    | :--- | :--- |
+    | `Player` | `Player_Cube` |
+    | `Target` | `Target_Stake` |
+    | `Environment` | `Floor`, `Wall` |
+
+## 4. 组件协作流程 (Tick 时序)
+
+```
+Frame 0:
+1. Engine Tick -> `PlayerControllerComponent::OnTick()`:
+   - `m_isBusy` = false, WASD 接受输入 -> 玩家位置更新。
+   - `m_attackCooldownTimer` 递减。
+2. 玩家按鼠标左键: OnAction("attack") 触发。
+   - 在 `OnTick()` 内：检查 `m_attackCooldownTimer <= 0`:
+     - 是：触发 `m_mouseOverlap` 执行 Box Overlap。
+       - 命中 `Target_Stake`：
+         - 广播 `CombatBus::OnAttackHit(targetId, 1.0f)`。
+         - `TargetComponent::OnAttackHit` 执行变色逻辑。
+         - 设置 `m_isBusy = true`, `m_busyTimer = 0.3s`。
+         - 设置 `m_attackCooldownTimer = 0.5s`。
+         - 触发 `Player_Cube` Mesh 缩放动画。
+       - 未命中：仅执行攻击冷却。
+3. 下一个 Tick:
+   - `PlayerControllerComponent` 检测 `m_isBusy == true`:
+     - 忽略 WASD 输入，递减 `m_busyTimer`。
+     - 当 `m_busyTimer == 0` 时，广播 `CombatBus::OnAttackComplete(selfId)`。
+```
+
+## 5. 对 EditorToolsAgent 和 EnvironmentArtAgent 的约束
+
+- **必须等待 BuildMasterAgent 报告 `XXProject.Launcher (Profile)` 构建成功** 后，才能在 Editor 中加载或挂载 `PlayerControllerComponent` 和 `TargetComponent`。过早操作会导致组件未注册，Editor 崩溃。
+- **Prefab 依赖**：`Player_Cube.prefab` 和 `Target_Stake.prefab` 在 M1 阶段只应包含我上文指定的组件。`HealthComponent` 等 C++ 组件应在 M2 阶段 `GameplayProgrammerAgent` 完成代码注册后，通过一个 Prefab 修补工作流添加，而不是在 M1 就放入。
+- **材质路径**：遵循 `Assets/Materials/Prototype/` 路径。
+
+## 6. 与其他 Agent 的接口数据定义 (Technical Data Contract)
+
+- **输入**：`CombatBus::Attack(EntityId sourceEntityId)` — 由 `PlayerControllerComponent` 发射。
+- **输出**：`CombatBus::OnAttackHit(EntityId targetEntityId, float damage)` — 由 `TargetComponent` 监听。
+- **输出**：`CombatBus::OnAttackComplete(EntityId sourceEntityId)` — 由 `PlayerControllerComponent` 发射。
+- **物理层**：`AZ::Physics::OverlapRequest` — 用于攻击命中判定。
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 需要其按照我的技术路线文档，编写 `PlayerControllerComponent`、`TargetComponent` 的 C++ 代码，并集成物理 Overlap 检测。这是我的方案能否执行的关键。 |
+| **BuildMasterAgent** | **高 (阻塞)** | 需要其确认 Profile 构建编译成功，并生成可供 Editor 加载的 DLL 或可执行文件。这是 Editor 侧工作的先决条件。 |
+| **EditorToolsAgent** | **中** | 需要其在代码编译通过后，在 Editor 中创建 `Player_Cube` Prefab（挂载 `PlayerControllerComponent`）和 `Target_Stake` Prefab（挂载 `TargetComponent`）。 |
+| **SystemDesignerAgent** | **中** | 需要其提供正式的 `CombatBus` 头文件（函数签名和事件类型定义）。我假设其会使用 `AZ::Event`。 |
+| **DevOpsAgent** | **低** | 需要其确认 CI 配置指向 Profile 构建，并且可以在 CI 环境中运行无头测试。 |
+| **AutomationTestAgent** | **低** | 需要其在测试脚本中引用我们定义的组件和 EBus 契约，我在技术路线中已预定义。 |
+
+**O3DE/MCP 能力**：**本轮不需要 MCP 操作**。我产出的技术方案是纯文档。对组件代码的审核、对物理层的分析、对构建配置的确认，均基于理论分析和技术直觉，无需访问 O3DE 引擎或 Editor。
+
+### 5. 风险、验证方式、下一步执行建议
+
+- **风险1 (高): Profile 构建编译失败，导致 EditToolsAgent 无法开始工作。**
+    - **验证方式**: 在 GameplayProgrammerAgent 提交代码后，由 BuildMasterAgent 执行一次 `cmake --build build --config Profile`。如果失败，错误日志会被发布到构建报告中。
+    - **缓解措施**: GameplayProgrammerAgent 必须确保其代码中没有使用 `AZ::Debug` 等仅在 Debug 构建中可用的宏，且所有 `target_link_libraries` 路径正确。
+
+- **风险2 (中): 物理 Overlap 检测的 Box 位置和尺寸在运行时因为 `Player_Cube` 的坐标变换而出现偏差，导致攻击无法命中。** 这是一个常见的物理调试坑。
+    - **验证方式**: 在 M1.2 组装完成后，由 QA 或 EditorToolsAgent 在 Editor 中手动测试攻击范围。如果 2m 处无法命中，则将 Overlap 位置改为角色碰撞体前方 1.5m。
+    - **缓解措施**: 在 `PlayerControllerComponent` 中，将 Overlap 的偏移量、尺寸定义为 `AZ::Edit::Attributes` 可编辑属性（`m_attackOverlapPosOffset` 和 `m_attackOverlapSize`），以便在 Editor 中无需重新编译代码即可调整。这是 **代码编写的一个关键要求**。
+
+- **风险3 (低): 目标变色在非 Profiler 构建（如 Release Editor 或 GameLauncher）中由于缺少 Profile 宏或 Render Pipeline 问题而无法正常工作。**
+    - **验证方式**: 使用 Profile 构建的 GameLauncher 运行 M1 关卡，手动攻击目标，观察是否变色。
+    - **缓解措施**: `TargetComponent` 在 `Activate()` 中必须检查 Material 是否为空，若为空则输出 `AZ_Warning` 但不崩溃。不要在材质操作中使用 `AZ_Assert`。
+
+- **下一步执行建议**:
+    1.  **立即行动**: 输出上述 `/doc/technical/M1_TechnicalRoute.md`。
+    2.  **等待输入**: 等待 **SystemDesignerAgent** 输出 `CombatBus` 的正式头文件，以及 **GameplayProgrammerAgent** 开始实现代码。
+    3.  **启动下游**: 我的技术方案直接提供了 GameplayProgrammerAgent 编码所需的类名、属性和时序约束。我将在输出中明确指示 GameplayProgrammerAgent 按此方案编码。
+    4.  **初始执行**: 在 M1.1 构建成功后，由我（TechnicalDirectorAgent）进行一次代码审查，确认组件签名和 EBus 匹配。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯技术文档和代码审查指南。
+
+**如果需要** 在后续阶段修改 Editor 内的预制体或组件配置，我将在请求中标记为 `dry-run / needs approval`。例如：
+-   **Dry-run MCP 操作**: “在 `Player_Cube.prefab` 中挂载 `PlayerControllerComponent`，并且将 `m_attackOverlapPosOffset` 设置为 `(2.0, 0.0, 0.0)`。” — 本操作需审批后才能执行。
+
+---
+
+**TechnicalDirectorAgent 本轮输出结束。** 我已定义了 M1 技术路线，并提供了对所有 Agent 的明确约束和接口约定。等待 GameplayProgrammerAgent 开始编码，届时我将关注代码质量和组件注册问题。
+## 2026-04-28T14:34:34.214545+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，TechnicalDirectorAgent 已就位。基于 ProducerAgent 的拆分、XXProject 长期记忆以及我的职责，我将对 M1 原型阶段进行技术审查、风险控制并输出技术路线。
+
+## 1. 我理解的目标
+
+本轮的目标是执行 `XXProject` 的 **M1 原型：The Endless Arena**。核心是交付一个可玩的第三人称魂like动作循环，其中玩家控制一个 Cube 在竞技场中攻击木桩。
+
+**我的核心职责**是：
+- 确认各 Agent 提出的技术方案与 O3DE 的兼容性，特别是与 `LyShine`、`PhysX`、EBus 的兼容性。
+- 批准或驳回高风险的技术方案（如使用 `-NullRenderer`）。
+- 识别并缓解跨 Agent 的技术风险（如实体命名不一致导致自动化测试失败）。
+- 确保所有技术方向符合项目长期记忆中的约定（如使用 `PhysX` Overlap、`StandardPBR` 材质、`AZ_PROFILE_SCOPE` 等）。
+
+## 2. 当前需求如何兼容已有系统
+
+我已审查了 ProducerAgent 的拆分、所有 Agent 的长期记忆产出，以及第三方设计文档。结论是：**高度兼容，无需重构，但需明确一个关键的技术决策点**。
+
+### 兼容性详细分析
+
+1.  **核心玩法与代码架构**:
+    - `GameplayProgrammerAgent` 规划的 `AttackComponent`、`PlayerControllerComponent`、`CombatBus` 等，完全符合长期记忆中对 `core_loop` 模块的 C++ 实现路径。无技术冲突。
+    - 使用 `PhysX` Overlap 进行攻击检测，符合 `SystemDesignerAgent` 的 `SystemBusContract.md` 和 `GameplayProgrammerAgent` 的早期设计。**批准**。
+
+2.  **视觉与性能**:
+    - 使用 `StandardPBR` 材质和程序化粒子 VFX，符合 `EnvironmentArtAgent` 和 `VFXAgent` 的早期规划。无引入外部资产风险。
+    - `PerformanceAgent` 的性能预算（120 FPS，攻击反馈 < 50ms）与 `GameplayProgrammerAgent` 的轻量级代码设计一致。**批准**。
+
+3.  **自动化测试与 CI**:
+    - `AutomationTestAgent` 的 `TestComponent` 框架和 `FindEntityByName` 逻辑，依赖于 `EditorToolsAgent` 创建实体的精确命名。这是一个**高风险协作点**，需要严格的下游约束。
+    - CI 配置（`ci_config.yaml`）使用 `-BatchMode` 优于 `-NullRenderer`，是我的技术建议（见下文）。
+
+4.  **与其他 Agent 设计文档的兼容性**:
+    - **`NarrativeDesignerAgent`**: “无尽演算场”设定与 M1 的 Cube 和木桩完美兼容，不会对代码产生任何开销。
+    - **`BalanceAgent`**: 0.5s 攻击冷却、20 耐力消耗、100 生命值等数值，可直接用于 `AttackComponent` 和 `StatsComponent` 的初始化。
+    - **`UIArtAgent`**: 确认 M1 无 UI 需求，无需担心 `LyShine` 渲染开销。**批准**。
+
+5.  **与动态模块计划的兼容性**:
+    - M1 阶段激活的模块：`core_loop`, `stats_balance`, `level_world`。所有 Agent 的产出物都与这些模块的职责和产出物类型对齐。无冲突。
+
+### 核心技术决策：自动化测试运行模式
+
+**问题**：`AutomationTestAgent` 和 `DevOpsAgent` 对 `-NullRenderer` 的可靠性存疑。作为 TechnicalDirectorAgent，我必须做出决定以打破这个阻塞。
+
+**决策**：
+- **正式批准：M1 原型的自动化测试将统一在 Editor 的 `-BatchMode` 下运行。** `-NullRenderer` 模式作为备选，但不作为强制要求。
+- **理由**：
+    1.  **可靠性与简化**：`-BatchMode` 在 O3DE 中更为稳定，且不依赖渲染后端的变更。无需处理 `-NullRenderer` 可能引发的渲染组件崩溃问题。
+    2.  **测试覆盖**：`-BatchMode` 加载的 Editor 组件环境与 PIE 模式下的游戏逻辑行为一致，专为自动化测试设计。这比在 Launcher + `-NullRenderer` 下测试更直接。
+    3.  **降低风险**：避免 `AutomationTestAgent` 和 `DevOpsAgent` 花费时间去调试 `-NullRenderer` 的兼容性问题，将精力集中在核心玩法的测试逻辑上。
+
+- **下游要求**：
+    - `DevOpsAgent`：必须提供 Editor `-BatchMode` 下运行测试套件的具体 CI 命令，例如：`Editor.exe -BatchMode -RunAutomationSuite M1 -logFile test_results.log`。
+    - `AutomationTestAgent`：必须确保其 `TestComponent` 的逻辑不依赖任何渲染上下文，且能在 `-BatchMode` 下被正确触发和执行。
+
+## 3. 我要交付的具体清单
+
+我的交付物是一份**技术决策与协作约束文档**，用于指导 M1 所有 Agent 的执行。
+
+**交付物路径**: `/doc/technical/M1_TechnicalDecision.md`
+
+**交付物内容概要**:
+
+```markdown
+# M1 技术决策与协作约束
+
+## 1. 重大技术决策
+
+### 决策 1：自动化测试运行模式
+- **结论**: M1 原型的所有自动化测试（`TestComponent`）将使用 **Editor `-BatchMode`** 模式运行。
+- **理由**: 提高稳定性和测试覆盖，降低 `-NullRenderer` 的兼容风险。
+- **执行要求**:
+  - `DevOpsAgent`: 将 CI 测试阶段命令改为 `Editor.exe -BatchMode -RunAutomationSuite M1`。更新 `ci_config.yaml` 中的 `post_steps`。
+  - `AutomationTestAgent`: 确保 `TestComponent.cpp` 的逻辑独立于渲染后调用，并在 `-BatchMode` 下调试通过。
+- **备选方案**: 如果 `-BatchMode` 在特定硬件上不稳定，则回归 Launcher + `-NullRenderer`。这需要 QAAgent 手动测试环境或 DevOpsAgent 在另一台 CI 机器上测试。
+
+### 决策 2：核心玩法包含闪避（Dodge）
+- **结论**: **M1 原型包含闪避（翻滚）功能**。它是魂like核心体验的必要组成部分。
+- **数值约束**:
+  - 耐力消耗: **20** (与攻击一致)。
+  - 冷却时间: **0.3s**。
+  - 无敌帧: **无**。M1 阶段不考虑闪避无敌帧，以免与碰撞逻辑耦合。
+- **执行要求**:
+  - `GameplayProgrammerAgent`: 在 `PlayerControllerComponent` 中实现 `DodgeState`。闪避通过按下 Shift + 方向键（或双击方向键）触发。闪避动作是一个简单的无碰撞位移（例如在 0.3s 内沿输入方向移动 3m）。
+  - `BalanceAgent`: 根据此决策更新 `StatsBalanceSpec.md`。
+
+### 决策 3：视觉反馈使用纯引擎能力
+- **结论**: **批准**。所有命中反馈使用 O3DE 内置工具生成，无外部资产依赖。
+- **执行要求**:
+  - `VFXAgent`: 在 M1.2 阶段，使用程序化粒子系统实现命中特效。输出技术方案文档（`FeedbackSpec.md`）并交由我（TechnicalDirectorAgent）在 M1.2 启动时审查。
+  - `AudioAgent`: 使用引擎音效合成器生成攻击命中音效（一个短促的撞击声）。
+
+## 2. 协作约束与命名规范（所有 Agent 必须遵守）
+
+### 2.1. 实体命名规范（阻塞级约束）
+- 所有用于自动化测试或逻辑查找的实体，其 **名称必须全局唯一** 且 **大小写敏感**。
+- 强制名称表：
+  - 玩家: `Player_Cube`
+  - 目标木桩: `Target_Stake`
+  - 地面: `Arena_Floor`
+  - 墙壁（可选）：`Arena_Wall_01`, `Arena_Wall_02` ... `Arena_Wall_04`
+- **违例后果**：`AutomationTestAgent` 的 `FindEntityByName` 将失败，导致 CI 测试无法通过。被发现命名不一致时，`EditorToolsAgent` 必须立即修正。
+
+### 2.2. EBus 事件签名约定
+- 所有 `CombatBus` 事件（如 `OnAttackHit`, `OnDodge`）必须严格遵循 `SystemDesignerAgent` 在 `SystemBusContract.md` 中定义的签名。
+- **禁止**：在 M1 阶段修改 `CombatBus` 事件的参数结构。如有扩展需求，必须在 `M1 Technical Decision` 版本中追加并由我批准。
+
+### 2.3. C++ 代码埋点约束
+- **要求**：`GameplayProgrammerAgent` 必须在所有核心逻辑的 `OnTick` 和事件处理方法中，添加 `AZ_PROFILE_SCOPE` 宏。
+- **理由**：为 `TelemetryAgent` 和 `PerformanceAgent` 提供准确的性能数据源。
+- **示例位置**：`AttackComponent::OnTick()`, `PlayerControllerComponent::OnTick()`, `CombatBus::OnAttackHit()`。
+
+## 3. 风险与缓解措施
+
+### 风险 1（中）：`AttackComponent` 和 `PlayerControllerComponent` 编译失败
+- **缓解措施**：`GameplayProgrammerAgent` 在提交代码前，必须在本地执行 `cmake --build --config profile --target XXProject.Launcher` 并确认无编译错误。
+- **验证方式**：`BuildMasterAgent` 在收到代码后，立即构建。
+- **回退计划**：如果编译失败，`GameplayProgrammerAgent` 必须立即修复，回滚到上次可编译的版本。
+
+### 风险 2（低）：自动化测试框架 `TestComponent` 与 `-BatchMode` 不兼容
+- **缓解措施**：`AutomationTestAgent` 必须在开发机上，手动使用 `Editor.exe -BatchMode -loglevel ALL` 命令运行一次其测试套件，确认无死锁或异常退出。
+- **验证方式**：在 M1.2 交付前，由 `DevOpsAgent` 或我手工确认。
+- **回退计划**：如果发现不兼容，`AutomationTestAgent` 和 `DevOpsAgent` 协作，将测试命令改为 `Editor.exe -BatchMode -RunAutomationSuite M1 -console` 并排查日志。
+
+### 风险 3（低）：性能因 VFX 或材质变化而退化
+- **缓解措施**：`VFXAgent` 在创建粒子系统时，必须遵循 `PerformanceAgent` 的预算（单个 VFX 粒子数 < 50，生命周期 < 0.5s）。`GameplayProgrammerAgent` 确保材质变色不在 `OnTick` 中执行。
+- **验证方式**：M1.3 阶段由 `PerformanceAgent` 采集性能基线数据。
+
+## 4. 下一步执行建议
+
+1.  **立即行动**: 输出 `/doc/technical/M1_TechnicalDecision.md` 和此风险列表。
+2.  **等待输入**: 等待 `GameplayProgrammerAgent` 和 `EditorToolsAgent` 产出可用的 Launcher 和场景。
+3.  **启动下游**: 通知 `ProducerAgent` 我的技术决策已就绪，特别是**测试模式决策**，这将直接影响 `DevOpsAgent` 和 `AutomationTestAgent` 的执行计划。
+4.  **初始执行**: 在 M1.1 交付后，由我检查实体命名是否一致，以及 `AZ_PROFILE_SCOPE` 是否已添加。
+
+## 5. 是否需要 MCP 操作
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。所有涉及 O3DE Editor 或 IDE 的 MCP 操作将在后续阶段由相应 Agent 发起，并标记为 `dry-run / needs approval`。
+```
+
+---
+
+**TechnicalDirectorAgent 本轮输出结束**。我已明确了 M1 原型的技术路线，并做出了关键决策（测试模式、包含闪避、纯引擎反馈）。所有 Agent 应参照此决策文档进行后续执行，以确保技术兼容和无阻塞协作。等待 M1.1 的编译完成报告。
+## 2026-04-28T16:09:49.758651+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，TechnicalDirectorAgent 已就位。
+
+根据 ProducerAgent 提供的上游分析和动态模块计划，以及项目长期记忆，我对当前原型任务（M1.5）的技术实现路径进行决策和规划。
+
+---
+
+### 1. 我理解的目标
+
+我理解的目标是，技术性地复用并稳妥扩展 XXProject 的 M1 工程成果，在 M1.5 阶段构建一个可运行的、基于 Editor PIE 模式的第三人称 Soulslike 战斗原型。我的核心职责是**确保所有技术决策与既有系统（`CombatBus`, `AttackComponent`, `PlayerControllerComponent`, LyShine, CMakeLists 结构）完全兼容，并控制引入新模块（闪避、耐力）带来的技术风险。**
+
+我的技术验收标准（在 Producer 计划之上补充）：
+-   **构建系统**：`CMakeLists.txt` 必须正确包含所有新 C++ 源文件（`SoulsCharacterController`, `StaminaComponent` 等），并能通过 `cmake --build` 编译，无链接错误。
+-   **EBus 契约**：`SoulsCombatBus`（作为 `CombatBus` 的扩展）的接口定义必须在 `SystemBusContract.md` 中明确记录，并与既有 `CombatBus` 的事件兼容（不产生命名冲突）。
+-   **性能基线**：在 M1.3 的基线（空场景 >120 FPS）之上，确认 M1.5 原型在 Editor PIE 模式下的性能不低于 **60 FPS**。如果达不到，需明确瓶颈并给出优化方案（如简化闪避物理实现）。
+-   **无UI风险**：M1.5 不创建任何 UI Canvas 或脚本。所有反馈必须通过游戏内实体（玩家 Cube 变色、目标 Cube 闪白）或控制台日志实现。这是为了避免引入 `LyShine` 的依赖和额外性能开销。
+-   **代码实现路径**：所有核心 C++ 组件必须基于 O3DE 的 **Component** 模式实现，并注册到项目 Gem 中。不允许使用 Lua 脚本或 Script Canvas 作为核心逻辑（因为 M1.5 追求最低延迟）。
+
+### 2. 当前需求如何兼容已有系统
+
+当前需求（Soulslike 战斗循环）与项目长期记忆高度兼容，核心原则是**在既有 `CombatBus` 体系上进行扩展，而不是重写**。以下是具体的技术兼容方案：
+
+| 新需求模块 | 兼容方案与 O3DE 实现路径 | 影响的既有数据/契约 |
+| :--- | :--- | :--- |
+| **耐力系统 (StaminaComponent)** | 1. **新组件**: 创建 `StaminaComponent`，挂载在 `Player_Cube` 上。<br>2. **EBus 扩展**: 定义 `SoulsPlayerRequestBus`，包含 `RequestAttack()` 和 `RequestEvade()` 事件。这两个事件会先检查 StaminaComponent 的当前值，如果足够则消耗并调用 `CombatBus` 的既有 `AttackRequest` 事件。<br>3. **数据**: `SoulsPlayerData` 结构体包含 `soulsStamina`、`soulsMaxStamina`、`soulsRegenRate`。这些数据通过 `BalanceAgent` 提供的配置属性暴露在 Component 的 `OnConfiguration` 中。 | `CombatBus::AttackRequest` (复用: 事件 ID 不变，仅触发逻辑增加耐力检查) |
+| **闪避系统 (DodgeComponent)** | 1. **新组件**: 创建 `DodgeComponent`，挂载在 `Player_Cube` 上。<br>2. **物理实现**: **保守假设**：闪避过程中，通过修改 `PhysXCharacterControllerComponent` 的 `SetEnabled(false)` 来实现无碰撞，然后使用 `TransformBus::SetWorldTM` 执行快速位移。闪避结束后恢复碰撞。这是最简单、与既有物理系统最兼容的方案。<br>3. **无敌帧**: 在 `DodgeComponent` 的 `OnTick` 中维护一个 `invincibilityTimer`。当 `invincibilityTimer > 0` 时，忽略所有 `CombatBus::OnTakeDamage` 事件。 | `PhysXCharacterControllerComponent` (复用: 通过启用/禁用来实现无碰撞) <br> `TransformBus` (复用: 用于位置更新) |
+| **攻击反馈 (ComboAttackComponent 增强)** | 1. **逻辑复用**: `AttackComponent` 的 `OnAttackHit` 事件不变。<br>2. **视觉反馈**: 命中后，在 `AttackComponent` 的 `OnTick` 中，通过修改 `MaterialComponent` 的 `BaseColor` 参数，实现目标 Cube 的闪白效果。**不使用任何 VFX 粒子。** | `MaterialComponent` (复用: 通过 `auto-exposed` 参数修改材质) <br> `CombatBus::OnAttackHit` (复用) |
+| **角色控制器 (SoulsCharacterController)** | 1. **代码继承**: 在 `PlayerControllerComponent` 的基础上创建一个新的 `SoulsCharacterController` 组件，**不要修改**既有 `PlayerControllerComponent` 的代码。<br>2. **移动逻辑**: 复用 `CharacterControllerBus::Move` 接口，但增加快速旋转逻辑（使用 `TransformBus::SetRotation`）使 Cube 始终面向摄像机方向。 | `CharacterControllerBus` (复用) <br> `TransformBus` (复用) |
+
+**关键EBus契约决策**：
+-   **不创建新总线**：为了保持架构简单，所有 Soulslik 特有的请求（闪避、带耐力检查的攻击）将通过 `SoulsPlayerRequestBus` 处理。该总线可以在未来轻松地与 `CombatBus` 合并或替换为 `SoulsCombatBus`。
+-   **数据兼容**：`SoulsPlayerData` 结构体仅添加新字段，不修改 `PlayerData` 或 `CombatData` 的任何既有字段。这样可以保证 `BalanceAgent` 在 M2 阶段调整数值时不会破坏既有逻辑。
+
+### 3. 我要交付的具体清单
+
+作为 TechnicalDirectorAgent，我的交付物是技术路线决策文档和风险控制措施，而不是具体的代码或场景文件。具体清单如下：
+
+| 交付物 | 文件路径 | 内容概要 | 性质 |
+| :--- | :--- | :--- | :--- |
+| **1. M1.5 技术路线决策书 (技术路线)** | `doc/tech/TechnicalRoute_M1.5.md` | - 明确 O3DE 实现路径（Component、EBus、PhysX）。<br>- 定义 `SoulsPlayerRequestBus` 的接口草案。<br>- 定义 `SoulsPlayerData` 结构体草案。<br>- 指定闪避物理实现方案（`SetEnabled(false)` + `SetWorldTM`）。<br>- 确认 M1.5 完全无 UI。 | **批准所需** |
+| **2. 风险与边界条件记录（风险记录）** | `doc/tech/RiskRegistry_M1.5.md` | - 记录 M1.5 的高、中、低风险项及其缓解措施（见下文第5节）。<br>- 明确 CI 构建步骤中哪些必须通过（编译通过），哪些可以失败（自动化测试用于信息收集）。 | **批准所需** |
+| **3. 分支与代码提交策略 (代码策略)** | `doc/tech/BranchStrategy_M1.5.md` | - 建议基于既有 `main` 分支创建一个 `feature/m1.5_soulslike` 分支进行开发。<br>- 定义代码审查标准（**所有新 C++ 组件必须通过 `SystemDesignerAgent` 的 `SystemBusContract.md` 评审后才能合并**）。 | **批准所需** |
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 其必须实现所有 C++ 组件（`SoulsCharacterController`， `StaminaComponent`, `DodgeComponent`），并确保它们按照我的技术路线（Component 模式，正确注册到 Gem）实现。**没有其代码，无法进行任何技术验证。** |
+| **SystemDesignerAgent** | **高 (阻塞)** | 其必须根据我的 `SoulsPlayerRequestBus` 接口草案产出正式的 `SystemBusContract.md`。此文档是所有 C++ 代码实现的**精准契约**。 |
+| **BuildMasterAgent** | **高 (阻塞)** | 其必须确保 `CMakeLists.txt` 包含所有源文件，并能成功构建 Editor 和 Launcher。**编译通过是 M1.5.1 的验收标准。** |
+| **DevOpsAgent** | **中** | 需要其 CI 流水线在 `feature/m1.5_soulslike` 分支上设置检查（编译、单元测试）。 |
+| **EngineIntegrationAgent** | **低** | 需要其确认项目 Gem 的 Gem.json 和 CMakeLists 结构正确，以便我们添加新组件。 |
+| **QAAgent** | **低** | 其手动测试结果将用于验证我的性能基线假设。 |
+
+**O3DE/MCP 能力**: **本轮不需要任何 MCP 操作**。我的交付物都是纯文本设计/计划文档。所有需要在 O3DE Editor 或 IDE 中进行的操作（创建实体、修改预制体、创建源文件）都将在 M1.5.1 和 M1.5.2 阶段由其他 Agent 执行。
+
+### 5. 风险、验证方式、下一步执行建议
+
+| 风险 | 等级 | 描述 | 验证方式 | 缓解措施 |
+| :--- | :--- | :--- | :--- | :--- |
+| **物理闪避不自然** | **高** | 使用 `SetEnabled(false)` + 瞬移来实现闪避，可能导致物理穿透或位置瞬移感过强，与 Soulslike 的“翻滚”手感差异巨大。 | M1.5.2 阶段，由 QA 进行手感测试。如果感觉“像瞬移”而非“翻滚”，则风险发生。 | 1. 在 `DodgeComponent` 中添加一个 `dodgeDistance` 和 `dodgeDuration` 参数，用以控制位移的速度和距离，使其更平滑。<br>2. 如果仍不满意，我将建议 GameplayProgrammerAgent 尝试使用 `PhysXCharacterControllerComponent::Move` 并配合 `AZ::Vector3::CreateZeros` 来实现无物理碰撞的移动，而不是完全禁用和启用控制器。 |
+| **`SoulsPlayerRequestBus` 与 `CombatBus` 事件冲突** | **中** | 如果两个总线的事件 ID 相同（例如，都有 `AttackRequest` 但逻辑不同），可能导致调度混乱。 | M1.5.1 代码审查时，由 SystemDesignerAgent 和我共同检查 `SystemBusContract.md`。 | 在 `SystemBusContract.md` 中明确要求：`SoulsPlayerRequestBus` 的所有事件使用 `Souls` 前缀（例如 `Souls_AttackRequest`），`CombatBus` 的既有事件保持不变。 |
+| **耐力值在无 UI 下完全不可感知** | **中** | 玩家无法判断耐力是否耗尽，导致操作挫败感。 | M1.5.2 QA 测试观察玩家行为。 | 要求 GameplayProgrammerAgent 在 `StaminaComponent` 中添加一个控制台日志命令（`souls_debug_stamina 1`），用于显示当前耐力值。同时，在耐力耗尽时，通过 `Player_Cube` 的颜色变为微红色来提供视觉反馈。 |
+| **性能下降超过基线** | **低** | 新增的 `DodgeComponent` 和 `StaminaComponent` 的 `OnTick` 开销可能导致性能低于 60 FPS。 | M1.5.3 阶段由 `PerformanceAgent` 在 Editor PIE 模式下采集数据。 | 如果性能不达标，我将建议将 `StaminaComponent` 的更新逻辑从 `OnTick` 改为基于 `AZ::Time` 的事件驱动（例如每 0.1 秒更新一次），以降低 CPU 占用。 |
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出以下文件： `/doc/tech/TechnicalRoute_M1.5.md`, `/doc/tech/RiskRegistry_M1.5.md`, `/doc/tech/BranchStrategy_M1.5.md`。
+    2.  **等待输入**: 等待 **SystemDesignerAgent** 和 **GameplayProgrammerAgent** 接收并开始基于我的技术路线进行设计/编码。
+    3.  **启动下游**: 通知 **BuildMasterAgent** 和 **DevOpsAgent** 我已在 `feature/m1.5_soulslike` 分支上制定了代码策略。通知 **GameplayProgrammerAgent** 其代码实现必须以我的 `TechnicalRoute_M1.5.md` 技术路线为准。
+    4.  **初始执行**: 无。我的工作本质上是决策和控制，具体实施将由其他 Agent 进行。当 GameplayProgrammerAgent 开始编码前，我需参与代码设计审查。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。我的所有交付物都是纯文本文件。
+
+在未来 M1.5.1 阶段，当 GameplayProgrammerAgent 需要创建 `SoulsCharacterController.cpp` 等源文件时，我需要批准其对 `CMakeLists.txt` 和项目文件结构的修改。届时，我会明确标记该文件创建/修改操作为 `dry-run / needs approval`，并附带详细的代码结构和 `CMakeLists.txt` 修改方案供审批。
+## 2026-04-29T02:02:22.490583+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，TechnicalDirectorAgent 已启动。我已收到上游的上下文，并明确我在 M1.x 阶段的核心职责：**确认技术方向、控制风险、审批关键架构**。
+
+基于你的需求、项目长期记忆以及上下游 Agent 的交付物，我的输出如下。
+
+---
+
+## 1. 我理解的目标
+
+我的技术决策将确保 M1.x 原型在 O3DE 上以**稳定、可控、可扩展**的方式构建。具体目标如下：
+
+-   **目标 1 (技术路线确认)**: 批准 M1.x 阶段的总体实现路径：**纯 C++ `AzFramework::Component` 实现核心游戏逻辑 (移动、攻击、闪避、耐力管理)**。这与上游 `GameplayProgrammerAgent` 的方案一致，且符合项目记忆中的“M1.5 原型不引入 Script Canvas 作为主要逻辑”的原则。
+-   **目标 2 (风险管控)**: 明确针对 M1.x 阶段的高技术风险（特别是 `OnCollide` 事件在 `PIE` 和 `-BatchMode` 下的可靠性）提出强制性的**降级/兜底方案**，并批准其执行。
+-   **目标 3 (架构审批)**: 审批 `SystemDesignerAgent` 即将产出的 EBus 接口 (`SoulsCombatBus`, `SoulsPlayerDataBus`)，确保其设计符合 O3DE 组件化架构的最佳实践，并且不会在后续 M2.x 阶段产生大的重构成本。
+
+## 2. 当前需求如何兼容已有系统
+
+**结论: 高度兼容，无架构冲突。但需确认一个关键实现细节。**
+
+我审查了 ProducerAgent 的拆分、GameDirectorAgent 的体验目标以及项目记忆。M1.x 原型的技术方案完全建立在既有设计之上。
+
+-   **道具和背包 (Inventory/Items)**: M1.x **不涉及**。因此，与 `inventory_items` 相关的 EBus 契约、数据结构（`ItemData`, `ItemStack`）或组件（`InventoryComponent`）**无任何交集**。核心循环（`core_loop`）和世界（`level_world`）模块的设计独立于物品系统，没有兼容性问题。
+-   **交互 (Interaction)**: M1.x 只有“攻击击中”这一种交互方式，通过 `OnCollide` 事件实现。这与项目记忆中的 `Target_Stake` 设计完全一致。我注意到 `GameDirectorAgent` 已经为此风险（`-BatchMode` 下 `OnCollide` 可能失效）提出了射线检测兜底。作为 TechnicalDirectorAgent，我**正式批准此兜底方案**。具体来说：
+    -   **主路径**: 使用 `AzPhysics::SimulatedBody::OnCollisionBegin` 事件。
+    -   **兜底路径 (强制实施)**: 在 `ComboAttackComponent` 的 `OnTick` 函数中，每帧执行一次 `AzPhysics::RayCastRequest`，从玩家 Cube 前方发射，检测是否击中 `Target_Stake`。这将确保逻辑在无头模式 (`-BatchMode`) 下也能运行，保障 `AutomationTestAgent` 的测试路径。
+-   **数据 (SoulsPlayerData)**: 项目记忆中的 `SoulsPlayerDataBus` 接口包含耐力、生命值等字段。M1.x 阶段，这些数据由 `StaminaComponent` 和 `SoulsCharacterController` 内部管理，**不通过 EBus 暴露给外部**（因为无 UI）。这是合理的设计。我需确认 `GameplayProgrammerAgent` 的实现中，这些数据是以 `private` 成员变量存储的，仅通过 `Get/Set` 函数间接暴露，而不是直接暴露为 `public` 字段。这将为 M3 阶段 `SoulsPlayerDataBus` 的正式接入保留干净的接口。
+-   **EBus 契约**: `SystemDesignerAgent` 将定义 `SoulsCombatBus`。我期望该 Bus 的事件包含：
+    -   `OnAttackStart()`: 攻击判定位生成时触发。
+    -   `OnAttackHit(TargetId)`: 击中目标时触发。
+    -   `OnAttackMiss()`: 攻击判定位生命周期结束时未击中目标时触发。
+    -   `OnEvadeStart()`: 闪避激活时触发。
+    -   `OnEvadeEnd()`: 闪避无敌帧结束时触发。
+    -   `OnStaminaChanged(float current, float max)`: 耐力值变化时触发。
+    -   `OnStaminaEmpty()`: 耐力耗尽时触发。
+    -   `OnStaminaRegenStart()`: 耐力开始回复时触发。
+    这些事件将为 M1.2 阶段的反馈系统（屏幕震动、闪红）和 M2 阶段的技能系统提供清晰、松散耦合的接口。我确认此设计是标准且安全的。
+
+## 3. 交付清单
+
+我的交付物是纯文本架构与技术确认文档，无需任何 MCP 操作。
+
+1.  **`/doc/technical/architecture/M1_Architecture_Approval.md`**
+    - **内容**: 对 M1.x 阶段关键架构决策的正式批准。
+    - **关键条目**:
+        - **A1. 实现语言**: 批准使用**纯 C++** 实现所有 M1.x 核心组件。禁止在 `core_loop` 和 `level_world` 模块中使用 Script Canvas 或 Lua 作为主要逻辑。
+        - **A2. 组件化结构**: 批准 `SoulsCharacterControllerComponent`, `StaminaComponent`, `ComboAttackComponent` 作为独立的 `AzFramework::Component`。这些组件必须通过 `Activate/Deactivate` 管理其生命周期，并通过 `GetProvidedServices/GetDependentServices` 声明依赖。
+        - **A3. 碰撞检测**: 批准**双重方案**：
+            *   **主方案**: `AzPhysics::SimulatedBody::OnCollisionBegin`。
+            *   **强制兜底方案**: `ComboAttackComponent::OnTick` 中的每帧 `RayCast` 检测。
+        - **A4. EBus 接口**: 批准 `SystemDesignerAgent` 即将输出的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 接口定义，但要求接口必须以**最小暴露**为原则设计（即，只暴露 M1.x 所需的事件和属性，避免过度设计）。
+
+2.  **`/doc/technical/risk/M1_Technical_Risk_Register.md`**
+    - **内容**: 针对 M1.x 阶段的专项技术风险登记册，明确风险等级、缓解措施和负责人。
+    - **关键条目**:
+        - **R1 (高)**: `OnCollide` 事件在 `-BatchMode` 下不触发。
+            - **缓解措施**: 强制实施每帧 `RayCast` 兜底方案 (A3)。`GameplayProgrammerAgent` 必须在 `ComboAttackComponent` 中实现此逻辑，无需等待 `AutomationTestAgent` 报告失败。
+            - **负责人**: `GameplayProgrammerAgent`, `AutomationTestAgent` (验证兜底路径)。
+        - **R2 (中)**: 新组件引入的 O3DE Gem 依赖导致 `cmake --build` 失败。
+            - **缓解措施**: `GameplayProgrammerAgent` 在提交代码前，必须在本地 Debug 模式下完整编译一次 `XXProject.GameLauncher` 目标，并记录所有 `find_package` 的 Gem 名称。`EngineIntegrationAgent` 需验证 CMake 配置。
+            - **负责人**: `GameplayProgrammerAgent`, `EngineIntegrationAgent`。
+        - **R3 (低)**: 在 M1.2 阶段，`ScriptingAgent` 的 Script Canvas 图形（屏幕震动）引用了一个尚未注册的 EBus 事件。
+            - **缓解措施**: `SystemDesignerAgent` 的 EBus 接口文档必须与 `GameplayProgrammerAgent` 的代码实现完全一致。`AutomationTestAgent` 的测试组件将在 `SoulsTestComponent::Activate()` 中监听所有 EBus 事件，并在 PIE 模式下验证其是否被触发，以此作为集成检查点。
+            - **负责人**: `SystemDesignerAgent`, `GameplayProgrammerAgent`, `AutomationTestAgent`。
+
+3.  **`/doc/technical/performance/M1_Performance_Constraints.md`**
+    - **内容**: 基于 O3DE 平台特性的初步性能约束指南。
+    - **关键条目**:
+        - **PC/PIE 模式**: 确保在 Debug 配置下，Editor PIE 模式中，核心循环的 CPU 帧时间不超过 5ms (为后续系统预留 7ms 的预算)。`PerformanceAgent` 的基线报告应以此为核心关注点。
+        - **无头模式 (`-BatchMode`)**: 如果 `ComboAttackComponent` 的 `RayCast` 兜底方案在无头模式下成为主路径，其性能开销（每帧一次 `RayCast`）预计远低于 0.1ms，不构成性能风险。`PerformanceAgent` 可在其基线报告中忽略此路径。
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | 我需要其输出的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的最终接口定义，来完成我的架构审批文档 `M1_Architecture_Approval.md`。这是**阻塞性依赖**。在收到其接口文档前，我无法做出最终审批。 |
+| **GameplayProgrammerAgent** | **中** | 我需要检查其代码是否遵循了组件化结构 (`AzFramework::Component`) 和双重碰撞检测方案。这是验证，不是阻塞。 |
+| **EngineIntegrationAgent** | **低** | 其 CMake 配置的成功编译是我审批的前提之一。 |
+| **DevOpsAgent** | **低** | 其 CI 编译流水线的成功运行是我最终确认风险已缓解的证据。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有工作都是纯文本文档。我不需要操作 Editor 或文件系统。 |
+
+## 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `SystemDesignerAgent` 定义的 `SoulsCombatBus` 过度设计，包含了 M1.x 不需要的事件**。
+    -   **验证方式**: 我会审查其输出，确保每个 EBus 事件都有明确的 M1.x 用例。例如，如果它定义了 `OnWeaponDurabilityChanged`，我会立即标记为“超出范围（OOS）”。
+    -   **缓解措施**: 在我的 `M1_Architecture_Approval.md` 中，我会明确要求 `SystemDesignerAgent` 优先保证接口的**最小化和原子性**，而非“前瞻性”。任何超出 M1.x 范围的接口设计，都将被延迟到 M2.x 阶段，通过 `SoulsCombatBus` 的版本控制或扩展来实现。
+
+-   **风险2 (中): `GameplayProgrammerAgent` 忘记实现 `RayCast` 兜底方案**。
+    -   **验证方式**: 在代码评审（Code Review）中，我会明确检查 `ComboAttackComponent::OnTick()` 中是否存在 `AzPhysics::RayCastRequest` 相关代码。如果没有，我会拒绝合并代码。
+    -   **缓解措施**: 我已将此方案标记为**强制实施**。`GameplayProgrammerAgent` 在其任务描述中，应将其作为核心需求，而非可选。`DevOpsAgent` 的 CI 流程中的代码审查阶段应包含此项检查。
+
+-   **风险3 (低): 性能瓶颈出现在 `AzPhysics::RayCastRequest` 上**。
+    -   **验证方式**: `PerformanceAgent` 的基线报告将专门监控 `ComboAttackComponent::OnTick` 的 CPU 帧时间。如果其占比突然上升，则排查是否 `RayCast` 成为了性能热点。
+    -   **缓解措施**: 如果发生这种情况，`GameplayProgrammerAgent` 可以优化 `RayCast` 的配置：限制最大距离（例如，只检测 2 米内的目标）、使用更简单的碰撞组（`eStatic` 组），或者在无目标时跳过检测。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 等待 **SystemDesignerAgent** 输出 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的接口定义。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 提交初步代码。
+    3.  **启动下游**: 在收到 `SystemDesignerAgent` 的接口定义后，我将输出 `/doc/technical/architecture/M1_Architecture_Approval.md` 和 `/doc/technical/risk/M1_Technical_Risk_Register.md`。通知 **DevOpsAgent** 和 **PerformanceAgent** 关注风险 R1 和 R2。
+    4.  **初始执行**: 在代码评审阶段，我将执行架构合规性检查。在 M1.1 集成后，我将进行一次快速手动验证，确保 `RayCast` 兜底方案已到位。
+
+## 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+---
+
+**TechnicalDirectorAgent 本轮输出结束。** 我已明确了 M1.x 阶段的技术路线、核心风险及架构审批流程。我唯一的阻塞性依赖是 `SystemDesignerAgent` 的 EBus 接口定义。一旦收到，我将立即输出我的审批文档，为整个原型开发提供技术保障。核心强制方案（`RayCast` 兜底）已明确，所有相关 Agent 应将其作为必需要求。
