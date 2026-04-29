@@ -959,3 +959,399 @@
 ---
 
 **QAAgent 本轮输出结束。** 我已为 M1.x 手动测试阶段定义了完整的测试计划和报告格式。所有工作都在纯文本领域内，与既有系统完全兼容。等待 `SystemDesignerAgent`、`GameplayProgrammerAgent` 和 `LevelDesignerAgent` 的交付物就绪后，我将立即启动执行阶段。
+## 2026-04-29T05:43:53.902171+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，QAAgent 已启动。我已收到 ProducerAgent 的计划和相关的上游上下文，正在根据 MAF 工作流执行我的职责。
+
+### 1. 我理解的目标
+
+作为 QAAgent，我的核心职责是确保 M1 原型阶段交付物的可验证性和质量。根据 ProducerAgent 拆解的 M1 阶段计划，我的目标是：
+
+**核心目标：为 M1 原型阶段（`core_loop`, `stats_balance`, `level_world` 模块）定义并输出清晰的测试策略，并制定未来的验收标准。**
+
+这意味着：
+-   **定义测试策略**: 为 M1 阶段的核心循环（移动、攻击、闪避、资源管理）制定自动化测试计划和手动测试清单。明确什么需要测试，什么不需要。
+-   **制定验收标准（Acceptance Criteria）**: 建立一套标准，用于在 M1.2 阶段验证核心玩法是否满足 `GameDirectorAgent` 定义的体验目标。
+-   **明确测试范围**: 识别哪些可以通过自动化 C++ 测试覆盖，哪些需要手动在 PIE 模式下验证，以及哪些是 M1 阶段明确不需要测试的。
+-   **依赖清晰**: 明确我对其他 Agent 产出的依赖，确保测试计划能够与代码实现同步进行。
+-   **为未来阶段对齐**: 我的测试框架将为后续 Agent（如 `AutomationTestAgent`）提供基础。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作（定义测试策略）**完全兼容**且**主动利用**了现有项目记忆中的系统、数据和理念。
+
+-   **兼容 EBus 契约**: 我计划的测试将直接监听并验证 `SoulsPlayerDataBus::OnStaminaChanged` 和 `SoulsCombatBus::OnAttackHit` 事件是否被正确触发。我的测试计划将直接引用 `SystemDesignerAgent` 输出的 `EBus_Interfaces.md` 中的接口定义。
+-   **兼容状态机**: 我的测试会通过断言验证 `SoulsCharacterController` 的状态机是否正确切换（例如，攻击后是否进入 `Recovery` 状态，耐力为 0 时闪避是否被阻塞）。
+-   **兼容极简策略**: 我的测试完全围绕代码功能和数据流，不依赖任何美术资产。测试输出将是纯文本的日志信息（`AZ_TracePrintf`），这与 `GameplayProgrammerAgent` 的 `[TELEMETRY]` 埋点格式一致。
+-   **兼容 `-BatchMode`**: 根据 ProducerAgent 的计划，核心自动化测试**必须能在 `-BatchMode` 下运行**。我的测试组件设计将充分考虑这一点，确保不使用任何 UI 或渲染相关的 API。
+-   **兼容现有项目结构**: 我的测试将作为新的 C++ 组件（`SoulsTestComponent`）添加到 `XXProject/Code/Source/Tests/` 目录下，并通过修改 `CMakeLists.txt` 集成到构建系统中，不与现有代码冲突。
+
+### 3. 我要交付的具体清单
+
+我将输出以下文档，确保测试计划清晰、可执行。
+
+**交付物 1：`/doc/test/AutoTestPlan_M1.x.md`**
+
+-   **内容结构**:
+    1.  **自动化测试目标 (M1 阶段)**:
+        -   核心循环可被自动化测试验证，覆盖关键数据流路径。
+        -   测试不依赖渲染或 UI 系统，可在 `-BatchMode` 下运行。
+        -   测试组件通过监听 EBus 事件来验证逻辑正确性。
+    2.  **测试组件设计**:
+        -   **组件名称**: `SoulsTestComponent`
+        -   **所属 Gem**: `XXProject.Static`（与游戏代码在同一 Gem 中，避免额外的 Gem 依赖）
+        -   **继承链**: `AZ::Component`
+        -   **核心机制**: 
+            -   在 `Activate()` 中，监听 `SoulsPlayerDataBus` 和 `SoulsCombatBus`。
+            -   使用 `FindEntityByName` 找到 `Player_Cube` 和 `Target_Stake` 实体。
+            -   使用 `AZ::TickBus` 进行 `OnTick` 计时和状态检查。
+            -   通过 `AZ_TracePrintf` 输出测试结果，格式为 `[TEST] [PASS]` 或 `[TEST] [FAIL]`。
+    3.  **测试用例覆盖**:
+
+        | 测试用例 ID | 测试描述 | 验证方式 | 预期结果 |
+        | :--- | :--- | :--- | :--- |
+        | **TC-M1-01** | 验证 `StaminaComponent` 初始值 | 在 `Activate()` 中通过 `SoulsPlayerDataBus::GetStamina()` (假设该 Bus 有 Getter) 获取值 | `GetStamina() == 100` (假设 BalanceAgent 设定初始值为 100) |
+        | **TC-M1-02** | 验证 `OnStaminaChanged` 事件在闪避后触发 | 在 `SoulsTestComponent` 中模拟一次闪避输入（通过设置某个标志位，`GameplayProgrammerAgent` 需提供模拟输入的方法），然后在 `OnTick` 中等待。 | 监听到 `OnStaminaChanged` 事件，且新耐力值 = 100 - 15 = 85 |
+        | **TC-M1-03** | 验证耐力为 0 时无法闪避 | 模拟连续多次闪避，直到耐力为 0。然后再次模拟闪避输入。 | 耐力为 0 时，闪避输入被忽略（状态机不切换到 `Dodging`） |
+        | **TC-M1-04** | 验证 `OnAttackHit` 事件触发 | 模拟攻击输入，并通过射线检测或距离检查判定命中 `Target_Stake`。 | 监听到 `OnAttackHit` 事件，且事件参数中包含 `Target_Stake` 的 `EntityId` |
+        | **TC-M1-05** | 验证状态机切换：`Idle -> Attacking -> Idle` | 模拟一次攻击输入，然后在 `OnTick` 中检查 `SoulsCharacterController` 的状态变量。 | 状态按顺序变为 `Attacking`，然后 `Recovery`，最后回到 `Idle` |
+
+    4.  **非测试范围 (M1 阶段明确不做)**:
+        -   不测试 UI 显示。
+        -   不测试性能（由 `PerformanceAgent` 负责）。
+        -   不测试遥测埋点（由 `TelemetryAgent` 验证）。
+        -   不测试视觉反馈（如 Cube 变红）。
+
+**交付物 2：`/doc/test/QAManualTest_M1.1_Checklist.md`**
+
+-   **内容**: 一份用于在 M1.1 集成后由 QA 手动执行的测试清单。
+    -   **环境设置**: 在 O3DE Editor 中加载 `M1_1_TrainingGround.prefab`，运行 PIE 模式。
+    -   **测试项**:
+        -   **移动测试**: WASD 移动是否响应？Cube 是否平滑移动？停止输入后是否立刻停止？
+        -   **攻击测试**: 鼠标左键是否触发攻击？是否命中 `Target_Stake`？HUD（如果有）是否显示“Hit”？
+        -   **闪避测试**: 空格键是否触发闪避？是否消耗耐力？耐力为 0 时能否闪避？
+        -   **资源管理**: 耐力条是否在闪避后降低？是否在短暂延迟后开始恢复？
+        -   **回归测试**: 所有上述操作是否在 PIE 模式下稳定运行，无崩溃或异常日志？
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | 其定义的 `SoulsPlayerDataBus` 和 `SoulsCombatBus` 的最终接口，是我编写测试组件（如 `OnStaminaChanged` 参数类型）的前置条件。我需要其输出 `EBus_Interfaces.md` 才能创建测试用例 `TC-M1-02` 和 `TC-M1-04`。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | 其实现的 C++ 组件是测试的**被测对象**。我需要其提供的模拟输入方法（如 `SimulateDodgeInput()`）或可调用的公共函数，才能在自动化测试中驱动游戏逻辑。没有这些，我无法编写 `TC-M1-02` 和 `TC-M1-03`。 |
+| **BalanceAgent** | **中** | 其定义的初始耐力值（如 100）和闪避消耗值（如 15）是我测试用例中硬编码断言值的依据。如果其在 M1.2 阶段之前修改了这些值，我需要更新我的测试。 |
+| **LevelDesignerAgent** | **中** | 其创建的 `M1_1_TrainingGround.prefab` 中的实体命名（`Player_Cube`, `Target_Stake`）是我的测试组件通过 `FindEntityByName` 定位目标的关键。我必须确保命名一致。 |
+| **GameDirectorAgent** | **低** | 其产出的 `M1_Game_Feel_Checklist.md` 将作为我手动测试清单的参考和补充。其定义的主观验收标准（如“闪避无敌感是否明显”）无法自动化，但会记录在我的手动测试报告中。 |
+| **BuildMasterAgent** | **高 (阻塞)** | 必须其确保编译成功，我才能运行任何类型的测试。如果代码无法编译，我的测试工作无法执行。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 所有交付物为纯文本文档。未来，在 M1.1 集成后，我需要在 PIE 模式下手动运行测试，但我只需要 O3DE Editor 的 GUI，不需要通过 MCP 执行代码或文件修改。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `GameplayProgrammerAgent` 未提供模拟输入的方法，导致自动化测试无法驱动游戏逻辑**。
+    -   **验证方式**: 在 M1.0 结束时，检查 `SoulsCharacterController` 的公共接口。如果缺少 `SimulateDodgeInput()` 或类似方法，则触发此风险。
+    -   **缓解措施**: 在我的测试计划 `AutoTestPlan_M1.x.md` 中明确要求 `GameplayProgrammerAgent` 提供一组用于测试的公共方法。如果其不同意，我将降级自动化测试范围，只测试通过 EBus 事件触发后的数据变化（如 `TC-M1-01`），而将交互式测试（如 `TC-M1-02`）降级为手动测试。
+
+-   **风险2 (中): 在 `-BatchMode` 下，`FindEntityByName` 因场景加载时序问题返回 `nullptr`**。
+    -   **验证方式**: 在 `SoulsTestComponent::Activate()` 中，不立即进行测试，而是监听 `AzFramework::EntityContextBus::OnEntityContextLoaded`（或类似事件），确保场景加载完成后再查找实体。
+    -   **缓解措施**: 即使如此，如果 `-BatchMode` 下无法可靠加载场景，我将增加一个降级方案：在 M1.2 阶段，自动化测试仅运行**编译测试**（即确保代码能编译通过），而所有运行时测试都降级为在 Editor PIE 模式下手动执行。此决策需通知 `DevOpsAgent` 和 `BuildMasterAgent`。
+
+-   **风险3 (低): 硬编码的耐力值和消耗值（100, 15）与 `BalanceAgent` 的最终设计不一致，导致测试失败**。
+    -   **验证方式**: 在 M1.1 集成前，向 `BalanceAgent` 请求其最终的 `Balance_Table_M1.xlsx`，并同步更新我的测试用例中的断言值。
+    -   **缓解措施**: 在测试用例的注释中注明断言值的来源（例如 `// 依据 Balance_Table_M1.xlsx v1.2`），并设置一个中心化的常量定义文件（如 `TestConstants.h`），方便批量修改。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/test/AutoTestPlan_M1.x.md` 和 `/doc/test/QAManualTest_M1.1_Checklist.md` 的初始版本。
+    2.  **等待输入**: **等待** `SystemDesignerAgent` 输出 `EBus_Interfaces.md`，**等待** `GameplayProgrammerAgent` 提供 C++ 组件设计（特别是公共接口和模拟输入方法）。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent**：“我已定义自动化测试计划，需要你在 `SoulsCharacterController` 中提供一些用于模拟输入的公共方法，例如 `void SimulateDodgeInput()` 和 `void SimulateAttackInput()`。” 同时通知 **AutomationTestAgent**：“我的测试计划已为你的 C++ 测试组件提供了接口定义和目标。”
+    4.  **长期行动**: 在 M1.1 代码提交并编译通过后，我会立即在 PIE 模式下运行手动测试清单，并记录结果。同时，开始编写 `SoulsTestComponent` 的最终代码（这是一个需要 `dry-run / needs approval` 的 MCP 操作，因为需要创建新的源代码文件）。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文档。
+
+**未来需要的一次 MCP 操作（标记为 `dry-run / needs approval`）**:
+在 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的交付物就绪后，我需要提交一个请求：
+-   **操作**: 创建文件 `XXProject/Code/Source/Tests/SoulsTestComponent.h` 和 `SoulsTestComponent.cpp`。
+-   **修改**: `XXProject/Code/CMakeLists.txt`，在 `target_sources` 中添加新的 `.cpp` 文件。
+-   **审批理由**: 创建新的 C++ 源文件是高风险操作，必须确保其语法、包含的头文件以及 CMake 配置无误，且与其他 Agent 的修改不冲突。
+
+---
+
+**QAAgent 本轮输出结束。** 我已成功定义了 M1 原型的自动化测试计划和手动测试清单，所有内容与现有系统完全兼容，并清晰标注了所有阻塞性依赖。我已经等待 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的交付物，以便开始编写最终的测试组件代码。
+## 2026-04-29T06:54:04.176113+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，QAAgent 已就位。作为 QA 分析师，我负责为 XXProject 的 M1 原型阶段定义测试策略、编写测试用例，并最终验证交付物是否符合验收标准。
+
+基于上游 ProducerAgent 提供的上下文、项目长期记忆以及 M1.0/1.1/1.2 的里程碑规划，我将制定 QA 计划。
+
+---
+
+### 1. 理解的目标
+
+我的核心目标是确保 M1 原型阶段（特别是 M1.1 和 M1.2 里程碑）交付一个**可运行、可验证**的“第三人称SoulLike核心循环”。具体来说，我需要验证：
+
+1.  **核心循环完整性**: 玩家（Cube）能在场景中移动、闪避、攻击，并击中目标（Stake）。
+2.  **数据驱动 HUD**: HUD 能正确反映 `SoulsPlayerDataBus` 发出的 HP 和 Stamina 变化。
+3.  **攻击反馈**: 攻击命中后，屏幕能正确显示“Hit!”文本并按时消失。
+4.  **体力消耗**: 闪避动作会按配置值消耗 Stamina，并且消耗后 HUD 会更新。
+5.  **构建稳定性**: 所有集成的代码（`SoulsCharacterController`, `StaminaComponent` 等）能够成功编译，并且通过基础的冒烟测试。
+6.  **基线建立**: 与 `PerformanceAgent` 和 `TelemetryAgent` 协作，为关键性能指标（如帧时间、输入到闪避延迟）建立基线。
+
+### 2. 当前需求如何兼容已有系统
+
+总体而言，当前需求与项目长期记忆高度兼容，无架构冲突。我的测试策略将严格遵循既有系统的约定：
+
+-   **EBus 契约**: 测试将完全基于 `SoulsPlayerDataBus` (`OnHealthChanged`, `OnStaminaChanged`) 和 `SoulsCombatBus` (`OnAttackHit`) 的事件来驱动 HUD 和反馈验证。我不会假设任何未定义的接口。
+-   **数据模型**: HP 和 Stamina 的初始值（`maxHealth=100`, `maxStamina=100`）以及消耗值（闪避消耗 20 Stamina）将由 `BalanceAgent` 提供，并作为测试用例的预期值。测试会验证系统是否按此配置运行。
+-   **零资产原则**: 我的所有测试验收标准都接受“纯几何体”（Cube, Stake）和“程序化 HUD”（文本）。我不会要求任何视觉上的艺术保真度，只关注功能正确性。
+-   **无叙事组件**: M1 阶段不包含叙事元素，因此我的测试不涉及任何对话、剧情触发器或世界观绑定。
+
+**关键兼容点确认**:
+-   我测试的输入模拟（用于触发移动、攻击、闪避）将依赖于 `GameplayProgrammerAgent` 暴露的模拟输入接口，或者是通过 O3DE 的 `AZ::Input` 系统直接发出事件。我将在测试计划中明确此依赖。
+-   我测试的 HUD 验证将依赖于 `GameplayProgrammerAgent` 实现的 `IUIHUDProvider` 接口。我将编写一个测试组件来监听 `SoulsPlayerDataBus` 事件，然后检查程序化 HUD 的输出（通过 `DebugDisplayRequest` 绘制的文本内容）。
+
+### 3. 要交付的具体清单
+
+我将产出以下具体文档和代码，以推动 M1 阶段的验证工作：
+
+| 交付物 | 类型 | 描述 | 对应里程碑 |
+| :--- | :--- | :--- | :--- |
+| `/doc/test/QA_Acceptance_Criteria_M1.md` | 计划 | **核心交付物**。定义 M1 原型阶段所有核心功能的详细验收标准。这是`QAAgent`的指导文档，也是`GameplayProgrammerAgent`和`LevelDesignerAgent`达成目标的清单。 | M1.0 |
+| `/doc/test/Manual_Test_Procedure_M1.1.md` | 计划 | 为`QAAgent`（人类或自动化）编写的、用于在 Editor PIE 模式下手动执行的测试步骤。用于验证 M1.1 核心循环和 HUD。 | M1.1 |
+| `/code/Source/Tests/SoulsManualTestComponent.cpp` (dry-run) | 代码 (Dry-Run) | 一个简单的辅助组件，用于在 PIE 模式下实时显示当前 HP/Stamina 的“真值”，以便手动测试人员可以直接对比“系统真实状态”和“HUD 显示状态”，而不需要查阅日志。 | M1.1 |
+| `/doc/test/Manual_Test_Procedure_M1.2.md` | 计划 | 用于 M1.2 集成验证阶段的测试步骤。主要关注性能基线采集和稳定性测试。 | M1.2 |
+| `/report/QA_Report_M1.md` | 报告 | M1 阶段闭合时的最终 QA 报告。汇总所有测试结果、发现的缺陷和未决问题。 | M1.2 |
+
+**`/doc/test/QA_Acceptance_Criteria_M1.md` 核心内容预览**:
+
+```markdown
+# XXProject M1 原型验收标准
+
+## 1. 核心循环 (Core Loop)
+
+| ID | 标准 | 验证方式 | 状态 |
+| :--- | :--- | :--- | :--- |
+| AC-M1-01 | 玩家（Cube）可以在场景中自由移动（WASD）。 | 手动测试：按下WASD，观察Cube位置变化。 | [待验证] |
+| AC-M1-02 | 玩家（Cube）可以进行闪避（Space）。 | 手动测试：按空格键，观察Cube位置快速位移并恢复。 | [待验证] |
+| AC-M1-03 | 玩家（Cube）可以执行一次攻击（鼠标左键）。 | 手动测试：点击鼠标左键，观察Cube或场景中有无攻击动画/判定效果（如前方出现一个碰撞体）。 | [待验证] |
+| AC-M1-04 | 攻击可以击中场景中的`Target_Stake`。 | 手动测试：靠近Stake攻击，观察是否产生“Hit!”反馈。 | [待验证] |
+
+## 2. HUD 与反馈 (HUD & Feedback)
+
+| ID | 标准 | 验证方式 | 状态 |
+| :--- | :--- | :--- | :--- |
+| AC-M1-05 | 屏幕左上角显示HP数值，初始值为100。 | 手动测试：在PIE启动后，观察左上角是否有“HP: 100”文本。 | [待验证] |
+| AC-M1-06 | 屏幕左上角显示Stamina数值，初始值为100。 | 手动测试：在PIE启动后，观察左上角是否有“SP: 100”文本。 | [待验证] |
+| AC-M1-07 | 闪避后，Stamina值从100降低至80（消耗20）。 | 手动测试：闪避一次，观察HUD中SP数值变为80。 | [待验证] |
+| AC-M1-08 | 击中`Target_Stake`后，屏幕中央显示“Hit!”文本。 | 手动测试：击中Stake，观察屏幕中央出现“Hit!”。 | [待验证] |
+| AC-M1-09 | “Hit!”文本在显示1秒后自动消失。 | 手动测试：击中后，“Hit!”在约1秒后消失。 | [待验证] |
+
+## 3. 构建与稳定性 (Build & Stability)
+
+| ID | 标准 | 验证方式 | 状态 |
+| :--- | :--- | :--- | :--- |
+| AC-M1-10 | 项目能够成功编译，无编译错误。 | 由 `BuildMasterAgent` 执行的CI编译。 | [待验证] |
+| AC-M1-11 | 项目Launcher可以在 `-BatchMode` 下启动并无崩溃。 | `AutomationTestAgent` 执行的冒烟测试。 | [待验证] |
+| AC-M1-12 | 项目可以在 Editor PIE 模式下加载场景并运行。 | 手动测试：在Editor中打开`M1_TrainingGround`，点击Play。 | [待验证] |
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高（阻塞）** | **核心阻塞依赖。** 必须其实现了完整的核心循环代码（移动、闪避、攻击）、HUD 接口（`IUIHUDProvider`）以及事件触发逻辑。没有代码，我无法进行任何测试。 |
+| **LevelDesignerAgent** | **高（阻塞）** | **阻塞依赖。** 必须其创建了`M1_TrainingGround`场景，并在其中正确放置了`Player_Cube`和`Target_Stake`。没有场景，我无法在PIE模式下测试。 |
+| **AutomationTestAgent** | **中** | 其产出的自动化测试计划（`AutoTestPlan_M1.x.md`）和测试代码，将作为我的手动测试的补充。我依赖其提供`-BatchMode`冒烟测试的基础。 |
+| **BalanceAgent** | **中** | 其提供的确切数值（如闪避消耗20 Stamina，HP初始100）是验收标准的一部分。我需要确认其最终数值。 |
+| **SystemDesignerAgent** | **低** | 其定义的EBus接口名称是固定的，我的测试逻辑（特别是手动测试组件的`SoulsManualTestComponent`）需要准确引用这些Bus。 |
+| **BuildMasterAgent** | **低** | 其确保的编译成功，是我能在Editor中运行PIE测试的前提。 |
+| **DevOpsAgent** | **低** | 其CI配置中的编译产物，是我进行手动测试的基础。 |
+| **PerformanceAgent** | **低** | 我的M1.2测试计划需要包含性能基线采集步骤，我需要与其约定的报告模板保持一致。 |
+| **O3DE/MCP 能力** | **需要一次 MCP 操作，标记为 `dry-run / needs approval`。** | 我需要创建一个辅助测试组件(C++)文件，用于手动测试。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `GameplayProgrammerAgent` 未提供模拟输入接口，或输入接口与EBus不绑定，导致我无法验证核心循环**。
+    -   **验证方式**: 在M1.1代码提交后，检查 `SoulsCharacterController` 的公开方法，确认是否存在如 `SimulateAttack()` 或 `SetMovementDirection(Vector3)` 等测试专用方法。同时，检查 `OnAttackHit` 是否在攻击判定成功后被触发。
+    -   **缓解措施**: 在我的`Manual_Test_Procedure_M1.1.md`中，明确**必须通过实际键盘鼠标操作来验证**，而不是依赖模拟接口。同时，在`QA_Acceptance_Criteria_M1.md`中要求`GameplayProgrammerAgent`提供模拟接口，作为M1.2的后续任务。
+
+-   **风险2 (中): HUD显示的HP/Stamina数值与EBus发出的真实值不同步，或更新延迟超过1帧**。
+    -   **验证方式**: 在M1.1集成后，手动测试时将`SoulsManualTestComponent`添加到场景中的任意实体上，该组件会监听`OnHealthChanged`和`OnStaminaChanged`事件，并用`DebugDisplayRequest`在另一位置显示“True HP: [value]”和“True SP: [value]”。手动测试人员可以同时观察“True”值和HUD值，直观判断是否一致。
+    -   **缓解措施**: 这是一个功能错误。如果发现不一致，我将创建一个Bug Report，要求`GameplayProgrammerAgent`修复HUD的更新逻辑。
+
+-   **风险3 (低): `Hit!` 文本的持续时间不是精确的1秒，而是由于帧率波动导致显示时间不稳定**。
+    -   **验证方式**: 手动测试时，使用秒表或手机计时，大致测3次“Hit!”的持续时间，取平均值。允许5%的误差（即0.95秒到1.05秒范围内接受）。
+    -   **缓解措施**: 如果偏差超过10%，我会将其记录为一个低优先级的Bug，建议`GameplayProgrammerAgent`使用`TickBus`或`TimerBus`实现，而不是依赖帧计数。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 创建 `/doc/test/QA_Acceptance_Criteria_M1.md` 文档（核心交付物）。
+    2.  **等待输入**: **高优先级**: `GameplayProgrammerAgent`的C++代码；`LevelDesignerAgent`的场景文件。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent** 和 **LevelDesignerAgent**，我即将产出QA验收标准，需要他们的代码和场景作为输入。通知 **AutomationTestAgent** 我已准备好，可以在其自动化测试基础上，制定更详细的手动测试步骤。
+    4.  **初始执行**: 在M1.1代码和场景就绪后，我将提交一个`dry-run / needs approval`请求，以创建`SoulsManualTestComponent`辅助代码，并开展首次完整的手动测试。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**需要，高风险，需要审批。**
+
+在 M1.1 代码和场景就绪后，我将提出一次 MCP 操作请求，以创建用于手动测试的辅助组件。
+
+-   **操作 1 (高风险)**: 创建文件 `XXProject/Code/Source/Tests/SoulsManualTestComponent.h` 和 `.cpp`。
+    -   **操作类型**: 文件系统创建。
+    -   **内容**: 一个简单的`AZ::Component`。它在`Activate()`中开始监听`SoulsPlayerDataBus`，在`OnHealthChanged`和`OnStaminaChanged`事件中记录最新的HP和Stamina值。然后，在`OnTick`中，使用`AzFramework::DebugDisplayRequest`在屏幕底部（不与主HUD重叠的区域）显示`[QA DEBUG] True HP: [value] | True SP: [value]`。
+    -   **审批理由**: 这是一个新的C++源文件，需要被`CMakeLists.txt`包含。如果其引用的头文件（如`SoulsPlayerDataBus.h`）尚未定义，或者其语法不符合O3DE的`AZ::Component`规范，将直接导致编译失败。**我必须等待`SystemDesignerAgent`的EBus接口和`GameplayProgrammerAgent`的代码就绪后，才能创建此文件。** 此外，此文件是对项目代码的修改，需要审批。
+
+---
+
+**QAAgent 本轮输出结束。** 我已为 M1 原型阶段制定了详细的 QA 计划，定义了清晰的验收标准，并明确了所有阻塞性依赖。一旦 `GameplayProgrammerAgent` 和 `LevelDesignerAgent` 的交付物就绪，我将立即启动手动测试流程，并提交我的辅助代码创建请求。
+## 2026-04-29T08:39:01.207132+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，QAAgent 已就位。我已审阅 ProducerAgent 的拆分计划、GameDirectorAgent 的 UX 规格以及所有上游上下文。我理解我的核心职责是：定义如何验证这两个新系统（`SoulsAttackComponent` 和 `LevelDirectorComponent`）是否正确实现，并在可运行的构建上确认它们满足验收标准。
+
+---
+
+### 1. 我理解的目标
+
+作为 QAAgent，我的目标是为“旁补 SoulsAttackComponent + 关卡布置系统”的 M1 阶段，制定一个全面的测试策略。我将确保：
+
+- **M1.1 核心攻击与基础框架**：代码级别的正确性能够被验证。
+- **M1.2 关卡布置与集成验证**：玩家在 PIE 模式下能完整执行核心体验循环（移动 → 攻击 → 命中目标），且所有功能稳定无退步。
+
+我的最终交付物是一份可执行的测试计划和一份完整的测试报告模板，用于在 M1.2 结束时生成最终的 QA 验收报告。
+
+### 2. 当前需求如何兼容已有系统
+
+我的测试策略必须与现有系统及其约束完全兼容，不能引入任何假设冲突。
+
+- **测试目标兼容性**：我不会测试任何非目标项（如角色动画、UI/HUD、AI行为），以避免引入不必要的测试依赖。
+- **测试数据与 EBus 契约**：
+    - **输入模拟**：测试将直接调用 `SoulsAttackComponent` 的公共接口（如 `SimulateLightAttack()`, `SimulateHeavyAttack()`），或者监听 `AzFramework::InputChannel` 事件。这避免了对复杂输入系统的依赖，并且不修改 `PlayerControllerComponent`。
+    - **战斗事件监听**：测试组件将绑定到 `SoulsCombatBus`，监听 `OnAttackHit` 事件，以验证攻击命中逻辑的正确性。这与 GameDirectorAgent 定义的碰撞契约一致。
+    - **体力检查**：测试将验证攻击前是否调用了 `SoulsPlayerDataBus::RequestStamina`，攻击后是否调用了 `ConsumeStamina`。如果该接口不存在，测试将降级为仅验证组件内联的体力逻辑。
+- **场景实体兼容性**：测试将仅依赖现有的 `Player_Cube` 和 `Target_Cube` 实体。`LevelDirectorComponent` 的测试将通过手动创建 `SpawnPoint` 实体并验证其部署行为来完成，不依赖特定场景布局。
+- **O3DE 测试框架兼容性**：所有自动化测试将通过 O3DE 的 `AZ::Test` 框架实现，以 `SoulsAttackTestComponent` 的形式存在于 `Editor` 或 `GameLauncher` 的 `-BatchMode` 中。这与 `AutomationTestAgent` 的设计保持一致。
+
+### 3. 我要交付的具体清单
+
+作为 QAAgent，我的产出物是测试计划和报告，指导如何验证和评价 M1 阶段的工作。
+
+1.  **`/docs/test/M1_Attack_Test_Plan.md`（M1 攻击系统与关卡布置测试计划）**
+    -   **内容**：一个细粒度的测试计划，覆盖 M1.1 和 M1.2 两个里程碑。
+        -   **M1.1 核心功能测试（静态代码审查 + 组件测试）**：
+            -   **测试1.1.1**: 验证 `SoulsAttackComponent` 能否被添加到实体并正确 `Activate()`/`Deactivate()`。 **（通过 `AutomationTestAgent` 的组件测试实现）**
+            -   **测试1.1.2**: 验证 `SoulsAttackComponent` 的公共接口（`SimulateLightAttack`, `SimulateHeavyAttack`）能否被正确调用，并触发对应的 EBus 事件。 **（通过手动测试，查看 `sys_editor_log`）**
+            -   **测试1.1.3**: 验证 `LevelDirectorComponent` 的骨架代码能否被编译和反射，在 Editor 组件列表中可见。 **（通过 `BuildMasterAgent` 的编译验证）**
+        -   **M1.2 集成与冒烟测试（Editor PIE 模式）**：
+            -   **测试1.2.1 (冒烟测试)**: 在 `M1_TrainingGround_Attack_Test` 场景中，进入 PIE 模式。验证：
+                -   场景不崩溃。
+                -   `Player_Cube` 正常出现，`SoulsAttackComponent` 已附加。
+                -   至少有 3 个 `Target_Cube` 被正确部署（位置与 `LevelDirectorComponent` 配置一致）。
+            -   **测试1.2.2 (功能测试)**: 执行以下操作序列，并记录结果：
+                -   **轻击**：对 `Target_Cube` 按下轻击键。 **预期**: `Player_Cube` 缩放至 0.8x，`Target_Cube` 闪白。
+                -   **重击**：对 `Target_Cube` 按下重击键。 **预期**: `Player_Cube` 缩放至 0.5x 持续 0.3s，`Target_Cube` 闪白并向后位移（击退效果）。
+                -   **连击**：连续按下三次攻击键。 **预期**: 每次攻击间隔不超过 0.8s，第三段攻击的判定框明显扩大，`Target_Cube` 有更强的视觉反馈。
+                -   **无输入中断**：发动一次轻击后，等待 1.5 秒，校验连击窗口是否关闭，并确认无法触发第二段攻击。
+            -   **测试1.2.3 (验证性测试)**: 在连续 60 秒的极端操作下（疯狂按键攻击），验证是否出现任何崩溃、断言失败或内存泄漏。 **（通过 O3DE 的 `EMotion FX` 或 `AZ::Profiler` 进行健康检查）**
+            -   **测试1.2.4 (无退步测试)**: 执行原有 M1.0 冒烟测试中的移动、闪避、跳跃等操作，确认这些核心功能完全不受新组件的影响。 **测试用例包括**：从 `PlayerSpawnPoint` 开始，执行 `WASD` 移动 5 秒，按 `Shift` 闪避 3 次，按 `Space` 跳跃 3 次。所有操作均不触发任何错误。
+
+    -   **验收标准对应关系**：
+        | 验收标准 (来自 GameDirector) | 对应测试用例 |
+        | :--- | :--- |
+        | **A1 (功能性)** | 1.2.1, 1.2.2 |
+        | **A2 (限制性)** | 1.2.2 (无输入中断) |
+        | **A3 (稳定性)** | 1.2.3 |
+        | **A4 (关卡布置)** | 1.2.1 |
+        | **A5 (无退步)** | 1.2.4 |
+        | **A6 (准确性)** | 1.2.2 (1.5m 命中) |
+        | **A7 (唯一性)** | 1.2.2 (单次只命中一个) |
+        | **A8 (安全性)** | 1.2.3 (健康检查) |
+
+2.  **`/docs/test/M1_Attack_Test_Report.md`（测试报告模板）**
+    -   **内容**：一个带占位符的报告模板，用于在 M1.2 集成验证阶段填充测试结果。
+    ```markdown
+    # M1 攻击系统与关卡布置 QA 报告
+
+    ## 测试环境
+    -   O3DE 版本: [SHA]
+    -   XXProject 分支: `feature/m1.2_attack_level`
+    -   测试日期: [YYYY-MM-DD]
+
+    ## 测试结果摘要
+    | 测试模块 | 通过率 |
+    | :--- | :--- |
+    | 核心攻击功能 | [%] |
+    | 关卡部署系统 | [%] |
+    | 无退步验证 | [%] |
+    | 稳定性（60s 压力） | [%] |
+
+    ## 详细测试结果
+    | 测试 ID | 测试描述 | 预期结果 | 实际结果 | 状态 (PASS/FAIL) | 备注 |
+    | :--- | :--- | :--- | :--- | :--- | :--- |
+    | 1.2.1 | PIE 模式冒烟 | 场景正常，3个 Target_Cube 部署 | [待填写] | [待填写] | |
+    | 1.2.2a | 轻击功能 | Player 缩放, Target 闪白 | [待填写] | [待填写] | |
+    | 1.2.2b | 重击功能 | Player 缩放, Target 闪白并位移 | [待填写] | [待填写] | |
+    | 1.2.2c | 连击功能 | 三段攻击成功，第三段判定框增大 | [待填写] | [待填写] | |
+    | 1.2.2d | 连击窗口中断 | 等待1.5s后无法触发第二段 | [待填写] | [待填写] | |
+    | 1.2.3 | 60秒压力测试 | 无崩溃/断言/泄漏 | [待填写] | [待填写] | |
+    | 1.2.4 | 无退步验证 | 移动/闪避/跳跃正常 | [待填写] | [待填写] | |
+
+    ## 缺陷报告
+    | 缺陷ID | 严重程度 | 描述 | 状态 |
+    | :--- | :--- | :--- | :--- |
+    | BUG-001 | [Crash/Bug/Blocker] | [描述] | [Open/Fixed/Closed] |
+
+    ## 验收结论
+    **是否满足 M1 验收标准:** [是/否]
+
+    **QA Agent 签名:** [姓名]
+    ```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **高 (阻塞)** | **核心依赖。** 其产出的 `M1_Attack_Level_UX_Spec.md` 和 `M1_Attack_Collision_Requirements.md` 中包含了我需要编写测试用例的所有**验收标准**。没有这些标准，我的测试计划是盲目的。 |
+| **CombatDesignerAgent** | **高 (阻塞)** | **核心依赖。** 我需要其输出的攻击序列帧数据（前摇、激活帧、后摇时长）来设计针对性的计时测试（例如：在激活帧内验证碰撞体存在性）。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心依赖。** 我需要其产出的 `SoulsAttackComponent` 和 `LevelDirectorComponent` 的代码，以及 `o3de_codegen_spec` 来确保我能够编写可执行的测试脚本。没有可编译的组件，我的所有测试计划都是空谈。 |
+| **BuildMasterAgent** | **高 (阻塞)** | **核心依赖。** 我需要一个 `Profile` 配置下编译通过的 Editor 或 GameLauncher，才能执行我的测试。编译失败是绝对的阻塞项。 |
+| **AutomationTestAgent** | **中** | **低风险依赖。** 他的自动化测试组件（`SoulsAttackTestComponent`）可以作为我的手动测试的补充。但我可以完全依赖手动测试，所以这不阻塞 M1.2 的验证。 |
+| **LevelDesignerAgent** | **中** | **低风险依赖。** 他设计的 `M1_TrainingGround_Attack_Test.md` 只是定义了测试场景的布局。我可以使用一个通用的、只包含 `Player_Cube` 和几个 `Target_Cube` 的最小场景进行测试，不依赖特定的复杂布局。所以这个依赖是可选的。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有交付物都是纯文本文档（计划、报告）。我不需要操作 Editor 或文件系统。我只需要在未来的 M1.2 阶段，有可运行的构建即可执行测试。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `SoulsAttackComponent` 的输入模拟接口未暴露。**
+    -   **验证方式**: 在 `GameplayProgrammerAgent` 代码提交后，检查 `SoulsAttackComponent.h` 中是否有公共的 `SimulateAttack()` 或 `RegisterInputEvent()` 方法。如果不存在，我将无法通过脚本驱动攻击。
+    -   **缓解措施**:
+        1.  在我的测试计划中，**明确要求** `GameplayProgrammerAgent` 提供至少一个公共的 `SimulateAttack(AttackType type)` 方法用于测试。
+        2.  **降级方案**: 如果 `SimulateAttack` 方法不存在，我的测试将降级为**仅通过手动按键操作**进行。但这将大幅降低测试效率，并增加手动回归成本。我将将此作为阻塞缺陷报告。
+
+-   **风险2 (中): `LevelDirectorComponent` 的部署逻辑在 `Deactivate()` 时未能完全清理，导致场景残留。**
+    -   **验证方式**: 在 PIE 模式下，部署 `Target_Cube` 后退出 PIE 模式。重新进入 PIE 模式，检查场景中是否出现残影或多余的实体。
+    -   **缓解措施**: 在测试计划中，增加一个专门的“重入测试”（Re-entrance Test）。如果发现场景残留，我将作为 Bug 报告。
+
+-   **风险3 (低): 手动测试计划本身可能遗漏极端情况。**
+    -   **验证方式**: 在 M1.2 集成验证前，由 `AutomationTestAgent` 的自动化测试脚本覆盖更多边界场景（如网络异常、输入风暴）。但这不作为我的核心责任。
+    -   **缓解措施**: 我的测试报告模板中包含了“稳定性（60s 压力）”部分，通过人为持续操作来暴露一些极端问题。这虽然不是最完善的，但在 M1 阶段是足够的。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: **输出 `/docs/test/M1_Attack_Test_Plan.md` 和 `/docs/test/M1_Attack_Test_Report.md`**。这是本轮最重要的交付物。
+    2.  **等待输入**:
+        - **高优先级**: 等待 **GameDirectorAgent** 和 **CombatDesignerAgent** 的输出，以更新测试用例中的具体计时和参数。
+        - **高优先级**: 等待 **GameplayProgrammerAgent** 产出代码和 `o3de_codegen_spec`。
+        - **中等优先级**: 等待 **BuildMasterAgent** 的成功编译报告。
+    3.  **启动下游**: 将我的测试计划通知给 **GameplayProgrammerAgent**、**AutomationTestAgent** 和 **BuildMasterAgent**，让他们了解我在 M1.2 阶段的验证要求（特别是需要暴露 `SimulateAttack` 接口）。
+    4.  **初始执行**: 当 M1.2 的可运行构建就绪时，我将根据测试计划手动执行所有测试用例，并填写测试报告。如果任何验收标准未通过，我将立即标记其为“失败”，并向 `ProducerAgent` 和其他相关 Agent 报告。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。我的所有交付物均为纯文本文档，不涉及 Editor 或文件系统的修改。
+
+---
+
+**QAAgent 本轮输出结束。** 我已为 M1 阶段攻击系统与关卡布置定义了清晰的测试计划和报告模板。我将等待 `GameplayProgrammerAgent` 的代码和 `BuildMasterAgent` 的成功编译，之后在 M1.2 集成验证阶段执行测试并生成 QA 报告。

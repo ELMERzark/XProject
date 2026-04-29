@@ -158,14 +158,22 @@ def _normalize_sources(source: str | Iterable[tuple[str, str]] | None) -> list[t
 
 def _extract_editor_action_specs(text: str) -> list[dict[str, Any]]:
     specs: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
     for block in _candidate_json_blocks(text):
         try:
             payload = json.loads(block)
         except json.JSONDecodeError:
             continue
         spec = _unwrap_editor_action_spec(payload)
-        if spec is not None:
-            specs.append(spec)
+        if spec is None:
+            continue
+        # Deduplicate by canonical JSON. The same spec is typically discovered twice:
+        # once by the markdown ``` fence regex and once by the balanced { } walker.
+        key = json.dumps(spec, sort_keys=True, ensure_ascii=False)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        specs.append(spec)
     return specs
 
 

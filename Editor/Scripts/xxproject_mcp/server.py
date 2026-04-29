@@ -11,7 +11,51 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .asset_tools import handle_asset_import_plan, handle_scriptcanvas_generate
+from .entity_tools import (
+    handle_component_add,
+    handle_component_set_property,
+    handle_entity_create,
+    handle_entity_rename,
+)
+from .level_tools import (
+    handle_encounter_place,
+    handle_level_blockout_generate,
+    handle_level_save,
+    handle_lighting_setup,
+    handle_prefab_create,
+)
 from .material_tools import handle_material_set_properties
+from .read_tools import (
+    handle_asset_list,
+    handle_component_describe,
+    handle_editor_get_state,
+    handle_entity_list,
+    handle_log_read,
+    handle_project_read_manifest,
+)
+
+
+TOOL_HANDLERS = {
+    "o3de_project_read_manifest": handle_project_read_manifest,
+    "o3de_editor_get_state": handle_editor_get_state,
+    "o3de_entity_list": handle_entity_list,
+    "o3de_component_describe": handle_component_describe,
+    "o3de_asset_list": handle_asset_list,
+    "o3de_log_read": handle_log_read,
+    "o3de_entity_create": handle_entity_create,
+    "o3de_entity_rename": handle_entity_rename,
+    "o3de_component_add": handle_component_add,
+    "o3de_component_set_property": handle_component_set_property,
+    "o3de_prefab_create": handle_prefab_create,
+    "o3de_level_save": handle_level_save,
+    "o3de_level_blockout_generate": handle_level_blockout_generate,
+    "o3de_encounter_place": handle_encounter_place,
+    "o3de_lighting_setup": handle_lighting_setup,
+    "o3de_material_set_properties": handle_material_set_properties,
+    "o3de_asset_import_plan": handle_asset_import_plan,
+    "o3de_scriptcanvas_generate": handle_scriptcanvas_generate,
+}
 
 _SERVER = None
 _SERVER_PUMP = None
@@ -188,13 +232,14 @@ def _make_handler(project_root, config):
 
 def dispatch_tool_call(payload, project_root, config):
     tool = payload.get("tool")
-    if tool == "o3de_material_set_properties":
-        return handle_material_set_properties(payload, project_root, config)
-    return {
-        "status": "blocked",
-        "error": "Unsupported tool: {}".format(tool),
-        "operation_id": payload.get("operation_id"),
-    }
+    handler = TOOL_HANDLERS.get(tool)
+    if handler is None:
+        return {
+            "status": "blocked",
+            "error": "Unsupported tool: {}".format(tool),
+            "operation_id": payload.get("operation_id"),
+        }
+    return handler(payload, project_root, config)
 
 
 def start_from_project(project_root):

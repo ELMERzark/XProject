@@ -697,3 +697,709 @@
 ---
 
 **LightingAgent 本轮输出结束。** 我已为 M1.x 原型定义了完整的照明方案和具体的 Editor 操作计划。此方案完全兼容项目长期记忆（无辉光、纯净感），并依赖于 `LevelDesignerAgent` 的场景创建。我将等待其场景就绪后，提出正式的 `dry-run / needs approval` 请求以应用照明。
+## 2026-04-29T05:43:53.904549+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，LightingAgent 已启动。我已收到 ProducerAgent 的计划、上游 GameDirectorAgent 的体验目标以及项目长期记忆，正在根据 MAF 工作流执行我的职责。我的专注领域是光照氛围和后期处理，这在 M1 阶段以代码和纯文本规划为主。
+
+---
+
+### 1. 我理解的目标
+
+作为 LightingAgent，我的核心职责是在 M1 原型阶段（`core_loop`, `stats_balance`, `level_world` 模块）定义光照和后期处理的基调与方向，并确保其为后续阶段的扩展做好准备。
+
+**核心目标**:
+-   **定义 M1 阶段的光照基调**: 为 `M1_TrainingGround` 场景设定一个简单、清晰、功能性强的光照方案，以支持核心游戏玩法的可读性，并奠定 Souls-like 游戏应有的“压抑、孤寂”视觉基调的雏形。
+-   **规划后期处理需求**: 定义 M1 阶段所需的极简后期处理配置，确保 HUD 上的 HP/SP 数据清晰可见，并为 M2 阶段引入 VFX 后所需的更复杂后期处理预留空间。
+-   **不阻塞开发**: 我的交付物是纯设计文档和未来的低风险配置计划，不依赖任何代码或关卡产出，不会成为 M1 阶段任何 engineering agent 的阻塞项。
+-   **为未来阶段对齐**: 我的光照计划和后期处理方向将为 M2 阶段的 `feedback_audio_vfx` 和 M3 阶段的 `enemy_ai` 提供视觉环境基准。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作（光照与后期处理设计）**完全兼容**且**主动利用**了现有项目记忆中的系统、数据和理念。
+
+-   **兼容极简美术策略**: M1 阶段使用默认 Cube。我的光照目标是将注意力集中在 Cube 的**运动轨迹**和**状态变化**上，而不是通过复杂的光照来表现其材质。我将使用 **定向光（Directional Light）** 作为主光源，为场景提供清晰的明暗对比，使 Cube 的移动和旋转更加醒目。背景使用微弱的 **环境光（Ambient Light）**，避免场景完全黑暗，但也不提供过多细节，从而让玩家聚焦于核心 gameplay。
+-   **兼容 HUD 可读性**: 由于 HUD 仅在屏幕上显示简单的文本和矩形条，我的后期处理配置必须确保 HUD 元素不被光照影响，保持高对比度和清晰度。这可以通过在后期处理堆栈中禁用影响 UI 的泛光（Bloom）和色调映射（Tone Mapping）效果来实现，或者确保它们只在非常低的强度下应用，不淹没 UI 信息。
+-   **兼容叙事与关卡**: `NarrativeDesignerAgent` 的“校准穹顶”概念和 `LevelDesignerAgent` 的纯净场景，为我提供了绝佳的“零干扰”光照环境。我的光照方案将强化这种“实验室”或“虚拟现实测试场”的感觉，而不是试图模拟自然光。我可以使用一个单一的、角度明确的定向光，配合一个平坦的、无细节的灰色地面材质，来营造这种氛围。
+-   **兼容性能基线**: 我的光照方案必须极简，不会对性能基线（特别是 `cpu_controller_tick_ms`）产生实质性影响。我将避免使用动态阴影、体积雾或复杂的全局光照（如 GI）。使用静态烘焙光照（Lightmap）是最佳选择，但 M1 阶段我们甚至可以使用完全的光照预先计算（如 Precomputed Lighting），将光源视为静态环境的一部分，从而在运行时零性能开销。
+
+**总结**: 我的光照和后期处理设计将服务于“可玩性”和“功能性”，而非“视觉表现”。这完全符合 M1 阶段的定位。
+
+### 3. 我要交付的具体清单
+
+我将通过两个核心文档来定义我的交付物。
+
+**交付物 1: `/doc/lighting/M1_Lighting_Plan.md`**
+
+-   **内容结构**:
+    1.  **总体光照基调**:
+        -   **风格**: “功能性极简主义”（Functional Minimalism）。强调清晰度、对比度和聚焦，避免视觉干扰。
+        -   **感受词**: 清晰（Clear）、孤寂（Lonely）、专注（Focused）。
+        -   **色温**: 使用冷色调（如 5500K ~ 6500K）作为主光源，营造孤独、高科技或神秘感。如果 `CreativeDirectorAgent` 希望更“黑暗之魂”式的压抑感，可以稍后调整为更暖、更低饱和度的色调。
+    2.  **具体光照设置 (基于 `M1_TrainingGround` 场景)**:
+        -   **主光源 (Directional Light)**:
+            -   **角度**: 从玩家头部右后方约 45 度角照射，角度朝下。这能突出 Cube 的立体感，并在其移动方向产生清晰的影子（如果有）。
+            -   **强度**: 中等强度，确保所有表面（包括默认灰色材质）都有足够的亮度，以便玩家轻松辨认。
+            -   **颜色**: 冷白（Hex: #E6F0FF）。
+            -   **阴影**: **不启用**。启用阴影会增加性能开销，且对初始体验帮助不大。未来 M2 阶段可考虑启用。
+        -   **环境光**:
+            -   **强度**: 较低，约为定向光强度的 20%。
+            -   **颜色**: 深灰色（Hex: #333333）。目的是防止场景陷入绝对黑暗，但不提供任何方向感。
+        -   **地面材质**:
+            -   **材质**: 使用一个非常浅的中性灰色（Base Color: #CCCCCC），轻微粗糙（Roughness: 0.8）。这将提供一个干净的背景来对比 Cube 和 `Target_Stake`。
+        -   **天空球**: **不使用**。或者使用一个纯色的天空球（颜色与定向光环境光匹配，例如深灰色），以避免视觉杂乱。
+    3.  **后期处理设置 (Post Process)**:
+        -   **Tonemapping (色调映射)**: **保持默认的 ACES 或 Filmic**，但强度降低到 0.2 左右，以保持自然感。HUD 应完全不受此影响。
+        -   **Bloom (泛光)**: **禁用**。在 M1 阶段不需要。
+        -   **Depth of Field (景深)**: **禁用**。所有物体保持清晰对焦。
+        -   **Vignette (暗角)**: **禁用**。暗角会干扰对 HUD 信息的读取。
+        -   **Color Grading (颜色分级)**: 可以添加一个非常轻微的冷色调滤镜（-5% 蓝色偏移），以强化“孤寂”感，但不能影响 HUD 颜色。
+        -   **Exposure (曝光)**: 设置为**手动模式（Manual）**，以确保场景亮度恒定，不受玩家移动影响。HUD 也应使用与场景曝光无关的渲染层面。
+
+**交付物 2: `/doc/lighting/M1_Lighting_Checklist.md`**
+
+-   **内容结构** (作为未来 M1.1 集成后的验证标准):
+    -   [ ] 主定向光已正确放置，角度清晰。
+    -   [ ] 环境光强度较低，不干扰主光。
+    -   [ ] 阴影未启用，无性能开销。
+    -   [ ] 地面材质为浅中性灰色，无图案。
+    -   [ ] 天空球未使用或为纯色。
+    -   [ ] 所有后期处理效果已按要求禁用或降低强度。
+    -   [ ] HUD 元素在光照下清晰可读，不受后期处理影响。
+    -   [ ] 场景加载后，光照和后期处理设置立即生效，无需玩家交互。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **LevelDesignerAgent** | **中 (非阻塞)** | 其创建的 `M1_1_TrainingGround.prefab` 将包含场景的实体（如 `Player_Cube`, `Target_Stake`）和基本几何。我的光照计划需要在场景中存在这些实体才能生效，但我不需要等待其完成才能输出我的计划。我可以输出一个通用的光照配置，由 LevelDesignerAgent 后续应用。 |
+| **CreativeDirectorAgent** | **低** | 其定义的世界观基调（“Souls-like”）将为我优化色温和氛围提供参考。但 M1 阶段“功能性极简主义”的光照风格是普遍适用的，不依赖其具体输出。 |
+| **TechnicalDirectorAgent** | **低** | 其确认的架构方案（纯 C++，无 LyShine UI）确保了光照和后期处理组件可以通过纯 C++ 代码控制，而不是依赖于复杂的 UI 脚本。这符合我的极简原则。 |
+| **GameplayProgrammerAgent** | **极低** | 我的光照设置是纯场景级配置，不涉及任何游戏逻辑。如果需要根据玩家状态（如受伤、闪避）改变光照，那是 M2 阶段的工作。 |
+| **O3DE/MCP 能力** | **需要 (未来)** | M1.1 集成后，当 `LevelDesignerAgent` 的 `M1_1_TrainingGround.prefab` 就绪时，我将需要一次 **Editor MCP 操作** 来实际应用光照和后期处理设置。但在此之前，我只需输出计划文档。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (极低): 我设定的光照计划（如使用定向光+环境光）与 `TechnicalDirectorAgent` 确认的 O3DE 光照默认行为不符**。
+    -   **验证方式**: 在 M1.1 集成后，通过 Editor 预览场景，确认光照效果是否符合预期。如果基于物理的光照（PBR）渲染模式导致 Cube 看起来很暗，则需要调整光源强度或材质设置。
+    -   **缓解措施**: 我的计划是概念性的。实际实现时，`LevelDesignerAgent` 或 `GameplayProgrammerAgent` 需要根据 O3DE 的默认光照材质进行微调（例如，增加 `Roughness` 或调整 `Metallic` 值），以达到预期效果。我将在计划中注明这一弹性。
+
+-   **风险2 (低): 后期处理设置（如色调映射）无意中影响了 HUD 的可读性**。
+    -   **验证方式**: 在 M1.1 集成后，通过 Editor PIE 模式运行游戏，检查 HUD 的 HP/SP 文字和条是否清晰、无偏色、无闪烁。
+    -   **缓解措施**: 在 `/doc/lighting/M1_Lighting_Plan.md` 中明确要求：“HUD 渲染层必须完全独立于场景的后期处理堆栈。” 这是技术实现的指导原则。如果未来发现冲突，`TechnicalDirectorAgent` 或 `UXDesignerAgent` 需要介入解决，但这不是我的责任。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/lighting/M1_Lighting_Plan.md` 和 `/doc/lighting/M1_Lighting_Checklist.md`。
+    2.  **等待输入**: 等待 **LevelDesignerAgent** 完成 `M1_1_TrainingGround.prefab` 的创建，以便在其上应用光照。
+    3.  **启动下游**: 将我的光照计划通知给 **LevelDesignerAgent**: “我的光照计划已就绪。请在你的 `.prefab` 创建完成后，根据 `/doc/lighting/M1_Lighting_Plan.md` 配置场景的光照和后期处理设置。或者，在集成阶段，由你来应用我的配置。”
+    4.  **长期行动**: 在 M2 阶段（`feedback_audio_vfx` 模块）启动前，与 `CreativeDirectorAgent` 和 `CombatDesignerAgent` 对齐，了解技能和 VFX 的设计方向，以便在 M2 阶段更新光照和后期处理计划。
+
+### 6. 是否需要 MCP 操作 Editor 及对应权限
+
+**需要，但标记为 `dry-run / needs approval`。** 我的计划需要在 O3DE Editor 中通过实体和组件的形式来实现。
+
+-   **操作**: 设置 `M1_1_TrainingGround` 场景的光照和后期处理。
+-   **内容**:
+    1.  **添加实体**: 创建一个名为 `Global_Lighting` 的空实体作为父节点，用于管理所有光照和后期处理组件。
+    2.  **添加组件**:
+        -   在 `Global_Lighting` 上添加 `Directional Light Component`，设置其参数（角度、强度、颜色、无阴影）。
+        -   在 `Global_Lighting` 上添加 `Environment Probe` 组件，提供场景的间接光照（设置为简单、均匀的环境光颜色，例如深灰色）。
+        -   在 `Global_Lighting` 上添加 `PostFX Layer Component` 和 `Exposure Control Component`，设置手动曝光模式。
+        -   添加一个 `PostFX Gradient` 组件或使用 `Color Grading` 组件来应用我定义的冷色调滤镜和轻微的色调映射效果。
+        -   **重要**: 此操作依赖于 `LevelDesignerAgent` 已经创建了 `.prefab` 文件，并且场景可以加载。在 M1.1 集成完成前，**此操作为 `dry-run`，不会实际保存到项目中**。
+-   **审批理由**: 修改场景的 `.prefab` 是一个低风险操作，但需要确保与其他 agent 的修改不冲突。我将在请求中提供详细的 JSON 配置，由 `LevelDesignerAgent` 或 `ProducerAgent` 审批后执行。
+
+---
+
+**LightingAgent 本轮输出结束。** 我已为 M1 原型定义了一套清晰、功能性的光照和后期处理计划，确保核心游戏玩法可读性高，并为未来视觉扩展预留了空间。我的工作与现有系统完全兼容，不产生任何工程阻塞。等待 LevelDesignerAgent 的 `.prefab` 就绪后，我将通过 `dry-run` MCP 操作进行配置。
+## 2026-04-29T06:54:04.180189+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，LightingAgent 已启动。我负责为 `M1_TrainingGround` 场景提供光照曝光和后期处理方向，确保在零美术资产下，场景具备可读性和初步的游戏氛围。
+
+---
+
+## LightingAgent – 工作输出
+
+### 1. 我理解的目标
+
+基于 ProducerAgent 的路由和项目记忆，我的任务是为 M1 原型阶段提供光照和后期处理规划。核心要求是：
+-   **场景**: `M1_TrainingGround`，一个纯灰盒场景，包含 `Player_Cube`， `Target_Stake`，基础地面。
+-   **目标**: 确保玩家在灰盒场景中能清晰辨识几何体、距离和方向，为后续战斗和移动测试提供基础视觉条件。
+-   **约束**: 不使用任何外部美术资产（贴图、模型、HDRi 环境贴图）。所有光照必须是引擎默认或程序化生成的。
+-   **性能**: 保持轻量，避免不必要的阴影和光照计算，确保在低配机器上也能达到稳定帧率。
+
+### 2. 当前需求如何兼容已有系统
+
+我的规划直接服务于 `LevelDesignerAgent` 和 `EditorToolsAgent` 的场景布局。它将为 `GameDirectorAgent` 定义的“体验目标”（清晰的可读性，基本的沉浸感）提供基础支撑。
+
+-   **与 `LevelDesignerAgent` 的兼容性**: 我定义的光照设置（方向光、天光、后期处理）将直接在 `LevelDesignerAgent` 创建的 `M1_TrainingGround` 场景中配置。我的文档将作为 `LevelDesignerAgent` 在 Editor 中配置场景时的直接参考。
+-   **与项目记忆的兼容性**: 项目记忆中的 `NarrativeDesignerAgent` 框架将默认立方体解释为“执行体”。我的光照计划（高对比度、低饱和度）与这种“熵域”的叙事基调（冷静、功能主义、略带压抑）高度契合，不会破坏其设计意图。
+-   **与 EBus 和数据契约的兼容性**: 光照和后期处理属于纯视觉效果，不引入任何新的 EBus 事件、数据模型或游戏逻辑。它不影响 `SoulsPlayerDataBus`，`SoulsCombatBus` 或任何组件。**完全无侵入**。
+
+### 3. 我要交付的具体清单
+
+我将产出以下两份文档，直接指导 Editor 中的配置工作。
+
+#### 交付物 1: `/doc/lighting/M1_Lighting_Plan.md`
+
+**内容**:
+1.  **光照技术选型 (Atom Renderer)**:
+    -   **主方向光 (Sun)**: 使用 `Directional Light` 组件。设置为冷色调 (色温 6500K)，强度 `1.5 lux`，角度 `45度俯角，20度偏转角`，用于产生基本的方向感和高对比度阴影。
+    -   **环境光 (Sky)**: 使用 `ImageBasedL lighting` 组件。**不使用 HDRi 贴图**，而是启用 `Use Hemisphere` 选项，设置 `Top Color` (`#1a2b3c`，深蓝灰) 和 `Bottom Color` (`#0d1b2a`，更深的墨色)。这提供均匀的漫反射照明，避免产生死黑区域。
+    -   **补光 (Fill Light)**: 在玩家初始生成位置前方 `(5, 0, 2)` 处添加一个 `Point Light` 组件。强度 `100 candela`，暖色 (色温 4500K)。**作用**: 确保 `Player_Cube` 在默认视角下不会显得过暗，始终有一个明亮面，方便玩家观察其朝向和位置。
+    -   **阴影**: 主方向光启用 `Shadows`，分辨率 512x512。Shadow Cascades 设置为 2。**性能考虑**: 低分辨率阴影足以在灰盒场景中提供深度感，且开销极低。
+
+2.  **后期处理 (PostFX) 配置**:
+    -   在 `M1_TrainingGround` 场景上挂载 `PostFX Layer` 组件，并附加一个 `Tone Mapper` 和 `Color Grading` 覆层。
+    -   **曝光 (Exposure)**: 设置为 `Manual`，值 `-1.0 EV`。**理由**: 手动控制曝光，防止场景中的明亮区域（如方向光）破坏 `Player_Cube` 的纯色外观，使其保持中性灰色。同时略微压低亮度，营造“熵域”的冷静氛围。
+    -   **色温 (Color Temperature)**: 设置为 `5500K` (中性)。
+    -   **饱和度 (Saturation)**: 设置为 `-0.2`。**理由**: 轻微去饱和，降低灰盒场景中可能出现的杂色干扰，使玩家更专注于几何形状和位置关系，符合“功能主义”体验目标。
+    -   **对比度 (Contrast)**: 设置为 `+0.1`。与饱和度配合，增强边缘清晰度，提升可读性。
+    -   **泛光 (Bloom)**: 关闭 (`Intensity = 0`)。**性能考虑**: 灰盒场景不需要任何泛光效果，节省 GPU 开销。
+
+3.  **光照贴图与烘焙**:
+    -   全动态光照，**无需烘焙**。所有光照计算在运行时实时进行。这符合 M1 原型阶段快速迭代的需求。
+
+4.  **性能预算**:
+    -   目标: 单一光照设置下，场景渲染的 `GPU Frame Time` 不应超过 **2ms** (在 1080p，中等画质下)。
+    -   监控方式: 通过 `AZ::RPI::DebugDisplay` 在 PIE 模式下查看帧时间。
+
+#### 交付物 2: `/doc/lighting/M1_PostFX_Preset.md`
+
+**内容**:
+一个预定义的后期处理预设，以 JSON 格式呈现，方便 `EditorToolsAgent` 或 `LevelDesignerAgent` 直接应用于场景。
+
+```json
+{
+  "postfx_preset": {
+    "name": "M1_Combat_Clear",
+    "exposure_compensation": -1.0,
+    "color_grading": {
+      "temperature": 5500,
+      "saturation": -0.2,
+      "contrast": 0.1
+    },
+    "bloom": {"enabled": false, "intensity": 0.0},
+    "tonemapper": "ACES (Film)"
+  }
+}
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **LevelDesignerAgent** | **高 (阻塞)** | **核心阻塞依赖。** `LevelDesignerAgent` 必须已经创建并保存 `M1_TrainingGround` 场景，我才能在其中配置光照和后期处理。我必须等待其完成场景块搭建。 |
+| **EditorToolsAgent** | **高 (阻塞)** | **执行依赖。** `EditorToolsAgent` 将负责在 O3DE Editor 中实际执行我规划的光照组件添加和参数设置。我需要将我的 `.md` 文档和 `.json` 预设交付给它。 |
+| **BuildMasterAgent / DevOpsAgent** | **低** | 假设 Editor 已经能成功编译并加载项目场景。我的工作不需要新的 C++ 代码，所以不构成阻塞。 |
+| **TechnicalDirectorAgent** | **低 (参考)** | 我的技术选型（全动态光照、Atom 默认组件）符合行业标准，无需特殊技术审核。 |
+| **O3DE/MCP 能力** | **本轮需要，标记为 `dry-run / needs approval`**。 | |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): `LevelDesignerAgent` 在场景中放置了过多或过亮的默认光源，与我规划的光照方案冲突**。
+    -   **验证方式**: 在 M1.1 集成时，由 `GameDirectorAgent` 或 `QAAgent` 在 PIE 模式下检查场景，确认是否存在非预期的过亮/过暗区域或多余光源实体。
+    -   **缓解措施**: 在 `/doc/lighting/M1_Lighting_Plan.md` 中明确声明：“所有非本规划定义的光源实体，应在 Editor 中暂时隐藏或被移除，以保证光照环境的一致性。”这是一个命名规范层面的要求，并非架构阻塞。
+
+-   **风险2 (低): 手动曝光 (`-1.0 EV`) 在某些视角或特定时间点时，可能导致场景某些角落过暗，影响可读性**。
+    -   **验证方式**: 由 `QAAgent` 在 PIE 模式下从多个角度（正面、背面、侧向、低角度、高角度）进行视觉检查。
+    -   **缓解措施**: 这是一个**参数调整**，而非重构。如果出现过暗区域，我可以将曝光补偿从 `-1.0` 调整到 `-0.5`，或增强补光强度。这是一个低风险、可快速迭代的调整。
+
+-   **风险3 (低): 仅基于 OpenXR 的手动曝光方案，在非标准显示器（如 HDR 显示器）上效果不佳**。
+    -   **验证方式**: 在 M1.2 QA 阶段，如果使用 HDR 显示器，由 `QAAgent` 报告视觉一致性。
+    -   **缓解措施**: 这是 M1 阶段的非目标。我在规划中明确“不使用 HDR”。如果未来需要支持 HDR，M3 或后续阶段由 `LightingAgent` 重新规划曝光策略。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/lighting/M1_Lighting_Plan.md` 和 `/doc/lighting/M1_PostFX_Preset.md`。
+    2.  **等待输入**: **等待** `LevelDesignerAgent` 创建 `M1_TrainingGround` 场景。
+    3.  **启动下游**: 将我的光照计划文档和 PostFX 预设文件以 **`dry-run / needs approval`** 的 MCP 请求形式发送给 **EditorToolsAgent** 和 **LevelDesignerAgent**。请他们根据规划配置场景的光照和后期处理组件。
+    4.  **初始执行**: 在 `LevelDesignerAgent` 的场景就绪后，通过 Editor MCP 工具，应用我的预设并验证。我不需要等待代码编译。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**需要，高风险，需要审批。**
+
+在本轮工作流中，我需要提交一个 **`dry-run / needs approval`** 的 MCP Editor 请求，用于指导 `EditorToolsAgent` 配置场景光照。
+
+**操作**: 在 `M1_TrainingGround` 场景中配置光照组件。
+
+```json
+{
+  "editor_action_spec": {
+    "version": 1,
+    "summary": "为 M1_TrainingGround 场景应用初始光照和后期处理配置。",
+    "source_agents": ["LightingAgent"],
+    "actions": [
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_lighting_setup",
+        "dry_run": true,
+        "reason": "根据 LightingAgent 的 M1 光照规划，为灰盒场景配置光源和后期处理。",
+        "arguments": {
+          "level": "Prototype_Level",
+          "lighting_preset_path": "/doc/lighting/M1_Lighting_Plan.md",
+          "postfx_preset_path": "/doc/lighting/M1_PostFX_Preset.json",
+          "notes": [
+            "添加一个主方向光 (冷色，-45/-20 角度)。",
+            "添加一个天空半球 (深蓝灰)。",
+            "在 Player_SpawnPoint 前方添加一个补光点光源 (暖色)。",
+            "应用 PostFX 预设 M1_Combat_Clear。"
+          ]
+        }
+      }
+    ],
+    "validation_notes": [
+      "此操作依赖 LevelDesignerAgent 已经创建了 M1_TrainingGround 场景。",
+      "所有组件均使用 O3DE Atom 默认组件，不引入自定义 C++ 代码。",
+      "必须等待 Codegen/Build 通过? 否，本操作不依赖任何 C++ 组件。",
+      "执行后，应在 PIE 模式下检查 Player_Cube 的光照面是否清晰，场景是否无死黑区域。"
+    ]
+  }
+}
+```
+
+---
+
+**LightingAgent 本轮输出结束。** 我已为 M1 原型阶段定义了清晰、低风险、完全可操作的光照和后期处理规划。所有交付物均为纯文本和 JSON 预设，完全兼容现有系统和叙事框架。等待 `LevelDesignerAgent` 的场景就绪后，我将指导执行干运行 MCP 操作。
+## 2026-04-29T06:54:04.255314+00:00 / Editor MCP Plan / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Editor MCP Action Plan
+
+- Title: MAF agent Editor MCP dry-run plan
+- Reason: Planned strictly from explicit editor_action_spec blocks emitted by the MAF workflow.
+- Source agents: LevelDesignerAgent, EditorToolsAgent, LightingAgent
+
+### Planned Tool Calls
+- `o3de_level_blockout_generate` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+- `o3de_entity_create` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_set_property` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_lighting_setup` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+
+### Validation Notes
+- LevelDesignerAgent: 创建 M1 训练场 (M1_TrainingGround) 的灰盒场景布局。这是首个可玩场景的 Editor 操作集合。
+- LevelDesignerAgent: 此操作依赖于 GameplayProgrammerAgent 和 EngineIntegrationAgent 完成代码构建，Editor 重启并加载新组件（SoulsCharacterController 等）后才能执行。
+- LevelDesignerAgent: 所有实体名称和位置字段必须与 LevelDesignerAgent 的 M1_TrainingGround_Design.md 文档完全一致。
+- LevelDesignerAgent: 所有组件（TransformComponent, MeshComponent, PhysXColliderComponent 等）均为 O3DE 内置组件，不依赖自定义 C++ 组件。
+- LevelDesignerAgent: 此次操作仅涉及灰盒几何体，不涉及任何材质、纹理或 UI Canvas。
+- LevelDesignerAgent: 创建第一个可玩的灰盒布局。必须等待 GameplayProgrammerAgent 和 EngineIntegrationAgent 的代码构建通过，Editor 重启后执行。
+- EditorToolsAgent: Create M1_TrainingGround scenario entities for core loop testing.
+- EditorToolsAgent: All custom C++ components (SoulsCharacterController) are attached at runtime by GameplayProgrammerAgent, not via Editor.
+- EditorToolsAgent: This scenario does not depend on custom C++ components being in the Editor component list.
+- EditorToolsAgent: Entity names must exactly match the contracts defined by GameplayProgrammerAgent (PlayerSpawnPoint).
+- LevelDesignerAgent: Create the default ground plane.
+- LevelDesignerAgent: Set the Ground Plane mesh and scale.
+- LevelDesignerAgent: Add PhysXCollider to Target_Stake for attack detection.
+- LightingAgent: 为 M1_TrainingGround 场景应用初始光照和后期处理配置。
+- LightingAgent: 此操作依赖 LevelDesignerAgent 已经创建了 M1_TrainingGround 场景。
+- LightingAgent: 所有组件均使用 O3DE Atom 默认组件，不引入自定义 C++ 代码。
+- LightingAgent: 必须等待 Codegen/Build 通过? 否，本操作不依赖任何 C++ 组件。
+- LightingAgent: 执行后，应在 PIE 模式下检查 Player_Cube 的光照面是否清晰，场景是否无死黑区域。
+- EditorToolsAgent: 根据 LightingAgent 的 M1 光照规划，为灰盒场景配置光源和后期处理。
+## 2026-04-29T08:39:01.211310+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，LightingAgent 已上线。我已审阅 ProducerAgent 和 GameDirectorAgent 的拆分与设计计划，并理解我作为 Lighting Artist 在本轮迭代中的职责。
+
+### 1. 我理解的目标
+
+基于核心任务是“旁补 SoulsAttackComponent + 搭建关卡布置系统”，我的光照目标是：
+**为 M1.2 的集成验证场景 `M1_TrainingGround_Attack_Test` 提供基础的、可读的、符合 Soulslike 氛围伏笔的光照与后期处理配置，确保玩家在原型阶段能够清晰看到攻击反馈与场景实体。**
+
+具体来说，我需要达成的体验目标是：
+- **清晰度优先**：玩家必须能清晰看到 `Player_Cube` 的攻击反馈（闪白/缩放）和 `Target_Cube` 的受击响应。光照不应产生死黑或过曝区域，影响核心战斗循环的可读性。
+- **克制氛围伏笔**：使用简单的、可控的光照设置（如方向光 + 微弱的冷色调环境光），为未来 M2 阶段的“黑暗之魂式”氛围打下视觉基础，但又不过度干预当前原型阶段的可玩性。
+- **性能无负担**：使用纯动态烘焙光或纯静态光组合，绝对不引入实时光照贴图烘焙或会影响性能的复杂全局光照设置。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作完全不涉及 C++ 组件、道具、背包或交互系统。我只负责 O3DE Atom 渲染器的环境配置。因此，与现有系统的兼容性几乎无风险。
+
+- **实体独立性**：我的光照作用于整个场景（`M1_TrainingGround_Attack_Test`）的 `PostFX` 和 `GlobalSkylight` 组件，不绑定到任何特定实体。
+- **组件独立性**：我只操作标准的 O3DE Atom 组件：`GlobalSkylightComponent`（用于环境光）、`DirectionalLightComponent`（用于主光源）、`PostFXLayerComponent` 和 `PostFXRadiusWeightModifierComponent`（用于后期处理）。这些组件与 `SoulsCharacterController`、`PlayerControllerComponent`、新的 `SoulsAttackComponent` 或 `LevelDirectorComponent` **无任何直接交互**。
+- **性能预算**：我的光照设置由静态方向光和简单的后期效果构成，对 CPU/GPU 的消耗极低（预估低于 0.5ms），完全符合 `PerformanceAgent` 在 `perf_budget_config_m1.yaml` 中设定的目标。
+
+### 3. 我要交付的具体清单
+
+作为 LightingAgent，我的交付物是**一个标准化的光照预设 JSON 文件**，以及一个**简短的文档**来解释其设计意图。这可以在未来由 `EditorToolsAgent` 通过 `o3de_lighting_setup` 工具应用到场景中。
+
+1.  **`/doc/art/M1_TrainingGround_Lighting_Preset.json` (光照与后期处理预设)**
+    -   **内容**：一个 JSON 结构，定义了 M1 原型场景的初始光照和后处理值。该 JSON 直接映射到 `GlobalSkylightComponent`、`DirectionalLightComponent` 和 `PostFXLayerComponent` 的可配置属性。
+    -   **核心参数**：
+        -   **环境光（Global Skylight）**：
+            -   `Intensity`: 0.25 (低强度，营造未被完全照亮的感觉)
+            -   `Color RGB`: (0.2, 0.2, 0.3) (冷色调，偏蓝灰，为氛围伏笔)
+        -   **主方向光（Directional Light）**：
+            -   `Intensity`: 3.0 (足够亮度保证清晰度)
+            -   `Color RGB`: (1.0, 0.95, 0.85) (微暖，模拟黄昏/日落方向)
+            -   `Direction`: `(-45, -30, 0)` 度 (倾斜，产生清晰的阴影和立体感)
+        -   **曝光控制（PostFX - Exposure Control）**：
+            -   `Manual Comp`: -2.0 EV (略微调暗，提升对比度，使攻击闪光更明显)
+        -   **色调映射（PostFX - Tone Mapping）**：
+            -   `Mode`: `ACES` (提供电影感的色调映射，符合Soulslike风格)
+        -   **色彩分级（PostFX - Color Grading）**：
+            -   `Contrast`: 0.15 (轻微增加对比度，提升可读性)
+            -   `Saturation`: -0.1 (轻微去饱和，营造压抑氛围)
+            -   `Brightness`: 0.0 (保持中性)
+    -   **设计意图**：确保在 PIE 模式下，所有灰盒模型拥有清晰的明暗面和可见的投影，便于玩家进行攻击判定。曝光设置使所有模型可见，但整体亮度略低于普通游戏，为未来 M2 的“黑暗”氛围打下基础。
+
+2.  **`/doc/art/M1_TrainingGround_Lighting_Plan.md` (光照与后期处理设计文档)**
+    -   **内容**：简要说明上述预设的意图、使用方法和风险。
+    -   **章节**：
+        -   **光照哲学**：解释“清晰度优先，氛围伏笔”的原则。
+        -   **配置详解**：逐项解释核心参数的选择和预期视觉效果。
+        -   **应用方法**：说明 `EditorToolsAgent` 如何使用 `o3de_lighting_setup` 工具将其应用到场景。
+        -   **预期效果**：通过文字描述预期的 PIE 模式截图效果（例如：“地面应有清晰的长投影；`Player_Cube` 在面对光源时应有明亮的漫反射面，而非被完全照亮；受击瞬间的闪白应在较暗的背景下非常明显。”）
+        -   **性能影响**：说明这些是静态后处理，性能开销极低。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **LevelDesignerAgent** | **高 (阻塞)** | **核心依赖。** 我必须等待 `LevelDesignerAgent` 为 `M1_TrainingGround_Attack_Test` 场景提供最终场景布局，特别是确认**没有任何特殊体积（如雾体积、光体积）或特殊材质的实体需要特殊光照处理**。标准的灰盒场景我才能应用通用光照预设。 |
+| **EditorToolsAgent** | **高 (阻塞)** | **执行依赖。** 我的所有产出（JSON预设和文档）最终需要通过 `EditorToolsAgent` 使用 `o3de_lighting_setup`（或等效的 MCP 工具）来实际应用到 Editor 场景中。 | 
+| **CreativeDirectorAgent** | **低** | 我预设的氛围方向（冷色调、低饱和度、ACES色调映射）可能需要与 `CreativeDirectorAgent` 确认是否符合其整体视觉方向。但在原型阶段，我假设这是一个保守的、可微调的基线，因此不阻塞。 |
+| **GameplayProgrammerAgent** | **不依赖** | 我的工作完全独立于 C++ 代码。 |
+| **O3DE/MCP 能力** | **未来需要一次 MCP 操作** | `EditorToolsAgent` 需要在其执行计划中调用 `o3de_lighting_setup` 工具来应用我的预设。我会将此操作标记为 **`dry-run / needs approval`**，因为它需要在 Editor 中实际创建/修改组件。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): 光照预设与应用后的实际视觉效果与预期不符。**
+    -   **验证方式**: 在 `EditorToolsAgent` 应用预设后，通过 **Editor 的 PIE 模式**手动验证。观察方向光是否产生预期投影、曝光是否导致 `Player_Cube` 过暗或过亮、色调映射效果是否平滑。
+    -   **缓解措施**: 在 `/doc/art/M1_TrainingGround_Lighting_Plan.md` 中详细描述预期视觉效果，作为 `EditorToolsAgent` 应用后的确认清单。如果出现不匹配，我可以微调 JSON 预设参数并重新应用。
+
+-   **风险2 (低): 预设与其他 Agent（如 `EnvironmentArtAgent` 的未来资产）产生颜色冲突。**
+    -   **验证方式**: 当前阶段无此风险，因为只有灰盒资产。当 M2 阶段引入自定义材质时，由 `QAAgent` 在集成测试中检查颜色整体性。
+    -   **缓解措施**: 在 M2 阶段启动时，我会收到 `CharacterArtAgent` 和 `EnvironmentArtAgent` 的材质信息。届时，我可以调整预设中的色温和饱和度，以兼容未来资产。
+
+-   **风险3 (低): `CreativeDirectorAgent` 要求更改氛围方向（例如从“冷色调微压抑”改为“明亮训练场”）。**
+    -   **验证方式**: 收到 `CreativeDirectorAgent` 的明确输入。
+    -   **缓解措施**: 此预设是**高度可配置的 JSON**。我可以在收到新方向后，在几分钟内提供一个新的预设版本。这不会阻塞当前 M1.2 的集成验证，因为“清晰度优先”是其他所有方向的前提。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/art/M1_TrainingGround_Lighting_Preset.json` 和 `/doc/art/M1_TrainingGround_Lighting_Plan.md`。
+    2.  **等待输入**: **等待** `LevelDesignerAgent` 完成 `M1_TrainingGround_Attack_Test` 场景的最终布局设计。
+    3.  **启动下游**: 将光照预设通知给 **`EditorToolsAgent`**，并告知他要在 M1.2 阶段应用此预设。
+    4.  **不等待**: 在 `LevelDesignerAgent` 完成前，我可以基于“通用灰盒训练场”的假设完成预设。如果场景包含特殊物体（如水的平面、透明物体），我需要在文档中注明，并给出针对性的微调建议，但不阻塞 `EditorToolsAgent` 开始配置。
+
+### 6. 是否需要 MCP 操作 Editor
+
+**需要，但标记为 `dry-run / needs approval`，并且会等待 `BuildMasterAgent` 确认 Editor 构建通过。**
+
+我将输出一个 `editor_action_spec` 块，指示 `EditorToolsAgent` 在场景创建后应用我的光照预设。此操作本身不涉及 C++ 组件，因此不依赖 `GameplayProgrammerAgent` 的代码编译。但它需要在 Editor 中创建/修改 `PostFXLayerComponent` 等组件，因此需要已加载的 Atom 渲染器。
+
+```json
+{
+  "editor_action_spec": {
+    "version": 1,
+    "summary": "为 M1_TrainingGround_Attack_Test 场景应用初始光照与后期处理预设。",
+    "source_agents": ["LightingAgent"],
+    "actions": [
+      {
+        "actor": "EditorToolsAgent",
+        "tool": "o3de_lighting_setup",
+        "dry_run": true,
+        "reason": "应用标准化光照预设，确保原型场景具有可读性和基础氛围。",
+        "arguments": {
+          "preset_path": "Assets/Settings/M1_TrainingGround_Lighting_Preset.json",
+          "level": "Prototype_Level",
+          "apply_mode": "replace_all"
+        }
+      }
+    ],
+    "validation_notes": [
+      "此工具将根据预设 JSON 创建设置 GlobalSkylight, DirectionalLight 和 PostFXLayer 组件。",
+      "此操作依赖 Editor 已成功启动并加载了 Atom 渲染器。这是 Editor 构建通过后的前提。",
+      "执行后，应在 PIE 模式下手动检查画面是否整体明亮但有对比度，方向光是否产生清晰投影。"
+    ]
+  }
+}
+```
+
+---
+
+**LightingAgent 本轮输出结束。** 我已为 M1.2 原型定义了清晰的光照预设和文档，完全兼容现有系统和框架。我将等待 `LevelDesignerAgent` 和 `EditorToolsAgent` 的交付物就绪，届时我的光照预设可以被直接应用。
+## 2026-04-29T08:40:29.839694+00:00 / Editor MCP Plan / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+## Editor MCP Action Plan
+
+- Title: MAF agent Editor MCP dry-run plan
+- Reason: Planned strictly from explicit editor_action_spec blocks emitted by the MAF workflow.
+- Source agents: LevelDesignerAgent, EditorToolsAgent, GameplayProgrammerAgent, LightingAgent
+
+### Planned Tool Calls
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_set_property` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_material_set_properties` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+
+### Validation Notes
+- LevelDesignerAgent: 将本轮 codegen 新加的 SoulsAttackComponent 和 LevelDirectorComponent 挂接到原型场景中，使 M1 攻击系统与关卡布置系统在 Editor 中可编辑、在 PIE 中可运行。
+- LevelDesignerAgent: 本轮所有 actions 依赖 codegen 已落地且 Editor 已重新编译通过（前置条件已满足）。
+- LevelDesignerAgent: SoulsAttackComponent 和 LevelDirectorComponent 是本轮新增组件，必须出现在 Editor 组件列表中；若缺失，需检查 codegen 是否真正应用。
+- LevelDesignerAgent: 挂载顺序：先创建实体，再按依赖顺序添加组件（TransformComponent 由引擎自动创建）。
+- LevelDesignerAgent: SpawnRegion_A 使用 BoxShapeComponent 而非自定义 Volume 组件，因为原型阶段只需简单边界标记。
+- LevelDesignerAgent: Target_Cube_01 的 MeshComponent 使用引擎内置 Cube 资产，不依赖外部模型。
+- LevelDesignerAgent: LevelDirectorComponent 的数据驱动属性（刷怪点列表、区域引用）将在后续通过组件属性面板手动配置，当前 MCP 只做组件挂载。
+- LevelDesignerAgent: 此 plan 完成后，EditorToolsAgent 可在 PIE 模式中验证玩家可移动、可攻击，LevelDirectorComponent 可识别区域并实例化目标。
+- EditorToolsAgent: 创建玩家角色实体，用于挂载本轮新增的 SoulsAttackComponent。
+- EditorToolsAgent: 给 Player_Character_WithAttack 挂载本轮新加的 SoulsAttackComponent，使其具备轻击/重击/连击能力。
+- EditorToolsAgent: 保留已有角色控制组件，确保玩家仍可移动。
+- EditorToolsAgent: 保留已有玩家控制器组件，保持现有输入处理不变。
+- EditorToolsAgent: 创建关卡管理实体（LevelDirector），用于挂载本轮新加的 LevelDirectorComponent，管理刷怪区域和巡逻路径。
+- EditorToolsAgent: 给 LevelDirector_Manager 挂载本轮新加的 LevelDirectorComponent，使其具备区域定义、目标实例化等关卡布置能力。
+- EditorToolsAgent: 创建第一个刷怪区域实体（SpawnRegion_A），用于被 LevelDirectorComponent 引用，部署 Target_Cube。
+- EditorToolsAgent: 给 SpawnRegion_A 添加边界标记（使用盒体碰撞体），便于 LevelDirectorComponent 识别该区域的范围。
+- EditorToolsAgent: 创建第一个攻击目标实体（Target_Cube_01），用于被 LevelDirectorComponent 实例化，供玩家攻击测试。
+- EditorToolsAgent: 给 Target_Cube_01 添加 MeshComponent，使用灰盒 Cube 模型，使其在场景中可见。
+- EditorToolsAgent: 保存已挂载好新组件的 Prototype_Level 场景，供后续 PIE 测试使用。
+- EditorToolsAgent: 将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂载到目标 Entity 上，使攻击逻辑与关卡布置系统在 Editor 中可配置、在 PIE 中可运行。
+- EditorToolsAgent: 【关键】所有 SoulsAttackComponent 和 LevelDirectorComponent 的 component_type_id 必须来自本轮 codegen 实际生成的 GUID，这里用占位符。实际执行前需由 GameplayProgrammerAgent 或 EngineIntegrationAgent 提供精确 GUID。
+- EditorToolsAgent: 【关键】Player_Cube_Attack 实体与原有的「Player_Cube」仅共享 Mesh/Collider 资产，不共享组件。两个 PlayerController 同时 tick 会冲突，但本方案新建实体只为独立测试攻击组件，正式集成时由 Producer 决策合并或替换。
+- EditorToolsAgent: 【非阻塞】Region_01/02 的半透明体积 Mesh 仅作可视化辅助，LevelDirectorComponent 实际应使用 Trigger 或 Volume 碰撞体来定义刷怪范围。若 LevelDirectorComponent 代码中依赖具体碰撞体类型，LevelDesignerAgent 后续需要增加 PhysXShape 组件。
+- EditorToolsAgent: 【执行前确认】Editor 已经过本轮 codegen 编译重启，确保 SoulsAttackComponent 和 LevelDirectorComponent 在组件列表中可见。
+- EditorToolsAgent: 此 spec 为 dry-run 占位计划，待 EngineIntegrationAgent 确认 GUID 后由 EditorToolsAgent 实际执行。
+- EditorToolsAgent: 创建玩家实体，用于挂载 SoulsAttackComponent。已有 PlayerControllerComponent 的「Player_Cube」实体可复用，但为确保攻击组件独立生效，新建一个名为「Player_Cube_Attack」的副本实体更为稳妥。
+- EditorToolsAgent: 给 Player_Cube_Attack 挂载本轮新加的 SoulsAttackComponent，使其拥有轻击/重击/连击处理能力。
+- EditorToolsAgent: 为 Player_Cube_Attack 补充必要的 MeshComponent，使其在 Editor 场景中可见（复用原有 Cube 灰盒资产）。
+- EditorToolsAgent: 创建关卡布置系统的主控实体「LevelDirector」，用于挂载 LevelDirectorComponent 管理刷怪区域与巡逻点位。
+- EditorToolsAgent: 给 LevelDirector 挂载本轮新加的 LevelDirectorComponent，使其能够管理多个区域和刷怪点。
+- EditorToolsAgent: 创建第一个区域实体「Region_01」，作为 LevelDirector 的子实体，代表一个可攻击刷怪区域（LevelDirectorComponent 通过子实体列表遍历区域）。
+- EditorToolsAgent: 给 Region_01 挂载一个 MeshComponent 并用半透明材质显示区域体积，方便 LevelDesignerAgent 后续调整范围和位置。
+- EditorToolsAgent: 在 Region_01 中创建 3 个刷怪点目标（Target_Cube_01~03），作为 LevelDirectorComponent 在 PIE 模式下实例化攻击目标的位置。
+- EditorToolsAgent: 给 Target_Cube_01 添加强壮器（MeshComponent + 碰撞体）使其成为可打击的灰盒目标。
+- EditorToolsAgent: 为快速验证连击效果，再创建第二个区域 Region_02（位置偏右），LevelDesignerAgent 后续可再调整。
+- EditorToolsAgent: 全部组件挂载和实体创建完成后，保存关卡，确保 Prototype_Level 包含所有新增逻辑的持久化状态，为后续 PIE 测试做好准备。
+- EnvironmentArtAgent: 将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂载到 M1_TrainingGround_Attack_Test 场景的关键实体上，使代码逻辑在 Editor 中可交互验证。
+- EnvironmentArtAgent: 所有组件名称和类型 ID 均来自本轮 codegen 新增清单和 Engine 内置组件，未引用清单外的自定义组件。
+- EnvironmentArtAgent: SoulsAttackComponent 和 LevelDirectorComponent 的 type_id 为占位符，需在 codegen 生成的 .reflect.h 或 .reg 文件中确认实际 GUID 后替换。
+- EnvironmentArtAgent: Target_01/02/03 使用的灰盒材质路径来自 EnvironmentArtAgent 的 M1 灰盒规范，兼容现有资产结构。
+- EnvironmentArtAgent: 操作顺序：先创建 PlayerEntity 并挂载老组件 → 添加 SoulsAttackComponent → 创建 Target 实体 → 创建 LevelDirector → 添加 LevelDirectorComponent → 保存关卡。
+- EnvironmentArtAgent: 执行前需确保 Editor 已加载本轮 codegen 编译后的模块，否则 preflight 会因组件未注册而跳过。
+- EnvironmentArtAgent: 此 plan 聚焦于让 codegen 新增组件在 Editor 中可见并可交互，不涉及光照或材质替换（由 LightingAgent/EnvironmentArtAgent 负责）。
+- EditorToolsAgent: 创建玩家实体 PlayerEntity（若场景中不存在），后续将挂载 SoulsAttackComponent。
+- EditorToolsAgent: 将本轮 codegen 新增的 SoulsAttackComponent 挂载到 PlayerEntity 上，使攻击逻辑可用。
+- EditorToolsAgent: 创建第一个攻击目标 Target_01，挂载现有灰盒 Mesh 和碰撞体，用于验证 SoulsAttackComponent 的命中检测。
+- EditorToolsAgent: 为 Target_01 设置半透明占位材质，使其在场景中可见且可与 PlayerEntity 视觉区分。材质来自 EnvironmentArtAgent 的灰盒规范。
+- EditorToolsAgent: 创建测试用攻击目标 Target_02 和 Target_03，用于验证 LevelDirectorComponent 的多目标管理功能。
+- EditorToolsAgent: 创建 Target_03，完成三个目标的基本布局。
+- EditorToolsAgent: 将本轮 codegen 新增的 LevelDirectorComponent 挂载到场景根实体或一个管理器空实体上，用于管理目标区域和实例化逻辑。
+- EditorToolsAgent: 创建 LevelDirector 管理器实体，只有 TransformComponent，作为 LevelDirectorComponent 的载体。
+- EditorToolsAgent: 将上述所有实体和组件变更保存到 M1_TrainingGround_Attack_Test 关卡，以便后续 PIE 验证和性能测试。
+- LightingAgent: 为 M1_TrainingGround_Attack_Test 场景创建基础实体，并将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂接到对应实体上，使代码生效并支持原型验证。
+- LightingAgent: 所有 component_name 和 component_type_id 均来自本轮已经重新编译的组件清单（SoulsAttackComponent, LevelDirectorComponent）及引擎内置组件（MeshComponent），确保 preflight 通过。
+- LightingAgent: Player_Cube 实体挂载 SoulsAttackComponent，Level_Manager 实体挂载 LevelDirectorComponent，Target_Cube 实体仅带 MeshComponent，由 LevelDirectorComponent 在运行时控制实例化逻辑。
+- LightingAgent: SpawnPoint_Phantom 实体使用半透明材质，符合 EnvironmentArtAgent 的灰盒占位规范，不引入任何自定义资产。
+- LightingAgent: 动作数量 6，控制在 5-12 范围内，简洁聚焦，无冗余步骤。
+- LightingAgent: 所有动作均为 dry_run，需要人工审批后执行。
+- EditorToolsAgent: 创建玩家实体 Player_Cube，用于挂载 SoulsAttackComponent。此实体是攻击原型的心脏。
+- EditorToolsAgent: 创建关卡管理器实体 Level_Manager，用于挂载 LevelDirectorComponent，控制目标实例化和区域管理。
+- EditorToolsAgent: 创建 3 个目标实体 Target_Cube_01 / 02 / 03，用于连击测试。每个实体带灰盒 Mesh 组件（引擎内置），待 LevelDirectorComponent 控制实例化。
+- EditorToolsAgent: 创建 SpawnPoint_Phantom 实体（半透明灰盒），标记为刷怪点参考，供 LevelDirectorComponent 引用。
+- EditorToolsAgent: 为 SpawnPoint_Phantom 实体设置半透明材质（EnvironmentArtAgent 规范），确保其在场景中可见但视觉上弱化为占位标记。
+- EditorToolsAgent: 保存最终场景 M1_TrainingGround_Attack_Test，确保所有实体和组件配置持久化，供后续 PIE 测试和集成验证使用。

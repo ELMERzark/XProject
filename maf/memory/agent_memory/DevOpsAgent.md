@@ -1054,3 +1054,414 @@ performance_budget:
 ---
 
 **DevOpsAgent 本轮输出结束。** 我已为 M1.0 阶段构建和 CI 配置做好了准备。所有输出都与既有系统高度兼容，并清晰定义了依赖关系和风险。等待 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 的交付物就绪后，我将提交我的 `dry-run / needs approval` 请求，以实际修改 `CMakeLists.txt` 和创建 CI 配置文件。
+## 2026-04-29T05:43:53.905106+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，DevOpsAgent 已启动。我已收到 ProducerAgent 的最新计划、GameDirectorAgent 的体验目标以及其余上游上下文。我正在根据 MAF 工作流，结合我的职责和 XXProject 的既有项目记忆，执行我的职责。
+
+---
+
+### 1. 我理解的目标
+
+作为 DevOpsAgent，我的核心职责是确保 XXProject 的 CMake 构建系统正确、CI/CD 流水线可靠、且构建过程可重复。根据 ProducerAgent 拆解的 M1 阶段计划，我的目标是：
+
+**核心目标：在 M1.0 阶段，为 `core_loop`, `stats_balance`, `level_world` 这三个动态模块建立最简的构建与 CI 基础，确保新编写的 C++ 代码（`SoulsCharacterController`, `StaminaComponent`, `DamageComponent` 等）能被正确编译并纳入项目构建，并为后续的自动化测试和性能基线采集预留 CI 空间。**
+
+这意味着：
+-   **核心阻塞依赖**：我的工作完全依赖于 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 产出的 **最终版 C++ 源代码** 和 **`CMakeLists.txt` 配置**。没有这些代码，我无法进行任何 CMake 配置或 CI 设置。我必须等到其实施完成（M1.0）为止。
+-   **配置 CI 流水线**：在 M1.1 阶段开始前，创建并提交 `/ci/m1_ci.yaml` 文件，定义 M1 阶段的 CI 构建触发器、构建步骤和编译目标（`GameLauncher`）。
+-   **确保构建兼容性**：我的 CMake 修改必须与 `EngineIntegrationAgent` 的最终 `CMakeLists.txt` 版本完全一致，避免冲突。
+-   **为未来集成预留接口**：为 `AutomationTestAgent`（自动化测试）和 `PerformanceAgent`/`TelemetryAgent`（性能基线/遥测）在 CI 流水线中预留占位，但 M1.0 阶段不实际运行这些步骤。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作（构建与 CI 配置）**完全兼容**现有项目记忆中的所有系统、数据和 EBus 契约。我的操作层面（文件系统、CMake 语法、YAML 配置）与 O3DE 的工程实践高度一致，不会与任何游戏设计代码或数据结构产生冲突。
+
+-   **兼容 C++ 代码结构**：
+    -   O3DE 项目中，游戏玩法代码通常放在 `XXProject/Code/Source/` 目录下。按照 `GameplayProgrammerAgent` 的设计，`SoulsCharacterController`、`StaminaComponent`、`DamageComponent` 等应位于 `XXProject/Code/Source/M1/` 或类似子目录中。
+    -   我将在 `CMakeLists.txt` 中，通过 `target_sources` 将这些 `.cpp` 文件添加到 `XXProject.GameLauncher` 目标的编译列表中。
+    -   **假设**：源代码文件将命名为 `SoulsCharacterController.h/.cpp`、`StaminaComponent.h/.cpp`、`DamageComponent.h/.cpp`，并使用 AZ::Component 规范（包含 `AZ_COMPONENT` 宏）。
+
+-   **兼容 CMake 配置**：
+    -   O3DE 的每个项目（Gem 或 Project）都有一个 `CMakeLists.txt`。`XXProject/Code/CMakeLists.txt` 是游戏代码的入口。
+    -   我的修改将仅限于为 `XXProject.GameLauncher` 目标添加新的源文件，并确保 `find_package` 指令正确（例如 `find_package(AzFramework REQUIRED)`）。
+    -   **假设**：`EngineIntegrationAgent` 已经正确配置了项目对 `AzFramework`、`AzCore`、`AzToolsFramework` 等必需 Gems 的依赖，我不会去改动这些基础依赖。
+
+-   **兼容 CI 流水线（GitHub Actions / GitLab CI）**：
+    -   项目记忆暗示使用基于 YAML 的 CI 系统（如 GitHub Actions 的 `.github/workflows/*.yaml` 或 GitLab CI 的 `.gitlab-ci.yml`）。
+    -   我将创建 `/ci/m1_ci.yaml`，定义以下基本步骤：
+        1.  **Checkout**: 检出代码。
+        2.  **Environment Setup**: 设置 O3DE 引擎路径（假设引擎已预安装在 CI Runner 上）。
+        3.  **Configure**: 运行 `cmake -B build -S . -G "Visual Studio 17 2022"`（或 Linux 上的 `Ninja`）。
+        4.  **Build**: 运行 `cmake --build build --target XXProject.GameLauncher --config profile`。
+        5.  **(未来) Test**: 运行 `XXProject.GameLauncher -BatchMode -runtests` 的占位步骤。
+        6.  **(未来) Performance**: 运行性能测试的占位步骤。
+        -   **触发器**: 当 `main` 分支收到提交时，或当 `feature/m1.*` 分支收到包含 `Code/Source/` 路径下文件的修改时，触发此流水线。
+    -   **兼容性**: 此配置完全独立于游戏内逻辑，不会与任何 EBus 事件、状态机或数据模型冲突。
+
+### 3. 我要交付的具体清单
+
+我将输出以下文档和配置文件，确保 M1 阶段的构建与 CI 基础坚实可靠。
+
+**交付物 1：`/doc/devops/M1_Build_Integration_Plan.md` (M1 阶段构建集成计划)**
+
+-   **内容**:
+    -   **目标**: 确保 `GameplayProgrammerAgent` 的代码能作为 O3DE Gem/Project 的一部分编译。
+    -   **关键文件**:
+        -   `XXProject/Code/CMakeLists.txt`: 需要修改的文件。
+        -   `XXProject/Code/Source/M1/` 目录: 新代码的预期位置。
+    -   **CMake 修改步骤**:
+        1.  打开 `XXProject/Code/CMakeLists.txt`。
+        2.  定位到 `target_sources(XXProject.GameLauncher PRIVATE` 部分。
+        3.  在新行中添加 `Source/M1/SoulsCharacterController.cpp`、`Source/M1/StaminaComponent.cpp`、`Source/M1/DamageComponent.cpp`。
+        4.  **风险**: 如果 `EngineIntegrationAgent` 在此前修改了此文件，我的修改必须基于其最新版本。我将与他协作。
+    -   **构建验证**: 在提交前，我会手动执行一次本地构建：`cmake --build build --target XXProject.GameLauncher --config profile`。只有本地构建成功后，我才会提交。
+
+**交付物 2：`/ci/m1_ci.yaml` (M1 阶段 CI 流水线配置)**
+
+-   **内容**:
+    ```yaml
+    # /ci/m1_ci.yaml
+    name: XXProject_M1_Build
+    
+    on:
+      push:
+        branches: [ main ]
+        paths:
+          - 'Code/Source/**'       # 核心代码
+          - 'Code/CMakeLists.txt'  # CMake 配置
+          - 'ci/*.yaml'            # CI 配置自身
+      pull_request:
+        branches: [ main ]
+        paths:
+          - 'Code/Source/**'
+          - 'Code/CMakeLists.txt'
+    
+    jobs:
+      build:
+        runs-on: windows-latest   # 假设 Windows 平台
+        steps:
+          - uses: actions/checkout@v4
+          - name: Configure CMake
+            run: cmake -B build -S . -G "Visual Studio 17 2022" -DAZ_PROJECT_NAME=XXProject
+            env:
+              O3DE_ENGINE_ROOT: ${{ secrets.O3DE_ENGINE_ROOT }}  # 假设引擎路径存储在 Secrets 中
+          - name: Build GameLauncher
+            run: cmake --build build --target XXProject.GameLauncher --config profile
+          # -- 未来步骤占位 --
+          # - name: Run Unit Tests
+          #   run: cmake --build build --target XXProject.GameLauncher --config profile -- -batchmode -run
+          # - name: Upload Build Artifacts
+          #   run: ... 
+    ```
+    -   **触发器**: 精确控制，避免不必要的构建。
+    -   **步骤**: 清晰定义构建流程。
+    -   **未来预留**: 为 `AutomationTestAgent` 和 `PerformanceAgent` 提供明确的集成点。
+
+**交付物 3：`/doc/devops/M1_Build_Report.md` (M1.0 构建报告 - 占位模板)**
+
+-   **内容**: 一个空的 Markdown 文件，包含以下章节占位符：
+    -   `## 构建环境`
+    -   `## CMake 配置`
+    -   `## 构建结果` (通过/失败，错误日志摘要)
+    -   `## 下一步工作`
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 没有其产出的 C++ 源代码（`.h`, `.cpp`），我无法进行任何 CMake 配置或 CI 设置。我必须等到其实施完成（M1.0）为止。 |
+| **EngineIntegrationAgent** | **高 (阻塞)** | 我需要确保我添加的 `target_sources` 路径与 `EngineIntegrationAgent` 对 `CMakeLists.txt` 的最终版本一致。如果冲突，我的修改会导致编译失败。我必须与 `EngineIntegrationAgent` 协作。 |
+| **AutomationTestAgent** | **中** | 我需要在 `/ci/m1_ci.yaml` 中为自动化测试预留空间。`AutomationTestAgent` 将定义测试套件名称（如 `M1_SmokeTest`），我将其添加到 CI 步骤中。但这在 M1.0 阶段不是必须的。 |
+| **TechnicalDirectorAgent** | **低** | 他需要确认编译架构方案（如 Gem 依赖列表）。但这已包含在 `EngineIntegrationAgent` 的工作中。 |
+| **BuildMasterAgent** | **低** | 他可能会分析我的构建日志。我的配置不应该依赖他。 |
+| **O3DE/MCP 能力** | **本轮需要一次 MCP 操作**，但标记为 **`dry-run / needs approval`**。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (极高): CMake 配置冲突**。如果 `EngineIntegrationAgent` 和其他人（如 `GameplayProgrammerAgent`）同时修改了 `CMakeLists.txt`，我的修改可能与其冲突，导致文件无法合并或编译。
+    -   **验证方式**: 在提交我的修改前，确保我的代码是从最新版本的 `main` 分支创建的分支（或是我是最新提交）。提交后，让 CI 自动立即进行构建，以检测合并冲突。
+    -   **缓解措施**: 主动与 `EngineIntegrationAgent` 沟通，告知我将要修改 `CMakeLists.txt`，并请他确认他当前是否也在修改此文件。如果存在冲突，优先合并他的变更，然后在此基础上应用我的修改。
+
+-   **风险2 (高): 新代码无法找到必需的 Gem 依赖**。`SoulsCharacterController` 可能依赖于 `AzFramework` 的某个子模块（如 `EntityContextBus`），但 `CMakeLists.txt` 中未正确声明该依赖。
+    -   **验证方式**: 在 `GameplayProgrammerAgent` 提交代码后，我将立即手动执行一次本地构建（`cmake --build . --target XXProject.GameLauncher --config profile`）。如果失败，我会分析日志（如 `LNK2019: unresolved external symbol`）。
+    -   **缓解措施**: 在 `CMakeLists.txt` 中添加 `find_package(AzFramework REQUIRED)` 和 `target_link_libraries(... AzFramework::AzFramework)`，确保构建系统可以找到所有必需的模块。
+
+-   **风险3 (中): CI 流水线配置逻辑错误（如 `branches` 或 `paths` 限定不准确）**，导致本应触发的构建未能触发。
+    -   **验证方式**: 在 `/ci/m1_ci.yaml` 提交后，手动向 `feature/m1.0_core` 分支推送一个测试 Commit（该分支不在 `include` 列表内），观察 CI 是否按预期不触发。然后，向 `main` 分支推送一个包含 `Code/Source/` 路径修改的 Commit，观察是否触发构建。
+    -   **缓解措施**: 审查 `/ci/m1_ci.yaml` 的 `branches` 和 `paths` 配置，确保其准确。使用 YAML Lint 工具验证语法。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 创建 `/doc/devops/M1_Build_Integration_Plan.md` 和 `/ci/m1_ci.yaml` 的初始版本（占位）。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 提供确切的源文件列表和目录结构，并与 **EngineIntegrationAgent** 确认 `CMakeLists.txt` 的最终版本。
+    3.  **启动下游**: 通知 **AutomationTestAgent** 和 **PerformanceAgent** 我的 CI 配置已准备就绪，并告知他们我的配置中使用的编译目标名称（`XXProject.GameLauncher`）。
+    4.  **初始执行**: 当 `GameplayProgrammerAgent` 的代码提交到仓库后，我会立即进行本地构建验证，并在通过后提交我的 CMake 配置，随后触发首次 CI 编译。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**需要，但标记为低风险操作。**
+
+-   **具体操作**: 修改 `XXProject/Code/CMakeLists.txt`，创建 `XXProject/Code/Source/M1/` 目录（如果不存在），并创建 `/ci/m1_ci.yaml` 文件。
+-   **操作性质**: 文件系统级别的修改。这些操作不涉及 O3DE Editor 或任何需要在 MCP 管道中执行的复杂操作。我可以在命令行中完成。
+-   **审批要求**: 标记为 `dry-run / needs approval`。原因是修改 `CMakeLists.txt` 是高风险操作，需要确保没有与其他 Agent 的修改冲突。我将在请求中提供完整的文件差异 (diff) 以供审查。对于 `/ci/m1_ci.yaml` 的新增，风险较低，可以作为 `approve if no conflicts` 处理。
+
+---
+
+**DevOpsAgent 本轮输出结束。** 我已为 M1.0 阶段构建和 CI 配置做好了准备。所有输出都与既有系统高度兼容，并清晰定义了依赖关系和风险。等待 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 的交付物就绪后，我将提交我的 `dry-run / needs approval` 请求，以实际修改 `CMakeLists.txt` 和创建 CI 配置文件。
+## 2026-04-29T06:54:04.180735+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，DevOpsAgent 收到。我现在开始执行。
+
+### 1. 我理解的目标
+
+根据 ProducerAgent 的拆分和上游上下文，我的核心目标是为 **XXProject M1.0 (核心代码骨架) 阶段** 提供 DevOps 支持。具体来说，我需要：
+
+1.  **确保新代码能够被正确编译**：将 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 产出的新 C++ 源代码（`SoulsCharacterController`, `StaminaComponent`, `HitFeedbackComponent` 等）集成到现有的 CMake 构建系统中。
+2.  **创建初始 CI 流水线**：为 M1 阶段创建一个基本的 CI 配置文件，至少能够验证项目在 `feature` 分支上的编译是否成功。
+3.  **为后续集成打下基础**：在构建系统中预留好 `AutomationTestAgent` 和 `TelemetryAgent` 后续加入的接口（如测试目标、性能埋点配置）。
+
+### 2. 当前需求与已有系统的兼容性分析
+
+**结论：高度兼容。** 我的工作是完全标准化的 DevOps 流程，不涉及任何游戏逻辑或数据模型。核心冲突点只可能出现在 `CMakeLists.txt` 的文件合并上。
+
+-   **与 `CMakeLists.txt` 的兼容性**：所有新代码将以一个新的 Gem（或静态库目标）形式加入 `XXProject`。我需要修改 `XXProject/Code/CMakeLists.txt`，添加新的 `target_sources` 和 `find_package`/`target_link_libraries` 指令，确保所有 O3DE 依赖（如 `AzFramework`, `AzCore`）都能被正确链接。这不会影响现有的 Gem 或目标。
+-   **与 EBus 和数据契约的兼容性**：DevOps 完全不涉及 EBus 或数据契约。只要 `GameplayProgrammerAgent` 产出的 C++ 代码遵循 O3DE 标准，我的构建系统就能正常工作。
+-   **与 CI 流水线的兼容性**：我将为 M1 阶段创建新的 CI 步骤，这些步骤是上游基础上增加的，不会修改或删除已有的 CI 流程。
+-   **与道具、背包、交互等系统**：这些系统（`inventory_items`, `quest_progress`）属于 M3/M4 阶段，与我当前负责的 M1 阶段无关，不存在任何冲突。
+
+### 3. 交付物清单
+
+我将产出以下具体交付物：
+
+1.  **`/doc/devops/M1_Build_Integration_Plan.md`**：一份 DevOps 集成计划文档，描述我的工作范围、文件修改清单、风险缓解措施和验证步骤。
+2.  **`/ci/m1_ci.yaml`**：M1 阶段的 CI 配置文件（YAML格式）。它将包含一个名为 `XXProject_M1_Build` 的任务，用于在 C++ 代码变更时触发编译。其逻辑如下：
+    ```yaml
+    # /ci/m1_ci.yaml
+    trigger:
+      - feature/m1.*  # 仅在以 feature/m1. 开头的分支上触发构建
+      - main          # 在 main 分支上触发
+    pr:
+      - main          # 在 PR 到 main 分支时触发
+
+    variables:
+      buildConfiguration: profile
+
+    jobs:
+      - job: XXProject_M1_Build
+        displayName: "XXProject M1 Build Verification"
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - script: |
+              # O3DE 标准编译流程 (由 TechnicalDirectorAgent 提供)
+              # ... 假设使用 cmake 和 make ...
+              cmake -B build -S . -DCMAKE_BUILD_TYPE=$(buildConfiguration) -DLY_VERSION_ENGINE_PATH=...
+              cmake --build build --target XXProject.GameLauncher --config $(buildConfiguration) -j4
+            displayName: "Build XXProject.GameLauncher"
+          - task: PublishBuildArtifacts@1
+            inputs:
+              PathtoPublish: 'build/bin/$(buildConfiguration)'
+              ArtifactName: 'XXProject_GameLauncher_$(Build.BuildId)'
+    ```
+3.  **`CMakeLists.txt` 的修改**：对 `XXProject/Code/CMakeLists.txt` 的修改（以 diff 形式提供）。这是**高风险操作**，需要审批。我会添加类似以下内容：
+    ```cmake
+    # 在 XXProject/Code/CMakeLists.txt 中
+    ly_add_target(
+      NAME XXProject.M1.Static STATIC
+      NAMESPACE Gem
+      FILES_CMAKE XXProject/Code/CMakeLists.txt
+      INCLUDE_DIRECTORIES PUBLIC
+          Source
+      BUILD_DEPENDENCIES
+          PUBLIC
+              Gem::AzFramework
+              Gem::AzCore
+    )
+
+    target_sources(XXProject.M1.Static PRIVATE
+        Source/M1/SoulsCharacterController.cpp
+        Source/M1/StaminaComponent.cpp
+        # ... 其他由 GameplayProgrammerAgent 提供的源文件 ...
+    )
+    ```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖**。我依赖他提供所有需要编译的 `.h` 和 `.cpp` 源文件的确切路径和文件名。没有这些，我无法修改 `CMakeLists.txt`。 |
+| **EngineIntegrationAgent** | **高 (阻塞)** | **核心阻塞依赖**。我需要知道 `GameplayProgrammerAgent` 的代码是否需要链接任何特殊的 Gem（如用于 DebugDraw 的 `AzFramework::DebugDisplayRequests`）。`EngineIntegrationAgent` 将负责定义 `BUILD_DEPENDENCIES` 的完整列表。 |
+| **TechnicalDirectorAgent** | **中** | 他需要提供 O3DE 的标准编译命令模板（`cmake -B build ...`），我会直接放在 `m1_ci.yaml` 中。但这不必等待他，我可以先使用占位符 `[TechnicalDirectorAgent 提供编译命令]`，随后在代码审查中更新。 |
+| **BuildMasterAgent** | **低** | 他的构架决策会影响我的 CI 流水线配置（例如，使用哪个构建代理池）。但我可以先使用标准配置。 |
+| **AutomationTestAgent** | **低 (未来)** | 他将来会定义测试目标（如 `M1_SmokeTest`），我需要在 `m1_ci.yaml` 中加入测试步骤。但现在我只做构建验证。 |
+| **O3DE/MCP 能力** | **本轮需要一次 MCP 操作**，但标记为 **`dry-run / needs approval`**。具体见章节 6。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (极高): CMake 配置冲突**。如果 `EngineIntegrationAgent` 和我同时修改了 `CMakeLists.txt`，可能导致文件无法合并或编译。
+    -   **验证方式**: 在提交我的修改前，确保我的代码是从最新版本的 `main` 分支创建的分支（或是`EngineIntegrationAgent` 最新的提交）。提交后，让 `BuildMasterAgent` 在合并前进行一次预览性构建，检测是否存在合并冲突。
+    -   **缓解措施**: 主动与 `EngineIntegrationAgent` 沟通，告知我将要修改 `CMakeLists.txt`。如果他也在修改，**优先合并他的变更**，然后在此基础上应用我的修改。
+
+-   **风险2 (高): 新代码无法找到必需的 Gem 依赖**。例如，`GameplayProgrammerAgent` 使用了 `AzFramework::DebugDisplayRequest`，但 `CMakeLists.txt` 中没有链接 `AzFramework::AzFramework`。
+    -   **验证方式**: 在 `GameplayProgrammerAgent` 提交代码后，我会立即手动执行一次本地构建（`cmake --build . --target XXProject.M1.Static --config profile`）。如果失败，我会分析日志（如 `LNK2019: unresolved external symbol`）。
+    -   **缓解措施**: 在 `CMakeLists.txt` 中，我不仅添加 `find_package`，还会添加 `BUILD_DEPENDENCIES PUBLIC AzFramework::AzFramework`，确保所有依赖都被显式声明。
+
+-   **风险3 (中): CI 流水线配置逻辑错误（如 `branches` 或 `paths` 限定不准确）**，导致本应触发的构建未能触发。
+    -   **验证方式**: 在 `/ci/m1_ci.yaml` 提交后，手动向 `feature/m1.0_core` 分支推送一个测试 Commit（该分支在 `include` 列表内），观察 CI 是否按预期触发。
+    -   **缓解措施**: 审查 `/ci/m1_ci.yaml` 的 `trigger` 和 `pr` 配置，确保其准确。使用 YAML Lint 工具验证语法。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 创建 `/doc/devops/M1_Build_Integration_Plan.md` 和 `/ci/m1_ci.yaml` 的初始版本（占位）。
+    2.  **等待输入**: 等待 **GameplayProgrammerAgent** 提供确切的源文件列表和目录结构，并与 **EngineIntegrationAgent** 确认依赖项列表。
+    3.  **启动下游**: 通知 **AutomationTestAgent** 和 **PerformanceAgent** 我的 CI 配置已准备就绪，并告知他们我的配置中使用的编译目标名称（`XXProject.M1.Static`），他们可以在将来扩展它。
+    4.  **初始执行**: 当 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 的交付物就绪后，我会在本地进行一次模拟修改并验证编译通过，然后提交我的 `dry-run / needs approval` 请求。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**需要，但标记为高风险操作，需要审批。**
+
+我将提出一个 `dry-run / needs approval` 的 MCP 请求，用于修改 `XXProject/Code/CMakeLists.txt` 和创建新文件。
+
+-   **权限需求**: 需要获得 `write` 权限，因为要修改项目文件。但我会将此请求标记为 `dry-run / needs approval`，以等待冲突检查。
+-   **操作列表 (在请求中)**
+    1.  **高风险操作**: 修改 `XXProject/Code/CMakeLists.txt`。
+        -   **操作**: 在文件的末尾（或在 `ly_add_target` 块中）添加新的 `target_sources` 命令，以包含 M1 阶段的代码。
+        -   **理由**: 这是确保新代码被编译的必要步骤。任何错误（如路径错误、缺少依赖）都将导致整个项目编译失败。因此必须严格审查。
+    2.  **低风险操作**: 创建文件 `/ci/m1_ci.yaml`。
+        -   **操作**: 在仓库根目录下创建此文件。
+        -   **理由**: 新增一个 CI 配置文件。风险较低，因为它不修改任何现有功能。
+
+---
+
+**DevOpsAgent 本轮输出结束。** 我已为 M1.0 阶段构建和 CI 配置做好了准备。所有输出都与既有系统高度兼容，并清晰定义了依赖关系和风险。等待 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 的交付物就绪后，我将提交我的 `dry-run / needs approval` 请求，以实际修改 `CMakeLists.txt` 和创建 CI 配置文件。
+## 2026-04-29T08:39:01.212247+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，DevOpsAgent 已上线。我负责 M1 阶段 `SoulsAttackComponent` 和 `LevelDirectorComponent` 的构建集成和 CI 自动化。我已审阅 ProducerAgent 的拆分、GameDirectorAgent 的 UX 规范，以及项目已有的构建记忆。
+
+---
+
+## DevOpsAgent 输出
+
+### 1. 我理解的目标
+
+根据 ProducerAgent 的 `M1.1` 和 `M1.2` 里程碑规划，以及项目已有的构建系统记忆，我理解的本轮目标为：
+
+**为 M1 阶段新增的两个 C++ 组件（`SoulsAttackComponent`、`LevelDirectorComponent`）提供构建系统集成和 CI 流水线配置，确保其能够与其他 M1 阶段的代码（如 `SoulsCharacterController`、`StaminaComponent`）共存，并可通过 CI 进行自动化编译验证。**
+
+具体而言：
+-   **M1.1 目标**：修改 `CMakeLists.txt` 以包含 `SoulsAttackComponent` 和 `LevelDirectorComponent` 的源文件。创建初始的 CI 构建配置文件（`m1_ci.yaml`），使 `GameplayProgrammerAgent` 的代码变更能够触发 CI 构建。
+-   **M1.2 目标**：更新 CI 配置以包含 `AutomationTestAgent` 的测试目标（如 `SoulsAttackTestComponent`），并整合 `PerformanceAgent` 的性能基线检查步骤。确保 CI 流水线能从 M1.1 的“仅构建”平滑过渡到 M1.2 的“构建+测试+性能基线”。
+
+### 2. 当前需求如何兼容已有系统
+
+新代码必须集成到现有的 O3DE 项目构建系统中，不破坏已有的 `SoulsCharacterController`、`PlayerControllerComponent`、`StaminaComponent` 等组件的构建配置。
+
+-   **文件结构**：新组件的源文件（`.h`、`.cpp`）应放置在项目代码目录的 `Source/Gameplay/` 子目录下，遵循已有的命名规范。例如：
+    -   `XXProject/Code/Source/Gameplay/SoulsAttackComponent.h`
+    -   `XXProject/Code/Source/Gameplay/SoulsAttackComponent.cpp`
+    -   `XXProject/Code/Source/Gameplay/LevelDirectorComponent.h`
+    -   `XXProject/Code/Source/Gameplay/LevelDirectorComponent.cpp`
+-   **CMake 集成**：修改 `XXProject/Code/CMakeLists.txt`，在 `target_sources` 中添加上述新文件。**这是本轮我的核心高风险操作。**
+    -   **约束**：`CMakeLists.txt` 中已经有针对现有组件的 `target_sources` 块。我将新增一个专门的 `target_sources` 块（或扩展已有的 `target_sources` 块），并明确通过注释标明 `# M1: SoulsAttackComponent` 和 `# M1: LevelDirectorComponent`，以提高可维护性。
+    -   **依赖检查**：新的 `SoulsAttackComponent` 可能依赖 `AzFramework::InputDevice`、`AzFramework::InputChannel` 等 Gem。我需要在 `CMakeLists.txt` 的 `BUILD_DEPENDENCIES` 中显式声明这些依赖，以确保编译链接成功。**如果 `GameplayProgrammerAgent` 使用了未在主 CMakeLists 中定义的 Gem，我需要先添加 `find_package(Gem)` 命令。**
+-   **CI 流水线**：新的 CI 配置将基于已有的 `m1_ci.yaml` 模板（如果存在）进行扩展。如果没有，我将创建一个新文件。**关键约束**是 CI 配置需要基于 `feature/*` 分支触发，并只对 `XXProject/Code/` 目录下的变更做出响应，避免无关文件变更（如文档、场景）触发构建。
+-   **测试集成（M1.2）**：`AutomationTestAgent` 创建的测试组件（如 `SoulsAttackTestComponent`）将作为一个新的 `.cpp` 文件添加到同一个 `CMakeLists.txt` 中。测试目标（如 `XXProject.M1.Tests`）将依赖 `XXProject.M1.Static` 或 `XXProject.GameLauncher`。CI 配置中必须包含一个测试步骤来运行此目标。
+
+### 3. 我要交付的具体清单
+
+| 交付物 | 类型 | 描述 | 风险等级 |
+| :--- | :--- | :--- | :--- |
+| `/ci/m1_ci.yaml` | 配置文件 | M1 阶段 CI 流水线配置，包含构建、测试（M1.2）、性能基线（M1.2）步骤。 | 中 (配置错误可能导致构建不触发或误报) |
+| `CMakeLists.txt` 修改（Diff） | 代码修改 | 在 `XXProject/Code/CMakeLists.txt` 中添加 `SoulsAttackComponent` 和 `LevelDirectorComponent` 的源文件。修改 `BUILD_DEPENDENCIES` 以包含新依赖。 | **高 (直接决定项目能否编译成功)** |
+| `/doc/devops/M1_Build_Deployment_Note.md` | 文档 | 记录新组件的构建状态、CI 配置变更、以及未来 M2 阶段可能需要的扩展点（如自动化测试集成）。 | 低 |
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 我必须等待其提供 `SoulsAttackComponent` 和 `LevelDirectorComponent` 的确切**源文件名称、路径**，以及它们使用的**所有 O3DE Gem 依赖**（如 `AzFramework`、`AzPhysics` 等）。没有这些信息，我无法正确修改 `CMakeLists.txt`。此外，如果他使用了 `o3de_codegen_spec`，我需要知道其输出的反射代码所在路径，以确保被正确包含。 |
+| **EngineIntegrationAgent** | **中** | 我需要确认新组件是否依赖任何自定义的 CMake 配置（例如，是否需要在 `Gem.required` 列表中添加新的 Gem）。`EngineIntegrationAgent` 负责维护这种全局依赖关系。如果 `SoulsAttackComponent` 使用了一个新 Gem（如 `AzFramework::Input`），我需要从 `EngineIntegrationAgent` 获得确认。 |
+| **BuildMasterAgent** | **低** | 其最终的编译指令（`cmake -B build ...` 和 `cmake --build . --target XXProject.GameLauncher --config profile`）将作为我 `m1_ci.yaml` 构建步骤的模板。我需要确认其使用的构建配置（如 `profile` 或 `release`）。 |
+| **AutomationTestAgent** | **中 (M1.2)** | 其测试目标（如 `XXProject.M1.Tests`）的名称和编译依赖，将影响我 M1.2 阶段的 CI 配置更新。 |
+| **PerformanceAgent** | **低 (M1.2)** | 其性能基线报告的执行命令和 YAML 配置文件路径，将影响我 M1.2 阶段 CI 配置中的性能检查步骤。 |
+| **O3DE/MCP 能力** | **需要一次高风险 MCP 操作**，标记为 **`dry-run / needs approval`**。具体见章节 6。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (极高): `CMakeLists.txt` 修改冲突**。在 `GameplayProgrammerAgent` 提交其代码后，我可能会和其并行修改同一个文件，导致合并冲突。更严重的是，如果他漏掉了某个依赖（如忘记链接 `AzFramework::AzFramework`），直接编译会失败。
+    -   **验证方式**: 在**每次修改 `CMakeLists.txt` 后**，我都必须在本地执行一次完整构建（`cmake -B build ... && cmake --build . --target XXProject.GameLauncher --config profile`），确认无编译错误。此命令将作为我提交前的一步手动验证。
+    -   **缓解措施**: 在提交我的 `CMakeLists.txt` 修改前，**必须等待 `GameplayProgrammerAgent` 的代码提交并合并到同一目标分支**，然后我在本地的副本上应用我的更改。如果存在冲突，我优先解决冲突，然后运行构建验证。**不要**在我自己的分支上重构 `CMakeLists.txt`。
+
+-   **风险2 (高): CI 配置逻辑错误，导致构建未按预期触发**。例如，`m1_ci.yaml` 中的 `paths.include` 配置只包含了 `XXProject/Code/Source/Gameplay/`，但 `GameplayProgrammerAgent` 的代码文件放在了其他目录（如 `XXProject/Gems/MyCustomGem/Source/`），导致其代码变更无法触发 CI。
+    -   **验证方式**: 在 `GameplayProgrammerAgent` 首次提交后，手动检查 Azure DevOps / GitHub Actions 的 CI 运行记录，确认是否有一个 `M1_Build` 或类似任务被触发。
+    -   **缓解措施**: 在 `/ci/m1_ci.yaml` 的 `paths.include` 配置中使用更宽泛的路径（例如 `XXProject/Code/**`），而不是过于具体的路径。未来如果需要细化，可以通过添加 `paths.exclude` 来实现。**最安全的方式是仅通过 `branches` 和 `pr` 触发，而不使用 `paths` 过滤器，直到更稳定。**
+
+-   **风险3 (中): 测试目标在 M1.2 阶段无法编译**。`AutomationTestAgent` 的 `SoulsAttackTestComponent` 可能依赖特定的测试框架（如 `AzTest` 或 Google Test），而 `CMakeLists.txt` 中未链接。
+    -   **验证方式**: 在 `AutomationTestAgent` 提交测试代码后，在本地或 CI 中运行编译命令，观察 `LNK2019` 或 `C1083` 错误。
+    -   **缓解措施**: 在 `CMakeLists.txt` 中，为测试目标添加一个独立的 `BUILD_DEPENDENCIES` 块，明确链接 `AzTest::AzTest` 或 `GTest::GTest`。**我在 M1.1 阶段不会添加测试目标，所有测试相关的 CMake 修改将在 M1.2 阶段由 `AutomationTestAgent` 通知后进行。**
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 创建 `/ci/m1_ci.yaml` 的初始版本（包含构建步骤，不含测试/性能）。同时，创建一个 `/doc/devops/M1_Build_Deployment_Note.md`。
+    2.  **等待输入**: **等待 `GameplayProgrammerAgent` 提供 `SoulsAttackComponent` 和 `LevelDirectorComponent` 的完整源文件列表和 CMake 依赖信息。**
+    3.  **异步通知**: 将上述 `m1_ci.yaml` 的初始版本通知给 **BuildMasterAgent**（确认构建命令），并保留将来扩展的空间。
+    4.  **初始执行**: 一收到 `GameplayProgrammerAgent` 的输入，我将：
+        1.  在其提交的代码上应用我的 `CMakeLists.txt` 修改（`dry-run`）。
+        2.  手动运行一次本地构建。
+        3.  如果构建通过，提交我的 **`dry-run / needs approval`** 请求，以实际修改 `CMakeLists.txt`。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**需要，高风险，需要审批。**
+
+所有 MCP 操作均标记为 `dry-run / needs approval`。
+
+-   **操作 1 (高风险)**: 修改 `XXProject/Code/CMakeLists.txt`。
+    -   **操作类型**: 文件系统修改（追加内容）。
+    -   **具体内容**:
+        ```cmake
+        # 在 file(GLOB ...) 或 target_sources 块中添加
+        target_sources(${PROJECT_NAME}.GameLauncher
+            PRIVATE
+            Source/Gameplay/SoulsAttackComponent.cpp
+            Source/Gameplay/LevelDirectorComponent.cpp
+        )
+
+        # 在 BUILD_DEPENDENCIES 块中添加 (如果需要)
+        BUILD_DEPENDENCIES
+            PUBLIC
+            AzFramework::AzFramework
+        ```
+    -   **审批理由**: 修改 `CMakeLists.txt` 是高风险操作，可能导致整个项目无法编译。我必须确保我的修改不会与 `GameplayProgrammerAgent` 的修改冲突，并且所有依赖都正确。
+
+-   **操作 2 (低风险)**: 创建文件 `/ci/m1_ci.yaml`。
+    -   **操作类型**: 文件系统创建。
+    -   **具体内容**: YAML 格式的 CI 流水线配置。示例：
+        ```yaml
+        trigger:
+          branches:
+            include:
+            - feature/*
+        pr:
+          branches:
+            include:
+            - main
+
+        steps:
+        - task: CMake@1
+          inputs:
+            cmakeArgs: '--build . --target XXProject.GameLauncher --config profile'
+        ```
+    -   **审批理由**: 创建新文件，不修改现有功能。风险较低。
+
+**注意**：
+- 在 `GameplayProgrammerAgent` 的代码提交并通过 `EngineIntegrationAgent` 的集成验证前，**我不会提交**操作 1 的 `dry-run / needs approval` 请求。我将等到所有依赖就绪后再发出此请求。
+- 操作 2 可以独立于操作 1 执行，因为 `m1_ci.yaml` 仅定义了构建行为，不直接依赖代码。**我将在本对话中立即创建 `m1_ci.yaml` 的 `dry-run` 版本，并请求审批。**
+
+---
+
+**DevOpsAgent 本轮输出结束。** 我已准备好为 M1 阶段的构建集成和 CI 配置工作。我完全依赖于 `GameplayProgrammerAgent` 提供确切的源文件和依赖信息。一旦收到，我将立即执行 `CMakeLists.txt` 的修改并请求审批。同时，我将立即创建 CI 配置文件的初始版本。

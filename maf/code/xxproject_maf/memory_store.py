@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +13,26 @@ from typing import Any, Iterable
 DEFAULT_MEMORY_DIR = Path(__file__).resolve().parents[2] / "memory"
 PROJECT_MEMORY_FILE = "project_memory.json"
 AGENT_MEMORY_DIR = "agent_memory"
+
+_REPORT_SOURCE_MODULES_RE = re.compile(r"Source modules:\s*([^\n]+)", re.IGNORECASE)
+
+
+def _parse_source_modules_from_report(report: str) -> list[str]:
+    """Best-effort extraction of module ids from a CodegenPlan markdown report.
+
+    Used to backfill historical codegen events that pre-date the source_modules field.
+    """
+
+    match = _REPORT_SOURCE_MODULES_RE.search(report or "")
+    if not match:
+        return []
+    items = []
+    for raw in match.group(1).split(","):
+        text = raw.strip().strip("`").strip()
+        if not text or text.lower() == "none":
+            continue
+        items.append(text)
+    return items
 
 
 @dataclass(frozen=True)
@@ -58,6 +79,116 @@ class ProjectMemoryStore:
     def write_data(self, data: dict[str, Any]) -> None:
         self.ensure_dirs()
         self.project_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8", newline="\r\n")
+
+    def append_design_docs(
+        self,
+        *,
+        task: str,
+        files: Iterable[str],
+        agents: Iterable[str],
+        modules: Iterable[str] = (),
+        modules_by_file: dict[str, list[str]] | None = None,
+    ) -> None:
+        """Persist a design-doc landing event.
+
+        ``files`` is the list of ``maf/design/...`` paths that were just written.
+        ``modules_by_file`` (when provided) is the precise per-file module mapping
+        coming straight from ``CodegenPlan.design_doc_modules``; otherwise ``modules``
+        is treated as the union for all files in this batch.
+        """
+
+        self.ensure_dirs()
+        data = self.read_data()
+        files_list = [str(f).strip() for f in files if str(f).strip()]
+        modules_list = [str(m).strip() for m in modules if str(m).strip()]
+        per_file_modules = {
+            str(path): [str(m).strip() for m in mods if str(m).strip()]
+            for path, mods in (modules_by_file or {}).items()
+        }
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "task": task,
+            "files": files_list,
+            "agents": list(agents),
+            "modules": modules_list,
+            "modules_by_file": per_file_modules,
+        }
+        data.setdefault("design_doc_runs", []).append(event)
+        self.write_data(data)
+
+    def get_design_docs_for_module(self, module_id: str) -> tuple[str, ...]:
+        """Return all design doc paths previously associated with ``module_id``.
+
+        Walks ``design_doc_runs[]`` events. For each event, prefers the explicit
+        ``modules_by_file`` mapping; falls back to the event's union ``modules``
+        list when only that's available. De-duplicates while preserving order.
+        """
+
+        if not module_id:
+            return ()
+        data = self.read_data()
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for event in data.get("design_doc_runs", []):
+            mod_file_map = event.get("modules_by_file") or {}
+            event_modules = set(event.get("modules") or [])
+            for path in event.get("files") or []:
+                file_modules = set(mod_file_map.get(path) or [])
+                # If the file has its own per-file module list, use it; else fall back to union.
+                applies = (file_modules and module_id in file_modules) or (
+                    not file_modules and module_id in event_modules
+                )
+                if applies and path and path not in seen:
+                    ordered.append(path)
+                    seen.add(path)
+        return tuple(ordered)
+
+    def get_applied_components(self, *, applied_only: bool = True) -> tuple[str, ...]:
+        """Return AZ_COMPONENT class names from previous applied codegen runs.
+
+        Cumulative across the project's run history. Used by the post-build MCP pass
+        to tell editor-facing agents which custom components are already compiled into
+        the running Editor (and therefore safe to attach via o3de_component_add).
+
+        Note: this trusts that the user has actually rebuilt the Editor between runs.
+        The workflow has no way to verify Editor binaries match disk source.
+        """
+
+        data = self.read_data()
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for event in data.get("codegen_runs", []):
+            if applied_only and not event.get("applied"):
+                continue
+            for name in event.get("applied_components", ()) or ():
+                cleaned = str(name).strip()
+                if cleaned and cleaned not in seen:
+                    ordered.append(cleaned)
+                    seen.add(cleaned)
+        return tuple(ordered)
+
+    def get_covered_module_ids(self, *, applied_only: bool = True) -> tuple[str, ...]:
+        """Return module ids that previous codegen runs already covered.
+
+        Reads the structured ``source_modules`` field first; falls back to parsing the
+        ``report`` markdown for legacy events that pre-date the field. Skips events
+        where ``applied`` is False unless ``applied_only`` is set to False.
+        """
+
+        data = self.read_data()
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for event in data.get("codegen_runs", []):
+            if applied_only and not event.get("applied"):
+                continue
+            module_ids = event.get("source_modules") or []
+            if not module_ids:
+                module_ids = _parse_source_modules_from_report(event.get("report", ""))
+            for module_id in module_ids:
+                if module_id and module_id not in seen:
+                    ordered.append(module_id)
+                    seen.add(module_id)
+        return tuple(ordered)
 
     def status(self) -> MemoryStatus:
         data = self.read_data()
@@ -128,6 +259,9 @@ class ProjectMemoryStore:
             "ask_depth": getattr(result, "ask_depth", None),
             "max_agent_runs": getattr(result, "max_agent_runs", None),
             "skipped_agents": list(getattr(result, "skipped_agents", ())),
+            "picked_codegen_modules": list(getattr(result, "picked_codegen_modules", ())),
+            "deferred_codegen_modules": list(getattr(result, "deferred_codegen_modules", ())),
+            "covered_codegen_modules": list(getattr(result, "covered_codegen_modules", ())),
             "final_report": result.final_report,
             "agent_outputs": [
                 {
@@ -163,7 +297,16 @@ class ProjectMemoryStore:
             with path.open("a", encoding="utf-8", newline="\r\n") as handle:
                 handle.write("\r\n".join(lines).rstrip() + "\r\n")
 
-    def append_codegen_result(self, *, task: str, report: str, applied: bool, agents: Iterable[str]) -> None:
+    def append_codegen_result(
+        self,
+        *,
+        task: str,
+        report: str,
+        applied: bool,
+        agents: Iterable[str],
+        source_modules: Iterable[str] = (),
+        applied_components: Iterable[str] = (),
+    ) -> None:
         self.ensure_dirs()
         data = self.read_data()
         event = {
@@ -172,6 +315,8 @@ class ProjectMemoryStore:
             "applied": applied,
             "report": report,
             "agents": list(agents),
+            "source_modules": [str(item).strip() for item in source_modules if str(item).strip()],
+            "applied_components": [str(item).strip() for item in applied_components if str(item).strip()],
         }
         data.setdefault("codegen_runs", []).append(event)
         self.write_data(data)

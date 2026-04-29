@@ -12,7 +12,17 @@ from .memory_store import ProjectMemoryStore
 from .module_router import GameSystemModule, agents_for_modules, infer_game_modules, render_module_plan
 from .mcp_tools import MCP_TOOL_SPECS, MCPToolGateway, ToolRisk
 from .o3de_codegen import CodegenApplyResult, CodegenPlan, apply_codegen_plan, build_codegen_plan, build_codegen_plan_from_result, render_plan_markdown
-from .prototype_workflow import DEFAULT_MAX_AGENT_RUNS, PrototypeWorkflowResult, cap_selected_agents, run_prototype_workflow, run_prototype_workflow_sync, select_prototype_agents
+from .prototype_workflow import (
+    DEFAULT_CODEGEN_MODULES_PER_RUN,
+    DEFAULT_MAX_AGENT_RUNS,
+    PrototypeWorkflowResult,
+    agents_in_module_codegen_loop,
+    cap_selected_agents,
+    run_prototype_workflow,
+    run_prototype_workflow_sync,
+    select_codegen_modules,
+    select_prototype_agents,
+)
 from .workflows import build_blueprint, build_maf_workflow, render_mermaid
 
 __all__ = [
@@ -58,11 +68,14 @@ __all__ = [
     "build_codegen_plan",
     "build_codegen_plan_from_result",
     "render_plan_markdown",
+    "DEFAULT_CODEGEN_MODULES_PER_RUN",
     "DEFAULT_MAX_AGENT_RUNS",
     "PrototypeWorkflowResult",
+    "agents_in_module_codegen_loop",
     "run_prototype_workflow",
     "run_prototype_workflow_sync",
     "cap_selected_agents",
+    "select_codegen_modules",
     "select_prototype_agents",
     "build_blueprint",
     "build_maf_workflow",

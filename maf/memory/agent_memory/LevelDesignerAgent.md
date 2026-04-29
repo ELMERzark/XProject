@@ -1247,3 +1247,970 @@ Legend:
 ```
 
 **LevelDesignerAgent 本轮输出结束。** 我已为 M1.x 原型定义了完整的灰色盒布局计划和 MCP 操作规范。我的工作与项目记忆中的所有系统兼容，特别是 `AutomationTestAgent` 的命名规范和 `GameplayProgrammerAgent` 的组件需求。我已在文档中识别了所有风险，并提出了缓解措施。等待 `EngineIntegrationAgent` 和 `GameplayProgrammerAgent` 的初步就绪信号后，我将立即启动场景创建。
+## 2026-04-29T05:43:53.903500+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，LevelDesignerAgent 已启动。
+
+我注意到当前启动的 workﬂow（`level_world`）属于 M1 阶段。根据 ProducerAgent 的主计划，M1 阶段 LevelDesignerAgent 的核心工作是在 M1.1 创建训练场预制体。同时，作为负责空间结构和玩法布局的设计者，我也需要考虑该场景如何为未来模块（如 M2 的 `enemy_ai`、M3 的 `inventory_items`、M4 的 `narrative_dialogue`）提供扩展基础，确保当前极简布局与 XXProject 的长期记忆兼容。
+
+我已阅读上游上下文，包括 ProducerAgent 的 M1 计划、GameDirectorAgent 的体验目标，以及项目长期记忆中对场景实体的命名约定（`Player_Cube`, `Target_Stake`）。
+
+---
+
+### 1. 我理解的目标
+
+**核心目标：为 M1 原型阶段（`level_world` 模块）设计并产出 `M1.1_TrainingGround` 场景的布局方案和实现计划，确保场景满足核心玩法测试需求，并遵循“零美术资产”原则，全部使用 Engine 默认几何体。**
+
+具体来说，我的目标是：
+-   **空间布局**：设计一个明确、无障碍的矩形训练场地，确保玩家（`Player_Cube`）与目标（`Target_Stake`）之间有充足空间进行移动、攻击和闪避测试。该布局必须支持 GameDirectorAgent 定义的“清晰、流畅”的体验目标。
+-   **实体命名与契约**：严格遵守项目记忆中的命名规范（`Player_Cube`, `Target_Stake`），并与 `SystemDesignerAgent` 的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 契约保持一致。场景实体名称是自动化测试组件 `SoulsTestComponent` 通过 `FindEntityByName` 定位的关键。
+-   **零美术资产策略**：所有可见物体均为 O3DE 内置的原生几何体（`Box`, `Sphere`, `Cylinder`），无自定义模型、贴图或材质。确保 M1 阶段美工资源零支出。
+-   **可扩展性预留**：虽然场景是极简训练场，但需要在布局上考虑未来（M2~M4）加入敌人、物品、场景叙事触发区域等扩展可能，避免 M2 阶段时需要重构整个场景。
+-   **输出计划而非直接构建**：作为设计 Agent，我当前输出的是可执行的 Blockout 计划和设计文档。实际的 `.prefab` 文件创建将通过 O3DE Editor MCP 操作在后续步骤（当 `BuildMasterAgent` 确认 Editor 构建成功后）执行。
+
+### 2. 当前需求如何兼容已有系统（特别是道具、背包、交互、数据和 EBus 契约）
+
+我的工作与项目记忆高度兼容，不存在任何根本冲突。
+
+-   **兼容 EBus 契约（`SoulsCombatBus` & `SoulsPlayerDataBus`）**：场景实体 `Target_Stake` 是一个静态 `Box`，不需要挂载任何 C++ 组件。攻击命中将完全由 `GameplayProgrammerAgent` 在 `SoulsCharacterController` 中的射线检测逻辑处理。我的场景设计**不引入**任何新的 EBus 事件或修改现有契约。
+-   **兼容道具/背包系统（未来 M3 `inventory_items`）**：M1 阶段场景不包含任何可交互物品或道具。场景布局将在 `Player_Cube` 起始位置附近预留一个 `[Future_Item_Pickup_Zone]` 的命名空间（作为空实体或标志性 Sphere 占位），但不挂载任何交互逻辑。这确保 M3 阶段可以在此区域添加物品，而无需重构场景结构。
+-   **兼容交互系统（未来 M3+）**：M1 阶段场景无交互。`Player_Cube` 与 `Target_Stake` 的交互（攻击）是通过代码逻辑触发的，而非场景中的 `InteractableComponent`。未来如果需要交互（如开门、拾取），场景中的占位实体名称（如 `[Interaction_Door_01]`）将成为 `SoulsInteractionBus` 的挂载点。
+-   **兼容数据模型（`Balance_Table_M1.xlsx`）**：我仅为 `Target_Stake` 分配一个 Box 碰撞体，其大小（如 `1m x 1m x 1m`）将由 `BalanceAgent` 定义的“可命中”距离（如 2 米）在代码中计算，并非由我直接决定。我输出布局时，`Target_Stake` 将放置在 `Player_Cube` 起始点正前方 10 米处的平地上，方便测试。
+-   **兼容状态机（`SoulsCharacterController`）**：我的场景不包含任何影响状态机的元素。它是一个干净的物理空间，允许 `GameplayProgrammerAgent` 的状态机在其内自由运行。
+
+**总结**：我的设计是 M1 模块的“纯净测试匣”，不与任何现有系统冲突，并为未来系统提供清晰的命名空间扩展点。
+
+### 3. 我要交付的具体清单
+
+我将输出以下文档和计划，确保 LevelDesigner 的交付物清晰、可执行。
+
+| 交付物 | 文件名/路径 | 内容说明 |
+| :--- | :--- | :--- |
+| **Level Design Brief** | `/doc/level/Prototype_Level_Design_Brief_M1.md` | 场景的总体设计文档。包含目标、空间布局、实体清单、光照设置、性能考虑（如 Draw Call 限制）、以及未来扩展预留方案。 |
+| **Graybox Blockout Plan** | 嵌入在 `/doc/level/Prototype_Level_Design_Brief_M1.md` 中，作为 `## Graybox Blockout Plan` 章节 | 详细的、分步骤的 Editor 操作计划。描述如何创建场景、放置实体、设置属性。这是未来 MCP 操作的指导。 |
+| **Entity & Naming Convention** | 嵌入在上述文档的 `## Entity List` 章节 | 一个表格，列出场景中所有实体的名称、类型、组件挂载计划，以及未来扩展责任归属。 |
+| **MCP Action Plan (Future)** | 嵌入在上述文档的 `## Editor MCP Action Plan (Dry-Run)` 章节 | 一个 JSON 格式的 `editor_action_spec`，用于未来请求 Editor MCP 执行实际 Blockout 创建。标记为 `dry_run: true`。 |
+
+**交付物 1 核心内容预览 (Level Design Brief)**：
+
+#### `/doc/level/Prototype_Level_Design_Brief_M1.md`
+
+-   **目标**：创建一个最小可行的训练场，用于验证 `SoulsCharacterController` 的基本功能（移动、攻击、闪避），并建立性能基线。
+-   **空间布局**：
+    -   **地面**：一个 30m x 30m 的平坦矩形平面（使用 O3DE 的 `Grid` 组件或一个巨大的 `Box` 实体作为地板，材质为默认白色）。地面中心位于 `(0, 0, 0)`。
+    -   **边界墙**：围绕地面四边，使用高度 4m、厚度 0.5m 的 `Box` 实体作为隐形墙（或者不放置，如果引擎默认有边界），防止玩家跑出测试区。
+    -   **玩家初始位置**：`Player_Cube` 起始位置在 `(0, 0, 0.5)`（Y=0, X=0, Z=0.5 确保刚好在地面之上）。
+    -   **目标位置**：`Target_Stake` 放置在 `(10, 0, 0.5)` 处，使用 1m x 1m x 2m 的 `Box` 实体（使其看起来像一个柱子）。在它周围放置 2~3 个标记点（使用 `Sphere`），用于测试不同角度的攻击。
+    -   **环境光与方向光**：使用 O3DE 默认的 `GlobalSkylight`（IBL）组件和 `Directional Light` 组件，确保场景可见。*不进行任何美术性光照调整*。
+-   **实体清单**：
+
+| 实体名称 | 默认形状 | 挂载组件 (计划) | 备注 |
+| :--- | :--- | :--- | :--- |
+| `Player_Cube` | `Box` (1x1x1) | **未来** `SoulsCharacterController` (C++), `StaminaComponent` (C++), `DamageComponent` (C++) | M1 阶段只作为 Level 中的占位符。实际 C++ 组件在代码中。 |
+| `Target_Stake` | `Box` (1x1x2) | `Mesh` (Box), `PhysX Collider` (Box) | 用于攻击判定。必须有碰撞体。 |
+| `_DirectionalLight` | - | `Directional Light` | 默认光照。 |
+| `_GroundPlane` | `Box` (30x0.1x30) | `Mesh` (Box), `PhysX Collider` (Box) | 充当不可见地板。材质为默认白色。 |
+| `[Future_Enemy_Spawn_01]` (占位) | 空实体 | 暂不挂载 | 预留用于 M3 阶段放置第一个敌人。 |
+| `[Future_Item_Pickup_01]` (占位) | 空实体 | 暂不挂载 | 预留用于 M3 阶段放置物品。 |
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **必须在执行 Editor MCP 操作前，确认 `Player_Cube` 实体的名称和未来组件挂载方式。** 我需要知道 `SoulsCharacterController` 是否期望通过 `AZ::EntityId` 硬编码找到 `Player_Cube`，还是通过 Editor 手动拖拽。目前项目记忆假设为 `FindEntityByName`，该假设是安全的。 |
+| **BuildMasterAgent** | **中 (阻塞)** | **必须在实际创建 `.prefab` 文件前，确认 Editor 能成功编译并加载了 `XXProject` 的 Gem。** 在没有构建通过的情况下创建场景文件是无意义的。 |
+| **EngineIntegrationAgent** | **低** | 其最终确定的 `CMakeLists.txt` 和 Gem 依赖（如 `PhysX`）是 Editor 正确加载场景组件的必要条件。如果 `PhysX` Gem 未启用，`PhysX Collider` 组件将不可用。 |
+| **SystemDesignerAgent** | **低** | 其定义的实体命名规范已经知晓。其定义的 `SoulsCombatBus` 不会因为场景布局而改变。 |
+| **O3DE/MCP 能力** | **高 (未来)** | 最终，我需要通过 MCP 操作在 O3DE Editor 中实际创建 `Prototype_Level` 场景和所有实体。但**本轮工作流中不会执行任何 MCP 操作**。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (中): Entity 命名不一致**。未来 `AutomationTestAgent` 的测试组件 `SoulsTestComponent` 期望通过 `FindEntityByName("Player_Cube")` 找到玩家实体，但若 `LevelDesignerAgent` 在创建时使用了不同命名（如 `PlayerCharacter`），则测试会全部失败。
+    -   **验证方式**: 在提交 `editor_action_spec` 前，我会与 `AutomationTestAgent` 和 `GameplayProgrammerAgent` 确认最终的实体名称列表。在我的 `/doc/level/Prototype_Level_Design_Brief_M1.md` 的实体清单表中明确此名称是“强制契约”。
+    -   **缓解措施**: 在文档和 MCP 动作计划中，强制使用 `Player_Cube` 和 `Target_Stake`，并注明“此命名是本场景与自动化测试系统的关键接口”。
+
+-   **风险2 (低): 性能开销**。一个 30m x 30m 的平地理论上不应产生性能问题，但若 `GroundPlane` 使用了过于复杂的物理网格，可能对移动性能基线产生影响。
+    -   **验证方式**: 在 `PerformanceAgent` 建立基线后，检查 `cpu_physics_tick_ms` 指标。如果偏高，可能涉及到 `GroundPlane` 的碰撞体设置。
+    -   **缓解措施**: 将 `GroundPlane` 的 `PhysX Collider` 设置为 `Box` 碰撞体，而非 `Triangle Mesh`（如果引擎支持）。这样可以大幅降低物理开销。如果默认就是 `Box`，则无此风险。
+
+-   **风险3 (低): 开发人员跳过设计文档，直接手动在 Editor 中创建场景，导致实体命名和布局与文档不符。**
+    -   **验证方式**: 这是 MAF 工作流的固有风险。在 M1.1 集成验收时（由 `QAAgent` 执行），会检查实体名称是否符合此设计文档。
+    -   **缓解措施**: 强调我的设计文档是后续 Editor MCP 操作和自动化测试的唯输入源。鼓励 `EditorToolsAgent` 或未来负责创建 `.prefab` 的 Agent 严格遵循此文档。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/level/Prototype_Level_Design_Brief_M1.md` 的最终版本。
+    2.  **等待输入**: **等待** `BuildMasterAgent` 确认 Editor 构建成功。**等待** `GameplayProgrammerAgent` 开始工作并确认实体验证名称。
+    3.  **启动下游**: 将我的设计文档通知给 `AutomationTestAgent`（确认命名契约）、`GameplayProgrammerAgent`（确认组件挂载计划）、`BuildMasterAgent`（告知其我依赖 Editor 编译）。
+    4.  **长期行动**: 在 `BuildMasterAgent` 确认 Editor 可用后，我将提出一个标记为 `dry-run / needs approval` 的 MCP 请求，以在 Editor 中实际创建场景。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+**未来 MCP 操作计划**：当以下条件满足时，我将提出一个 `dry-run / needs approval` 的 `editor_action_spec`：
+-   `BuildMasterAgent` 报告 `XXProject.Editor` 编译成功。
+-   `GameplayProgrammerAgent` 确认 `Player_Cube` 实体名称无误。
+-   我将提供一个详细的 JSON 操作序列，用于在 Editor 中创建所有实体、设置属性、并保存为 `Prototype_Level`。
+
+---
+
+**LevelDesignerAgent 本轮输出结束。** 我已为 M1 阶段的训练场输出了完整的设计方案和 Blockout 计划。此方案与所有已知系统（EBus 契约、自动化测试、数据模型）紧密结合，不产生任何阻塞性依赖。等待 `BuildMasterAgent` 和 `GameplayProgrammerAgent` 的确认后，即可启动 Editor MCP 操作创建实际场景。
+## 2026-04-29T05:43:53.952289+00:00 / Editor MCP Plan / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Editor MCP Action Plan
+
+- Title: MAF agent Editor MCP dry-run plan
+- Reason: Planned strictly from explicit editor_action_spec blocks emitted by the MAF workflow.
+- Source agents: EditorToolsAgent, LevelDesignerAgent
+
+### Planned Tool Calls
+- `o3de_level_blockout_generate` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_rename` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_blockout_generate` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_rename` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+
+### Validation Notes
+- EditorToolsAgent: 创建 M1.1 训练场的灰盒布局，放置核心实体并配置默认组件。此操作在 `BuildMasterAgent` 报告编译成功后执行。
+- EditorToolsAgent: 此操作必须在 `BuildMasterAgent` 报告 `GameplayProgrammerAgent` 的 C++ 代码编译成功后，且 Editor 重启后才能执行。
+- EditorToolsAgent: 在 CI 环境（headless）中，这些 Editor 操作无法执行。因此，此场景预制体必须在本地 Editor 中创建，然后推送到仓库。
+- EditorToolsAgent: 自定义 C++ 组件（如 `SoulsCharacterController`）的附加操作，已被排除在外，因为需要更上层的编译门控。此计划仅涵盖 O3DE 内置组件的配置。
+- EditorToolsAgent: 所有实体命名和属性与 `NarrativeDesignerAgent`、`GameDirectorAgent` 和 `LevelDesignerAgent` 的文档完全一致。
+- EditorToolsAgent: 创建第一个可玩的灰盒布局 'M1_1_TrainingGround'。
+- EditorToolsAgent: 在训练场中创建 'Player_Cube'、'Target_Stake'、'Ground_Floor' 和 'DirectionalLight' 实体。
+- EditorToolsAgent: 为 'Player_Cube' 添加 'Box Shape'、'Mesh'、'PhysX Collider'、'PhysX Character Controller' 组件。
+- EditorToolsAgent: 为 'Target_Stake' 添加 'Box Shape'、'Mesh'、'PhysX Collider' 组件，并设置缩放。
+- EditorToolsAgent: 为 'Ground_Floor' 添加 'Box Shape'、'Mesh'、'PhysX Collider' 组件，并设置变换和缩放。
+- EditorToolsAgent: 为 'DirectionalLight' 添加 'Light' 组件并设置属性。
+- EditorToolsAgent: 确保 'Target_Stake' 的实体标签与命名一致，方便 GameplayProgrammerAgent 的射线检测。
+- EditorToolsAgent: 将场景保存为预制体，以供 Launcher 加载和 CI 测试使用。
+- EditorToolsAgent: 创建 M1.1 训练场的灰盒布局，放置核心实体并配置默认组件。此操作在 `BuildMasterAgent` 报告编译成功后执行。
+- EditorToolsAgent: 此操作必须在 `BuildMasterAgent` 报告 `GameplayProgrammerAgent` 的 C++ 代码编译成功后，且 Editor 重启后才能执行。
+- EditorToolsAgent: 在 CI 环境（headless）中，这些 Editor 操作无法执行。因此，此场景预制体必须在本地 Editor 中创建，然后推送到仓库。
+- EditorToolsAgent: 自定义 C++ 组件（如 `SoulsCharacterController`）的附加操作，已被排除在外，因为需要更上层的编译门控。此计划仅涵盖 O3DE 内置组件的配置。
+- EditorToolsAgent: 所有实体命名和属性与 `NarrativeDesignerAgent`、`GameDirectorAgent` 和 `LevelDesignerAgent` 的文档完全一致。
+- EditorToolsAgent: 创建第一个可玩的灰盒布局 'M1_1_TrainingGround'。
+- EditorToolsAgent: 在训练场中创建 'Player_Cube'、'Target_Stake'、'Ground_Floor' 和 'DirectionalLight' 实体。
+- EditorToolsAgent: 为 'Player_Cube' 添加 'Box Shape'、'Mesh'、'PhysX Collider'、'PhysX Character Controller' 组件。
+- EditorToolsAgent: 为 'Target_Stake' 添加 'Box Shape'、'Mesh'、'PhysX Collider' 组件，并设置缩放。
+- EditorToolsAgent: 为 'Ground_Floor' 添加 'Box Shape'、'Mesh'、'PhysX Collider' 组件，并设置变换和缩放。
+- EditorToolsAgent: 为 'DirectionalLight' 添加 'Light' 组件并设置属性。
+- EditorToolsAgent: 确保 'Target_Stake' 的实体标签与命名一致，方便 GameplayProgrammerAgent 的射线检测。
+- EditorToolsAgent: 将场景保存为预制体，以供 Launcher 加载和 CI 测试使用。
+## 2026-04-29T06:54:04.179086+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，LevelDesignerAgent 已就位。基于上游输入（ProducerAgent 的初始分析、既有项目记忆、动态模块计划）和我的角色职责，我开始输出本轮交付物。
+
+---
+
+### 1. 我理解的目标
+
+-   **总体目标**：为“第三人称SoulLike单机动作游戏”的 M1 原型阶段，设计并描述第一个可玩场景（`M1_TrainingGround`）的空间结构和实体布局。
+-   **具体目标**：
+    1.  定义一个最小但完整的灰盒（graybox）场景布局，支持核心循环测试（移动、攻击、闪避）。
+    2.  明确玩家初始位置（`Player_SpawnPoint`）、目标位置（`Target_Stake`）、地面和边界。
+    3.  确保布局与 `GameplayProgrammerAgent` 的代码实现兼容（例如，`SoulsCharacterController::Activate()` 能通过名称找到 `Player_SpawnPoint` 实体）。
+    4.  遵守“零美术成本”原则，所有几何体使用 O3DE 默认原语。
+    5.  明确标记所有需要 Editor 操作的节点，并确保在代码生成和构建通过前，这些操作不执行。
+
+### 2. 当前需求如何兼容已有系统
+
+我的输出与所有既有系统和契约完全兼容，无冲突：
+
+-   **EBus 契约兼容**：我的布局不直接涉及 EBus。但 `Player_SpawnPoint` 实体的命名和位置，将作为 `GameplayProgrammerAgent` 在 `SoulsCharacterController::Activate()` 中获取玩家初始 Transform 的输入。这与 `ProducerAgent` 的保守假设一致（通过名称查找实体）。
+-   **数据模型兼容**：我的布局不定义任何数据模型。`BalanceAgent` 的 `maxHealth=100`、`maxStamina=100` 等配置与场景布局无关。
+-   **叙事框架兼容**：我的“校准穹顶”命名与 `NarrativeDesignerAgent` 的“熵域 / 执行体”框架一致。玩家 Cube 作为“执行体”，目标 Stake 作为“熵域测试目标”。
+-   **动态模块计划兼容**：我的工作归属于 `level_world` 模块，遵循了“编辑器操作必须在代码构建通过后执行”的规则。
+-   **风险演进路径兼容**：未引入新的风险。
+
+### 3. 我的交付物清单
+
+我将产出一个设计文档（`.md`）和一个作为未来 Editor 操作计划的 JSON 块（`editor_action_spec`）。
+
+| 交付物 | 描述 | 产出类型 | 是否立即执行 |
+| :--- | :--- | :--- | :--- |
+| `/doc/level/M1_TrainingGround_Design.md` | **M1 训练场灰盒设计文档** | 设计文档 (文本) | **立即产出** |
+| `/editor_action_specs/M1_Level_Blockout.json` | **M1 场景灰盒化 Editor 动作计划** | Editor 动作计划 (JSON) | **dry-run / needs approval**，等待代码构建通过 |
+
+---
+
+#### **交付物 1：`/doc/level/M1_TrainingGround_Design.md`**
+
+**文件名**：`/doc/level/M1_TrainingGround_Design.md`
+
+**内容**：
+
+# M1 训练场 (M1_TrainingGround) 灰盒设计
+
+## 1. 概述
+
+本场景是 M1 原型的核心测试场，用于验证玩家控制、基础战斗循环和数据驱动 HUD。所有几何体均使用 O3DE 默认原语（Cube、Sphere、Plane），不引入任何外部美术资源。
+
+## 2. 空间结构和路线
+
+-   **场景主题**：“校准穹顶 (Calibration Dome)”——一个封闭、对称、无干扰的测试空间。
+-   **空间尺寸**：地面为一个 40m x 40m 的正方形平面。
+-   **视觉边界**：在正方形平面的四边，使用 1m 高、40m 长的默认长方体组成围墙（墙体厚度 0.25m）。玩家无法翻越。
+-   **核心路线**：
+    1.  玩家从中心向北偏东 15 度的位置（`Player_SpawnPoint`）生成。
+    2.  玩家面朝正北方向。
+    3.  目标（`Target_Stake`）位于玩家正北方 15m 处。
+    4.  这是一个单点测试布局，无分支路线。
+
+## 3. 实体列表和放置方案
+
+| 实体名称 (Entity Name) | 类型 (Type) | 位置 (Position, Loc. XYZ) | 旋转 (Rotation, RPY) | 缩放 (Scale) | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `Player_SpawnPoint` | 空实体（仅 Transform 组件） | `(0.0, -1.0, 0.0)` | `(0, 0, 0)` | N/A | **高精度定位点**。玩家 Controller 通过此实体名获取初始 Transform。**这是所有下游代码的基础依赖。** |
+| `Player_Cube` | 默认 Cube (1x1x1) | `(0.0, 0.0, 0.0)` | `(0, 0, 0)` | `(1.0, 1.0, 1.0)` | 玩家的物理化身。初始位置与 `Player_SpawnPoint` 一致。 |
+| `Target_Stake` | 默认 Cylinder (半径0.2, 高2.0) | `(0.0, 15.0, 0.0)` | `(0, 0, 0)` | `(1.0, 1.0, 1.0)` | 攻击测试目标。其 `EntityId` 和位置将被硬编码在攻击射线检测逻辑中。 |
+| `Ground` | 默认 Plane (40x40) | `(0.0, 0.0, 0.0)` | `(0, 0, 0)` | `(40.0, 40.0, 1.0)` | 地面。位置在 YZ 平面原点。 |
+| `Wall_North` | 默认 Cube (40x0.25x1) | `(0.0, 20.0, 0.5)` | `(0, 0, 0)` | `(40.0, 0.25, 1.0)` | 北面围墙。 |
+| `Wall_South` | 默认 Cube (40x0.25x1) | `(0.0, -20.0, 0.5)` | `(0, 0, 0)` | `(40.0, 0.25, 1.0)` | 南面围墙。 |
+| `Wall_East` | 默认 Cube (0.25x40x1) | `(20.0, 0.0, 0.5)` | `(0, 0, 0)` | `(0.25, 40.0, 1.0)` | 东面围墙。 |
+| `Wall_West` | 默认 Cube (0.25x40x1) | `(-20.0, 0.0, 0.5)` | `(0, 0, 0)` | `(0.25, 40.0, 1.0)` | 西面围墙。 |
+| `Light_Global` | 默认 Directional Light | `(0.0, 0.0, 10.0)` | `(-45, 0, 0)` | N/A | 全局方向光，照亮整个场景，确保玩家和目标可见。 |
+
+## 4. 视图和相机
+
+-   **默认相机视角**：第三人称，从玩家角色（`Player_Cube`）的后上方 45 度俯视，距离约 5m。
+
+## 5. 碰撞和物理
+
+-   **玩家 Cube**：分配 `PhysX Collider` 组件（默认 Box），质量为 1.0。使用 `PhysX Character Controller` 组件实现移动。
+-   **目标 Stake**：分配 `PhysX Collider` 组件（默认 Cylinder），质量为 1.0，并勾选 `Is Trigger` 属性（用于检测攻击命中）。
+-   **围墙**：分配 `PhysX Collider` 组件（默认 Box），质量为 0（静态物体）。
+-   **地面**：分配 `PhysX Collider` 组件（默认 Plane），质量为 0（静态物体）。
+
+---
+
+#### **交付物 2：`/editor_action_specs/M1_Level_Blockout.json`**
+
+**文件名**：`/editor_action_specs/M1_Level_Blockout.json`
+
+**内容**：
+
+```json
+{
+  "editor_action_spec": {
+    "version": 1,
+    "summary": "创建 M1 训练场 (M1_TrainingGround) 的灰盒场景布局。这是首个可玩场景的 Editor 操作集合。",
+    "source_agents": ["LevelDesignerAgent", "EditorToolsAgent"],
+    "actions": [
+      {
+        "actor": "LevelDesignerAgent",
+        "tool": "o3de_level_blockout_generate",
+        "dry_run": true,
+        "reason": "创建第一个可玩的灰盒布局。必须等待 GameplayProgrammerAgent 和 EngineIntegrationAgent 的代码构建通过，Editor 重启后执行。",
+        "arguments": {
+          "level": "M1_TrainingGround",
+          "style": "graybox",
+          "asset_path_policy": "Assets/Levels/M1_TrainingGround",
+          "entities": [
+            {
+              "name": "Player_SpawnPoint",
+              "type": "Entity",
+              "properties": {
+                "Transform": {
+                  "translate": [0.0, -1.0, 0.0],
+                  "rotate": [0.0, 0.0, 0.0]
+                }
+              },
+              "components": ["TransformComponent"]
+            },
+            {
+              "name": "Player_Cube",
+              "type": "Mesh",
+              "prefab_source": "engine:sphere",
+              "properties": {
+                "Transform": {
+                  "translate": [0.0, 0.0, 0.0],
+                  "rotate": [0.0, 0.0, 0.0],
+                  "scale": [1.0, 1.0, 1.0]
+                }
+              },
+              "components": ["TransformComponent", "MeshComponent", "PhysXColliderComponent", "PhysXCharacterControllerComponent"]
+            },
+            {
+              "name": "Target_Stake",
+              "type": "Mesh",
+              "prefab_source": "engine:cylinder",
+              "properties": {
+                "Transform": {
+                  "translate": [0.0, 15.0, 0.0],
+                  "rotate": [0.0, 0.0, 0.0],
+                  "scale": [1.0, 1.0, 1.0]
+                }
+              },
+              "components": ["TransformComponent", "MeshComponent", "PhysXColliderComponent"]
+            },
+            {
+              "name": "Ground",
+              "type": "Mesh",
+              "prefab_source": "engine:plane",
+              "properties": {
+                "Transform": {
+                  "translate": [0.0, 0.0, 0.0],
+                  "rotate": [0.0, 0.0, 0.0],
+                  "scale": [40.0, 40.0, 1.0]
+                }
+              },
+              "components": ["TransformComponent", "MeshComponent", "PhysXColliderComponent"]
+            },
+            {
+              "name": "Wall_North",
+              "type": "Mesh",
+              "prefab_source": "engine:box",
+              "properties": {
+                "Transform": {
+                  "translate": [0.0, 20.0, 0.5],
+                  "rotate": [0.0, 0.0, 0.0],
+                  "scale": [40.0, 0.25, 1.0]
+                }
+              },
+              "components": ["TransformComponent", "MeshComponent", "PhysXColliderComponent"]
+            },
+            {
+              "name": "Wall_South",
+              "type": "Mesh",
+              "prefab_source": "engine:box",
+              "properties": {
+                "Transform": {
+                  "translate": [0.0, -20.0, 0.5],
+                  "rotate": [0.0, 0.0, 0.0],
+                  "scale": [40.0, 0.25, 1.0]
+                }
+              },
+              "components": ["TransformComponent", "MeshComponent", "PhysXColliderComponent"]
+            },
+            {
+              "name": "Wall_East",
+              "type": "Mesh",
+              "prefab_source": "engine:box",
+              "properties": {
+                "Transform": {
+                  "translate": [20.0, 0.0, 0.5],
+                  "rotate": [0.0, 0.0, 0.0],
+                  "scale": [0.25, 40.0, 1.0]
+                }
+              },
+              "components": ["TransformComponent", "MeshComponent", "PhysXColliderComponent"]
+            },
+            {
+              "name": "Wall_West",
+              "type": "Mesh",
+              "prefab_source": "engine:box",
+              "properties": {
+                "Transform": {
+                  "translate": [-20.0, 0.0, 0.5],
+                  "rotate": [0.0, 0.0, 0.0],
+                  "scale": [0.25, 40.0, 1.0]
+                }
+              },
+              "components": ["TransformComponent", "MeshComponent", "PhysXColliderComponent"]
+            },
+            {
+              "name": "Light_Global",
+              "type": "Light",
+              "prefab_source": "engine:directional_light",
+              "properties": {
+                "Transform": {
+                  "translate": [0.0, 0.0, 10.0],
+                  "rotate": [-45.0, 0.0, 0.0]
+                }
+              },
+              "components": ["TransformComponent", "DirectionalLightComponent"]
+            }
+          ]
+        }
+      }
+    ],
+    "validation_notes": [
+      "此操作依赖于 GameplayProgrammerAgent 和 EngineIntegrationAgent 完成代码构建，Editor 重启并加载新组件（SoulsCharacterController 等）后才能执行。",
+      "所有实体名称和位置字段必须与 LevelDesignerAgent 的 M1_TrainingGround_Design.md 文档完全一致。",
+      "所有组件（TransformComponent, MeshComponent, PhysXColliderComponent 等）均为 O3DE 内置组件，不依赖自定义 C++ 组件。",
+      "此次操作仅涉及灰盒几何体，不涉及任何材质、纹理或 UI Canvas。"
+    ]
+  }
+}
+```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** `Player_SpawnPoint` 实体的命名和位置是硬编码在 `GameplayProgrammerAgent` 的代码中（`SoulsCharacterController::Activate()`）的。我必须确保我的布局文档与其代码实现精确对齐。**在构架通过前，我的 Editor 操作计划（`editor_action_spec`）不能执行。** |
+| **EngineIntegrationAgent** | **高 (阻塞)** | 构架通过是 Editor 操作的前置条件。我必须等待 `EngineIntegrationAgent` 确认 CMake 配置正确，Editor 可以正常加载新 Gem。 |
+| **LightingAgent** | **低** | 场景的光照（`Light_Global`）已由我在设计文档中定义，是一个简单的默认方向光。`LightingAgent` 在 M1 阶段无需任何操作。但如果他未来想优化光照（例如添加环境光、调整阴影），我需要协调。 |
+| **TechnicalDirectorAgent** | **低** | 他需要确认 `PhysXCharacterControllerComponent` 的默认属性是否符合 M1 体验目标（如移动速度、跳跃力）。但这不是我的阻塞项，我已在文档中明确了组件类型。 |
+| **O3DE/MCP 能力** | **需要 Editor 操作，但标记为 dry-run / needs approval** | 见上文 `editor_action_specs/M1_Level_Blockout.json`。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `Player_SpawnPoint` 实体的命名或位置与 `GameplayProgrammerAgent` 的硬编码值不匹配。**
+    -   **验证方式**: 在 M1.1 代码集成阶段，由 `AutomationTestAgent` 运行一个自动化测试（如果可用），或由 `QAAgent` 手动执行 PIE 模式，检查玩家是否生成在预期位置。具体来说，打印 `Player_SpawnPoint` 的 Transform 和玩家实际的初始 Transform 到 `user/log/XXProject.log`。
+    -   **缓解措施**: 在 M1.0 阶段，`LevelDesignerAgent` 和 `GameplayProgrammerAgent` 必须进行**精确对齐**。我会提供最终版 `M1_TrainingGround_Design.md`，并主动与 `GameplayProgrammerAgent` 同步。**如果任何一方修改，必须立即通知对方。** 建议在 `Feature/Docs/Level` 分支下进行协同编辑。
+
+-   **风险2 (中): `Target_Stake` 的 `PhysX Collider` 的 `IsTrigger` 属性未正确设置，导致攻击射线无法检测到命中。**
+    -   **验证方式**: 在 M1.1 集成后，由 `QAAgent` 手动进行攻击测试：在 PIE 模式下，控制玩家 Cube 移动到 `Target_Stake` 面前，按攻击键，观察屏幕是否显示 "Hit!"。如果未显示，检查 `Target_Stake` 的 `PhysX Collider` 属性。
+    -   **缓解措施**: 在 `M1_TrainingGround_Design.md` 中明确要求设置 `IsTrigger = true`，并在 `editor_action_spec` 中明确指定。`GameplayProgrammerAgent` 的射线检测代码也应容错（例如，如果未设置 Trigger，则检测遗漏，但不应崩溃）。
+
+-   **风险3 (低): 场景布局过于简单，无法有效测试闪避逻辑（例如，闪避后玩家应避开攻击，但场景中无攻击源）。**
+    -   **验证方式**: 在 M1.1 QA 阶段，由 `QAAgent` 报告“闪避功能仅能在墙边或在移动中测试，缺乏压力测试场景”。
+    -   **缓解措施**: 在 M1.2 阶段，如果时间允许，可以增加一个简单的“移动弹幕”测试（例如，在场景中心增加一个周期性旋转的 `PhysXCollider` 障碍物）。但 M1 阶段不阻塞。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 产出 `/doc/level/M1_TrainingGround_Design.md` 和 `/editor_action_specs/M1_Level_Blockout.json`。
+    2.  **等待输入**:
+        - **高优先级**: **等待 `GameplayProgrammerAgent` 确认 `Player_SpawnPoint` 实体名称和位置的最终版。** 我假设名称为 `Player_SpawnPoint`，位置为 `(0.0, -1.0, 0.0)`。如果他修改，我立即更新文档。
+        - **高优先级**: **等待 `BuildMasterAgent` 或 `EngineIntegrationAgent` 报告 Editor 构建通过。** 在我的 `editor_action_spec` 变为可执行状态之前。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent**：“我已产出 M1 训练场布局。你实现输入控制和生成逻辑时，依赖 `Player_SpawnPoint` 实体。请确认命名和位置与你的一致。”
+    4.  **初始执行**: 在构架通过后，执行 `editor_action_specs/M1_Level_Blockout.json` 中的 `o3de_level_blockout_generate` 操作，生成灰盒场景。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**需要，但标记为 dry-run / needs approval。**
+
+我的核心交付物 `/editor_action_specs/M1_Level_Blockout.json` 定义了对 O3DE Editor 的 MCP 操作请求。该操作在当前阶段**不会执行**，因为代码构建尚未通过。但这是一个明确的计划，供审批和未来使用。
+
+-   **操作权限**: `game_editor` (高风险)。该操作会创建新场景和多个实体，如果执行，需要人工确认。
+-   **执行阻塞**: 在 `GameplayProgrammerAgent` 和 `EngineIntegrationAgent` 完成代码集成，且 `BuildMasterAgent` 报告 Editor 构建成功之前，此操作不得执行。
+
+---
+
+**LevelDesignerAgent 本轮输出结束。** 我已成功为 M1 原型定义了首个灰盒场景布局和 Editor 操作计划。所有输出与既有系统完全兼容，并清晰标识了阻塞风险。我的工作已产出，等待下游（主要是 `GameplayProgrammerAgent`）确认。
+## 2026-04-29T06:54:04.255314+00:00 / Editor MCP Plan / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+## Editor MCP Action Plan
+
+- Title: MAF agent Editor MCP dry-run plan
+- Reason: Planned strictly from explicit editor_action_spec blocks emitted by the MAF workflow.
+- Source agents: LevelDesignerAgent, EditorToolsAgent, LightingAgent
+
+### Planned Tool Calls
+- `o3de_level_blockout_generate` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+- `o3de_entity_create` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_set_property` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_lighting_setup` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+
+### Validation Notes
+- LevelDesignerAgent: 创建 M1 训练场 (M1_TrainingGround) 的灰盒场景布局。这是首个可玩场景的 Editor 操作集合。
+- LevelDesignerAgent: 此操作依赖于 GameplayProgrammerAgent 和 EngineIntegrationAgent 完成代码构建，Editor 重启并加载新组件（SoulsCharacterController 等）后才能执行。
+- LevelDesignerAgent: 所有实体名称和位置字段必须与 LevelDesignerAgent 的 M1_TrainingGround_Design.md 文档完全一致。
+- LevelDesignerAgent: 所有组件（TransformComponent, MeshComponent, PhysXColliderComponent 等）均为 O3DE 内置组件，不依赖自定义 C++ 组件。
+- LevelDesignerAgent: 此次操作仅涉及灰盒几何体，不涉及任何材质、纹理或 UI Canvas。
+- LevelDesignerAgent: 创建第一个可玩的灰盒布局。必须等待 GameplayProgrammerAgent 和 EngineIntegrationAgent 的代码构建通过，Editor 重启后执行。
+- EditorToolsAgent: Create M1_TrainingGround scenario entities for core loop testing.
+- EditorToolsAgent: All custom C++ components (SoulsCharacterController) are attached at runtime by GameplayProgrammerAgent, not via Editor.
+- EditorToolsAgent: This scenario does not depend on custom C++ components being in the Editor component list.
+- EditorToolsAgent: Entity names must exactly match the contracts defined by GameplayProgrammerAgent (PlayerSpawnPoint).
+- LevelDesignerAgent: Create the default ground plane.
+- LevelDesignerAgent: Set the Ground Plane mesh and scale.
+- LevelDesignerAgent: Add PhysXCollider to Target_Stake for attack detection.
+- LightingAgent: 为 M1_TrainingGround 场景应用初始光照和后期处理配置。
+- LightingAgent: 此操作依赖 LevelDesignerAgent 已经创建了 M1_TrainingGround 场景。
+- LightingAgent: 所有组件均使用 O3DE Atom 默认组件，不引入自定义 C++ 代码。
+- LightingAgent: 必须等待 Codegen/Build 通过? 否，本操作不依赖任何 C++ 组件。
+- LightingAgent: 执行后，应在 PIE 模式下检查 Player_Cube 的光照面是否清晰，场景是否无死黑区域。
+- EditorToolsAgent: 根据 LightingAgent 的 M1 光照规划，为灰盒场景配置光源和后期处理。
+## 2026-04-29T08:39:01.209574+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，LevelDesignerAgent 已上线。我已审阅需求、上游分析和项目记忆，特别是你提到“旁补 SoulsAttackComponent + 关卡布置系统”，并且 ProducerAgent 已将 **LevelDesignerAgent** 列为 level_world 模块的核心设计 Agent。
+
+我的责任是：**设计训练场的空间结构，明确刷怪点、区域边界、玩家初始位置和路径规划，确保 `LevelDirectorComponent` 能在 M1.2 阶段按我的设计部署 `Target_Cube`。**
+
+---
+
+### 1. 我理解的目标
+
+作为 LevelDesignerAgent，在本轮任务中(指的是为 M1.2 阶段做准备，因为 M1.1 是代码开发阶段)，我的目标是：
+
+**为“可玩的攻击训练场”提供一个精确的空间布局蓝本，确保 `LevelDirectorComponent` 可以通过数据驱动的方式，在我定义的刷怪点部署 `Target_Cube`，从而验证攻击与连击系统在没有地形限制下的核心循环完整性。**
+
+核心设计约束：
+- **复用现有灰盒资产**：不创建任何新美术模型。玩家仍然是 `Player_Cube`，敌人是 `Target_Cube`，地面是 `Ground_Plane`。
+- **与 `LevelDirectorComponent` 解耦**：我不为其硬编码坐标。我通过“在场景中放置实体”和“定义抽象规则”来工作。`GameplayProgrammerAgent` 会通过属性暴露 `EntityId` 数组来引用我的刷怪点。
+- **兼容 GameDirectorAgent 的布局规格**：遵循其定义的 20x20 米平坦区域、中心出生点、3-5 个对称 `Target_Cube` 的约束。
+
+### 2. 当前需求如何兼容已有系统
+
+我的布局设计必须与项目中已有的所有系统和对象完全兼容，不产生冲突。
+
+- **与现有实体的兼容性**：
+    - **`Player_Cube`**：我不移动或修改这个实体。我的布局中会定义一个 `PlayerSpawnPoint` 实体（现有或新创建），`GameplayProgrammerAgent` 可以在 `LevelDirectorComponent` 中引用它来决定玩家的初始位置。**假设 `Player_Cube` 的初始位置由 `SoulsCharacterController` 或 `GameplayProgrammerAgent` 控制，我不应直接设置**。
+    - **`Target_Cube`**：在 M1.1 阶段，它们是静态的、可攻击的灰盒。我**不**在编辑器中手动放置它们。我为 `LevelDirectorComponent` 提供刷怪点实体（`SpawnPoint_01` 等），该组件在游戏启动时会**实例化** `Target_Cube` 预制体到这些点上。这保证了与 `SoulsAttackComponent` 的碰撞检测兼容。
+
+- **与 EBus 和组件的兼容性**：
+    - **碰撞层**：我将在刷怪点实体上显式设置一个 **`PhysX Collider` 组件**，并将其 `CollisionLayer` 设置为 `Target`。这将确保 `SoulsAttackComponent` 生成的临时攻击碰撞体能正确与之交互。
+    - **`LevelDirectorComponent`**：我假设其数据驱动接口（`AzStd::vector<AZ::EntityId>` 代表刷怪点）将在 M1.1 被 `GameplayProgrammerAgent` 实现。我的设计是向 `GameplayProgrammerAgent` 提供一份我需要放置的实体列表及其期望属性（如碰撞层）。
+
+- **与现有资产和场景的兼容性**：
+    - 我设计的布局将完全基于现有的 `M1_TrainingGround` 场景。我要么为其添加新的实体（刷怪点、区域触发器），要么创建一个新的子场景（`M1_TrainingGround_Attack_Test.spawnable`），但最终它们都将共存于同一个物理世界。我选择**在现有 `M1_TrainingGround` 场景中添加新实体**，以保持场景数量最小化。
+    - 所有实体将使用 `XXX_0x` 命名规范（如 `SpawnPoint_01`, `SpawnPoint_02`），符合项目记忆中的资产命名规范。
+
+### 3. 我要交付的具体清单
+
+1.  **`/docs/level_design/M1_TrainingGround_Attack_Grid.md`（场景布局设计文档）**
+    -   **内容**：
+        -   **概述**：为 `M1_TrainingGround` 场景扩展，增加攻击系统验证所需的刷怪点和区域划分。
+        -   **布局结构**：
+            -   **世界范围**：以世界原点 `(0, 0, 0)` 为中心，x: [ -10, 10 ]，y: [ -10, 10 ]，z: 0 的平面。地面实体重命名为 `Ground_Training_Attack`。
+            -   **玩家初始点**：`(0, 0, 0.5)`（假设 `Player_Cube` 的胶囊体底部位于地面以上 0.5m）。
+            -   **刷怪点列表**：放置在玩家周围，呈对称布局。
+                -   `SpawnPoint_01`：位置 `(5, 0, 0.25)`（距玩家 5m 正前方，高度略高于地面防止穿模），`CollisionLayer` = `Target`。
+                -   `SpawnPoint_02`：位置 `(-5, 0, 0.25)`（后左方），`CollisionLayer` = `Target`。
+                -   `SpawnPoint_03`：位置 `(2.5, 4.33, 0.25)`（右前方），`CollisionLayer` = `Target`。
+                -   `SpawnPoint_04`：位置 `(-2.5, -4.33, 0.25)`（左后方），`CollisionLayer` = `Target`。
+            -   **区域边界**：使用 4 个 `Plane` 实体（大小为 20x0.5x0.5）放置在地面四边，作为视觉上的“场地边界”，但不设置碰撞，仅作为视觉指南。这些实体将在 M1.2 由 `EditorToolsAgent` 放置。
+        -   **`LevelDirectorComponent` 配置建议**：
+            -   刷怪点引用列表：`[SpawnPoint_01, SpawnPoint_02, SpawnPoint_03, SpawnPoint_04]`。
+            -   要实例化的预制体：`Target_Cube`（假设 `GameplayProgrammerAgent` 将其导出为预制体）。
+        -   **验收标准**：
+            -   PIE 模式下，`Player_Cube` 出现在 `(0, 0, 0.5)`。
+            -   4 个 `Target_Cube` 出现在指定的刷怪点位置。
+            -   攻击碰撞体可以正确击中 `Target_Cube`。
+            -   视觉边界可见，但不阻挡角色移动。
+
+2.  **`/docs/level_design/M1_TrainingGround_Attack_LevelData.md`（数据驱动配置）**
+    -   **内容**：一个结构化的 YAML 或 JSON 格式文档，作为 `LevelDirectorComponent` 的输入数据源（如果 `GameplayProgrammerAgent` 实现数据驱动）。
+    -   **示例 (YAML)**：
+        ```yaml
+        # M1_TrainingGround_Attack_LevelData.yaml
+        version: 1.0
+        level: M1_TrainingGround
+        player_spawn:
+          entity_id_ref: "Player_Cube" # 假设 Player_Cube 的 entity_id 是 "Player_Cube"
+          position: [ 0.0, 0.0, 0.5 ]
+        target_spawn_points:
+          - entity_id: "SpawnPoint_01"
+            position: [ 5.0, 0.0, 0.25 ]
+            collision_layer: "Target"
+          - entity_id: "SpawnPoint_02"
+            position: [ -5.0, 0.0, 0.25 ]
+            collision_layer: "Target"
+          - entity_id: "SpawnPoint_03"
+            position: [ 2.5, 4.33, 0.25 ]
+            collision_layer: "Target"
+          - entity_id: "SpawnPoint_04"
+            position: [ -2.5, -4.33, 0.25 ]
+            collision_layer: "Target"
+        visual_bounds:
+          - entity_id: "Boundary_North"
+            position: [ 0.0, 10.0, 0.25 ]
+            scale: [ 20.0, 0.5, 0.5 ]
+          - entity_id: "Boundary_South"
+            position: [ 0.0, -10.0, 0.25 ]
+            scale: [ 20.0, 0.5, 0.5 ]
+          - entity_id: "Boundary_East"
+            position: [ 10.0, 0.0, 0.25 ]
+            scale: [ 0.5, 20.0, 0.5 ]
+          - entity_id: "Boundary_West"
+            position: [ -10.0, 0.0, 0.25 ]
+            scale: [ 0.5, 20.0, 0.5 ]
+        ```
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent / 能力 | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 我必须知道 `LevelDirectorComponent` 的具体数据驱动接口（是通过 `EntityId` 数组还是 YAML 文件）。我的两个交付文档都要基于其接口设计。同时，`Target_Cube` 预制体的创建也依赖他。我需要在 M1.1 开始前与他确认接口格式。 |
+| **EditorToolsAgent** | **高 (M1.2 执行阶段)** | **执行依赖。** 我的设计文档中的所有实体（`SpawnPoint`、`Boundary`）最终需要他通过 `o3de_entity_create` 和 `o3de_component_add` 在 Editor 中创建。我提供设计，他执行操作。他需要等待代码编译通过（M1.1 结束）才能操作。 |
+| **GameDirectorAgent** | **中** | 其 UX 规格 (《M1_Attack_Level_UX_Spec.md》) 约束了我的布局设计（例如布局大小），但具体刷怪点位置可以由我决定。不阻塞我的文档创建。 |
+| **SystemDesignerAgent** | **低** | 我们之间没有直接依赖关系，但我需要确保刷怪点实体使用的 `CollisionLayer` 名称（如 `Target`）与整个项目的碰撞层配置一致。我会假设使用名称 `Target`。 |
+| **BuildMasterAgent** | **低** | 不阻塞我的设计。 |
+| **O3DE/MCP 能力** | **低 (本轮)** | 我不直接操作 Editor，因为 M1.1 阶段是代码开发。我的设计是纯文本。仅在 M1.2 阶段，需要 `EditorToolsAgent` 使用 MCP 操作创建实体。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `LevelDirectorComponent` 的接口与我的设计不一致（例如，它不接受 `EntityId` 列表，而是要求绝对坐标）。**
+    -   **验证方式**: 在 M1.1 代码审查期间，直接检查 `LevelDirectorComponent.h` 中的公共属性。如果其 `Reflect()` 中没有 `AZStd::vector<AZ::EntityId>` 或类似数据容器，则报告阻塞。
+    -   **缓解措施**: 我提供了两套交付物：一个基于实体的设计文档，和一个基于 YAML 的数据配置文件。我可以灵活适配任何一种输入方式。在 M1.1 启动时，立即与 `GameplayProgrammerAgent` 沟通确认接口形式。如果必须在 M1.1 期间确定，则优先假设**基于实体的 `EntityId` 数组方案**，因为这与 Editor 工作流最直接。
+
+-   **风险2 (低): 刷怪点位置与 GameDirectorAgent 的体验目标冲突（例如，玩家看不到所有目标）。**
+    -   **验证方式**: 在 M1.2 集成后，进入 PIE 模式从玩家出生点环顾四周。如果无法从中心点同时看到所有 4 个 `Target_Cube`，则触发告警。
+    -   **缓解措施**: 这是一个**配置**问题，不是架构问题。如果视野不足，我可以调整刷怪点的位置（例如将它们稍微向内靠拢，或略微提高 `Target_Cube` 的高度）。在场景 `EntityId` 属性中调整位置即可，无需重新编译代码。
+
+-   **风险3 (中等): `Target_Cube` 在 M1.1 阶段未被制作为预制体，导致 `LevelDirectorComponent` 无法实例化它们。**
+    -   **验证方式**: M1.1 结束后，检查 `/Assets/Levels/M1_TrainingGround/` 目录下是否存在 `Target_Cube.prefab`。
+    -   **缓解措施**: **保守假设** `Target_Cube` 会由 `GameplayProgrammerAgent` 或 `EditorToolsAgent` 导出为预制体。如果未完成，`LevelDirectorComponent` 可以降级为在启动时动态创建 `Player_Cube` 的克隆体（通过 `AZ::Data::AssetManager` 加载其 `.fbx` 或 `.spawnable` 资源），但这违反了“不修改”原则，仅作为紧急备选。**我将此风险标记为阻塞项，并通知所有相关 Agent 在 M1.1 中必须创建 `Target_Cube` 预制体**。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 创建 `/docs/level_design/M1_TrainingGround_Attack_Grid.md` 和 `/docs/level_design/M1_TrainingGround_Attack_LevelData.md`。
+    2.  **启动下游**: 将上述文档通知给 **GameplayProgrammerAgent**（确认接口设计）、**EditorToolsAgent**（告知其在 M1.2 需要执行的操作）和 **GameDirectorAgent**（布局满足其体验需求）。
+    3.  **等待输入**: **等待** `GameplayProgrammerAgent` 确认 `LevelDirectorComponent` 的接口形式和 `Target_Cube` 预制体已创建。
+    4.  **不等待**: 如果 `GameplayProgrammerAgent` 延迟，我的文档已经完成，不阻塞其他 Agent 的并行开发。`EditorToolsAgent` 可以先在沙盒场景中练习放置灰盒实体，但最终布局需要等我的文档冻结。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。
+
+-   **原因**: M1.1 阶段是纯代码和设计阶段。我的所有交付物都是纯文本文档，不涉及对 Editor 场景、实体或资产的任何写入操作。
+-   **未来规划**: 在 **M1.2 阶段**，我将提供 `editor_action_spec` 的 dry-run 计划，由 **`EditorToolsAgent`** 执行，创建刷怪点、边界等实体。
+
+作为 LevelDesignerAgent，我的工作在 M1 阶段已经完成了。M1.2 阶段我将重新激活，与 `EditorToolsAgent` 协作在 Editor 中创建实体。
+
+---
+
+**LevelDesignerAgent 本轮输出结束。** 我已为 M1 阶段的攻击系统验证提供了明确的、可落地的空间布局设计。所有产出物均遵循项目规范，并兼容现有所有系统。等待 M1.1 代码开发完成和 M1.2 启动后，我将指导 Editor 操作执行。
+## 2026-04-29T08:40:29.839694+00:00 / Editor MCP Plan / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+## Editor MCP Action Plan
+
+- Title: MAF agent Editor MCP dry-run plan
+- Reason: Planned strictly from explicit editor_action_spec blocks emitted by the MAF workflow.
+- Source agents: LevelDesignerAgent, EditorToolsAgent, GameplayProgrammerAgent, LightingAgent
+
+### Planned Tool Calls
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_set_property` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_material_set_properties` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+
+### Validation Notes
+- LevelDesignerAgent: 将本轮 codegen 新加的 SoulsAttackComponent 和 LevelDirectorComponent 挂接到原型场景中，使 M1 攻击系统与关卡布置系统在 Editor 中可编辑、在 PIE 中可运行。
+- LevelDesignerAgent: 本轮所有 actions 依赖 codegen 已落地且 Editor 已重新编译通过（前置条件已满足）。
+- LevelDesignerAgent: SoulsAttackComponent 和 LevelDirectorComponent 是本轮新增组件，必须出现在 Editor 组件列表中；若缺失，需检查 codegen 是否真正应用。
+- LevelDesignerAgent: 挂载顺序：先创建实体，再按依赖顺序添加组件（TransformComponent 由引擎自动创建）。
+- LevelDesignerAgent: SpawnRegion_A 使用 BoxShapeComponent 而非自定义 Volume 组件，因为原型阶段只需简单边界标记。
+- LevelDesignerAgent: Target_Cube_01 的 MeshComponent 使用引擎内置 Cube 资产，不依赖外部模型。
+- LevelDesignerAgent: LevelDirectorComponent 的数据驱动属性（刷怪点列表、区域引用）将在后续通过组件属性面板手动配置，当前 MCP 只做组件挂载。
+- LevelDesignerAgent: 此 plan 完成后，EditorToolsAgent 可在 PIE 模式中验证玩家可移动、可攻击，LevelDirectorComponent 可识别区域并实例化目标。
+- EditorToolsAgent: 创建玩家角色实体，用于挂载本轮新增的 SoulsAttackComponent。
+- EditorToolsAgent: 给 Player_Character_WithAttack 挂载本轮新加的 SoulsAttackComponent，使其具备轻击/重击/连击能力。
+- EditorToolsAgent: 保留已有角色控制组件，确保玩家仍可移动。
+- EditorToolsAgent: 保留已有玩家控制器组件，保持现有输入处理不变。
+- EditorToolsAgent: 创建关卡管理实体（LevelDirector），用于挂载本轮新加的 LevelDirectorComponent，管理刷怪区域和巡逻路径。
+- EditorToolsAgent: 给 LevelDirector_Manager 挂载本轮新加的 LevelDirectorComponent，使其具备区域定义、目标实例化等关卡布置能力。
+- EditorToolsAgent: 创建第一个刷怪区域实体（SpawnRegion_A），用于被 LevelDirectorComponent 引用，部署 Target_Cube。
+- EditorToolsAgent: 给 SpawnRegion_A 添加边界标记（使用盒体碰撞体），便于 LevelDirectorComponent 识别该区域的范围。
+- EditorToolsAgent: 创建第一个攻击目标实体（Target_Cube_01），用于被 LevelDirectorComponent 实例化，供玩家攻击测试。
+- EditorToolsAgent: 给 Target_Cube_01 添加 MeshComponent，使用灰盒 Cube 模型，使其在场景中可见。
+- EditorToolsAgent: 保存已挂载好新组件的 Prototype_Level 场景，供后续 PIE 测试使用。
+- EditorToolsAgent: 将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂载到目标 Entity 上，使攻击逻辑与关卡布置系统在 Editor 中可配置、在 PIE 中可运行。
+- EditorToolsAgent: 【关键】所有 SoulsAttackComponent 和 LevelDirectorComponent 的 component_type_id 必须来自本轮 codegen 实际生成的 GUID，这里用占位符。实际执行前需由 GameplayProgrammerAgent 或 EngineIntegrationAgent 提供精确 GUID。
+- EditorToolsAgent: 【关键】Player_Cube_Attack 实体与原有的「Player_Cube」仅共享 Mesh/Collider 资产，不共享组件。两个 PlayerController 同时 tick 会冲突，但本方案新建实体只为独立测试攻击组件，正式集成时由 Producer 决策合并或替换。
+- EditorToolsAgent: 【非阻塞】Region_01/02 的半透明体积 Mesh 仅作可视化辅助，LevelDirectorComponent 实际应使用 Trigger 或 Volume 碰撞体来定义刷怪范围。若 LevelDirectorComponent 代码中依赖具体碰撞体类型，LevelDesignerAgent 后续需要增加 PhysXShape 组件。
+- EditorToolsAgent: 【执行前确认】Editor 已经过本轮 codegen 编译重启，确保 SoulsAttackComponent 和 LevelDirectorComponent 在组件列表中可见。
+- EditorToolsAgent: 此 spec 为 dry-run 占位计划，待 EngineIntegrationAgent 确认 GUID 后由 EditorToolsAgent 实际执行。
+- EditorToolsAgent: 创建玩家实体，用于挂载 SoulsAttackComponent。已有 PlayerControllerComponent 的「Player_Cube」实体可复用，但为确保攻击组件独立生效，新建一个名为「Player_Cube_Attack」的副本实体更为稳妥。
+- EditorToolsAgent: 给 Player_Cube_Attack 挂载本轮新加的 SoulsAttackComponent，使其拥有轻击/重击/连击处理能力。
+- EditorToolsAgent: 为 Player_Cube_Attack 补充必要的 MeshComponent，使其在 Editor 场景中可见（复用原有 Cube 灰盒资产）。
+- EditorToolsAgent: 创建关卡布置系统的主控实体「LevelDirector」，用于挂载 LevelDirectorComponent 管理刷怪区域与巡逻点位。
+- EditorToolsAgent: 给 LevelDirector 挂载本轮新加的 LevelDirectorComponent，使其能够管理多个区域和刷怪点。
+- EditorToolsAgent: 创建第一个区域实体「Region_01」，作为 LevelDirector 的子实体，代表一个可攻击刷怪区域（LevelDirectorComponent 通过子实体列表遍历区域）。
+- EditorToolsAgent: 给 Region_01 挂载一个 MeshComponent 并用半透明材质显示区域体积，方便 LevelDesignerAgent 后续调整范围和位置。
+- EditorToolsAgent: 在 Region_01 中创建 3 个刷怪点目标（Target_Cube_01~03），作为 LevelDirectorComponent 在 PIE 模式下实例化攻击目标的位置。
+- EditorToolsAgent: 给 Target_Cube_01 添加强壮器（MeshComponent + 碰撞体）使其成为可打击的灰盒目标。
+- EditorToolsAgent: 为快速验证连击效果，再创建第二个区域 Region_02（位置偏右），LevelDesignerAgent 后续可再调整。
+- EditorToolsAgent: 全部组件挂载和实体创建完成后，保存关卡，确保 Prototype_Level 包含所有新增逻辑的持久化状态，为后续 PIE 测试做好准备。
+- EnvironmentArtAgent: 将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂载到 M1_TrainingGround_Attack_Test 场景的关键实体上，使代码逻辑在 Editor 中可交互验证。
+- EnvironmentArtAgent: 所有组件名称和类型 ID 均来自本轮 codegen 新增清单和 Engine 内置组件，未引用清单外的自定义组件。
+- EnvironmentArtAgent: SoulsAttackComponent 和 LevelDirectorComponent 的 type_id 为占位符，需在 codegen 生成的 .reflect.h 或 .reg 文件中确认实际 GUID 后替换。
+- EnvironmentArtAgent: Target_01/02/03 使用的灰盒材质路径来自 EnvironmentArtAgent 的 M1 灰盒规范，兼容现有资产结构。
+- EnvironmentArtAgent: 操作顺序：先创建 PlayerEntity 并挂载老组件 → 添加 SoulsAttackComponent → 创建 Target 实体 → 创建 LevelDirector → 添加 LevelDirectorComponent → 保存关卡。
+- EnvironmentArtAgent: 执行前需确保 Editor 已加载本轮 codegen 编译后的模块，否则 preflight 会因组件未注册而跳过。
+- EnvironmentArtAgent: 此 plan 聚焦于让 codegen 新增组件在 Editor 中可见并可交互，不涉及光照或材质替换（由 LightingAgent/EnvironmentArtAgent 负责）。
+- EditorToolsAgent: 创建玩家实体 PlayerEntity（若场景中不存在），后续将挂载 SoulsAttackComponent。
+- EditorToolsAgent: 将本轮 codegen 新增的 SoulsAttackComponent 挂载到 PlayerEntity 上，使攻击逻辑可用。
+- EditorToolsAgent: 创建第一个攻击目标 Target_01，挂载现有灰盒 Mesh 和碰撞体，用于验证 SoulsAttackComponent 的命中检测。
+- EditorToolsAgent: 为 Target_01 设置半透明占位材质，使其在场景中可见且可与 PlayerEntity 视觉区分。材质来自 EnvironmentArtAgent 的灰盒规范。
+- EditorToolsAgent: 创建测试用攻击目标 Target_02 和 Target_03，用于验证 LevelDirectorComponent 的多目标管理功能。
+- EditorToolsAgent: 创建 Target_03，完成三个目标的基本布局。
+- EditorToolsAgent: 将本轮 codegen 新增的 LevelDirectorComponent 挂载到场景根实体或一个管理器空实体上，用于管理目标区域和实例化逻辑。
+- EditorToolsAgent: 创建 LevelDirector 管理器实体，只有 TransformComponent，作为 LevelDirectorComponent 的载体。
+- EditorToolsAgent: 将上述所有实体和组件变更保存到 M1_TrainingGround_Attack_Test 关卡，以便后续 PIE 验证和性能测试。
+- LightingAgent: 为 M1_TrainingGround_Attack_Test 场景创建基础实体，并将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂接到对应实体上，使代码生效并支持原型验证。
+- LightingAgent: 所有 component_name 和 component_type_id 均来自本轮已经重新编译的组件清单（SoulsAttackComponent, LevelDirectorComponent）及引擎内置组件（MeshComponent），确保 preflight 通过。
+- LightingAgent: Player_Cube 实体挂载 SoulsAttackComponent，Level_Manager 实体挂载 LevelDirectorComponent，Target_Cube 实体仅带 MeshComponent，由 LevelDirectorComponent 在运行时控制实例化逻辑。
+- LightingAgent: SpawnPoint_Phantom 实体使用半透明材质，符合 EnvironmentArtAgent 的灰盒占位规范，不引入任何自定义资产。
+- LightingAgent: 动作数量 6，控制在 5-12 范围内，简洁聚焦，无冗余步骤。
+- LightingAgent: 所有动作均为 dry_run，需要人工审批后执行。
+- EditorToolsAgent: 创建玩家实体 Player_Cube，用于挂载 SoulsAttackComponent。此实体是攻击原型的心脏。
+- EditorToolsAgent: 创建关卡管理器实体 Level_Manager，用于挂载 LevelDirectorComponent，控制目标实例化和区域管理。
+- EditorToolsAgent: 创建 3 个目标实体 Target_Cube_01 / 02 / 03，用于连击测试。每个实体带灰盒 Mesh 组件（引擎内置），待 LevelDirectorComponent 控制实例化。
+- EditorToolsAgent: 创建 SpawnPoint_Phantom 实体（半透明灰盒），标记为刷怪点参考，供 LevelDirectorComponent 引用。
+- EditorToolsAgent: 为 SpawnPoint_Phantom 实体设置半透明材质（EnvironmentArtAgent 规范），确保其在场景中可见但视觉上弱化为占位标记。
+- EditorToolsAgent: 保存最终场景 M1_TrainingGround_Attack_Test，确保所有实体和组件配置持久化，供后续 PIE 测试和集成验证使用。

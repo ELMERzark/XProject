@@ -13,16 +13,29 @@ if str(CURRENT_DIR) not in sys.path:
 
 from xxproject_maf.agent_catalog import AgentCategory, get_agents_by_category
 from xxproject_maf.agent_runtime import check_model_config, run_single_turn_sync
-from xxproject_maf.editor_action_spec import build_editor_action_plan_from_result, render_editor_action_plan_markdown
+from xxproject_maf.editor_action_spec import (
+    build_editor_action_plan,
+    build_editor_action_plan_from_result,
+    render_editor_action_plan_markdown,
+)
 from xxproject_maf.game_feature_package import build_game_feature_package, render_game_feature_package_markdown
 from xxproject_maf.memory_store import ProjectMemoryStore
 from xxproject_maf.mcp_tools import MCPToolGateway
 from xxproject_maf.module_router import infer_game_modules, render_module_plan
-from xxproject_maf.o3de_codegen import apply_codegen_plan, build_codegen_plan_from_result, render_plan_markdown
+from xxproject_maf.o3de_codegen import (
+    apply_codegen_plan,
+    build_codegen_plan_from_result,
+    extract_component_names,
+    render_plan_markdown,
+)
 from xxproject_maf.prototype_workflow import (
+    DEFAULT_CODEGEN_MODULES_PER_RUN,
     DEFAULT_MAX_AGENT_RUNS,
+    agents_in_module_codegen_loop,
     cap_selected_agents,
+    run_post_build_mcp_pass_sync,
     run_prototype_workflow_sync,
+    select_codegen_modules,
     select_prototype_agents,
 )
 from xxproject_maf.workflows import build_blueprint, render_mermaid, summarize_blueprint
@@ -91,7 +104,15 @@ def run_chat(prompt: str, *, agent_name: str, env_file: str | None) -> int:
     return 0
 
 
-def print_selected_agents(task: str, *, depth: str, max_agent_runs: int) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def print_selected_agents(
+    task: str,
+    *,
+    depth: str,
+    max_agent_runs: int,
+    memory_dir: str | None,
+    use_memory: bool,
+    codegen_modules_per_run: int,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     modules = infer_game_modules(task, depth=depth)
     print("Dynamic game-system modules:")
     for module in modules:
@@ -99,10 +120,61 @@ def print_selected_agents(task: str, *, depth: str, max_agent_runs: int) -> tupl
     print("")
     requested = select_prototype_agents(task, depth=depth)
     selected, skipped = cap_selected_agents(requested, max_agent_runs=max_agent_runs)
+
+    covered_module_ids: tuple[str, ...] = ()
+    if use_memory:
+        covered_module_ids = ProjectMemoryStore(memory_dir).get_covered_module_ids()
+    picked_modules, deferred_modules = select_codegen_modules(
+        modules,
+        covered_module_ids=covered_module_ids,
+        max_per_run=codegen_modules_per_run,
+    )
+    module_loop_agents = agents_in_module_codegen_loop(picked_modules, selected)
+    module_loop_calls = sum(
+        sum(1 for n in m.code_agents if n in set(selected)) for m in picked_modules
+    )
+
+    print("Module codegen plan:")
+    print(f"- Picked this run ({codegen_modules_per_run} cap):")
+    for module in picked_modules:
+        print(f"    {module.module_id} [{module.phase}]: {module.title}")
+    if not picked_modules:
+        print("    (none)")
+    if covered_module_ids:
+        print("- Already covered (skipped):")
+        for module_id in covered_module_ids:
+            print(f"    {module_id}")
+    if deferred_modules:
+        print("- Deferred to next run:")
+        for module in deferred_modules:
+            print(f"    {module.module_id} [{module.phase}]: {module.title}")
+    if module_loop_agents:
+        print(f"- Per-module agents this run: {', '.join(module_loop_agents)}")
+    print("")
+
     print("Prototype workflow selected agents:")
     for agent_name in selected:
-        print(f"- {agent_name}")
-    print(f"Execution cap: max_agent_runs={max_agent_runs}, scheduled_agent_calls={len(selected) + 1}")
+        suffix = "  (per-module loop)" if agent_name in set(module_loop_agents) else ""
+        print(f"- {agent_name}{suffix}")
+
+    selected_set = set(selected)
+    control_count = sum(
+        1 for n in ("GameDirectorAgent", "CreativeDirectorAgent", "TechnicalDirectorAgent", "BuildMasterAgent")
+        if n in selected_set
+    )
+    specialist_count = sum(
+        1 for n in selected if n not in {
+            "ProducerAgent", "GameDirectorAgent", "CreativeDirectorAgent",
+            "TechnicalDirectorAgent", "BuildMasterAgent",
+        } and n not in set(module_loop_agents)
+    )
+    total_calls = 1 + control_count + module_loop_calls + specialist_count + 1
+    print(
+        f"Execution cap: max_agent_runs={max_agent_runs}, "
+        f"scheduled_agent_calls={total_calls} "
+        f"(intake=1 + control={control_count} + module-codegen={module_loop_calls} + "
+        f"specialists={specialist_count} + final=1)"
+    )
     if skipped:
         print("Skipped by execution cap:")
         for agent_name in skipped:
@@ -160,11 +232,13 @@ def run_prototype(
     env_file: str | None,
     depth: str,
     output: str | None,
+    output_mode: str,
     list_only: bool,
     memory_dir: str | None,
     use_memory: bool,
     ask_depth: str,
     max_agent_runs: int,
+    codegen_modules_per_run: int,
     codegen_mode: str,
     editor_mode: str,
     package_mode: str,
@@ -172,7 +246,14 @@ def run_prototype(
     no_build_pause: bool,
 ) -> int:
     try:
-        _selected, _skipped = print_selected_agents(task, depth=depth, max_agent_runs=max_agent_runs)
+        _selected, _skipped = print_selected_agents(
+            task,
+            depth=depth,
+            max_agent_runs=max_agent_runs,
+            memory_dir=memory_dir,
+            use_memory=use_memory,
+            codegen_modules_per_run=codegen_modules_per_run,
+        )
         store = ProjectMemoryStore(memory_dir)
         print(f"Ask depth: {ask_depth}")
         print(f"Memory: {'enabled' if use_memory else 'disabled'}")
@@ -197,13 +278,14 @@ def run_prototype(
             save_memory=use_memory,
             ask_depth=ask_depth,
             max_agent_runs=max_agent_runs,
+            codegen_modules_per_run=codegen_modules_per_run,
             progress_callback=lambda message: print(message, flush=True),
         )
     except Exception as exc:
         print(f"MAF prototype workflow failed: {exc}")
         return 1
 
-    markdown = result.to_markdown()
+    markdown = result.to_markdown(output_mode=output_mode)
     codegen_report = ""
     editor_report = ""
     package_report = ""
@@ -227,18 +309,31 @@ def run_prototype(
             codegen_report = apply_result.report
             print("\n" + codegen_report)
             if use_memory:
-                ProjectMemoryStore(memory_dir).append_codegen_result(
+                applied_components = extract_component_names(codegen_plan) if apply_result.applied else []
+                store = ProjectMemoryStore(memory_dir)
+                store.append_codegen_result(
                     task=task,
                     report=codegen_report,
                     applied=apply_result.applied,
                     agents=("GameplayProgrammerAgent", "EngineIntegrationAgent", "BuildMasterAgent"),
+                    source_modules=tuple(codegen_plan.source_modules),
+                    applied_components=tuple(applied_components),
                 )
+                if codegen_plan.design_doc_files:
+                    store.append_design_docs(
+                        task=task,
+                        files=tuple(d.relative_path for d in codegen_plan.design_doc_files),
+                        agents=tuple(codegen_plan.source_agents),
+                        modules=tuple(codegen_plan.source_modules),
+                        modules_by_file={k: list(v) for k, v in codegen_plan.design_doc_modules.items()},
+                    )
         elif use_memory:
             ProjectMemoryStore(memory_dir).append_codegen_result(
                 task=task,
                 report=codegen_report,
                 applied=False,
                 agents=("GameplayProgrammerAgent", "EngineIntegrationAgent"),
+                source_modules=tuple(codegen_plan.source_modules),
             )
 
     build_status = wait_for_manual_build_if_needed(
@@ -248,9 +343,63 @@ def run_prototype(
         no_build_pause=no_build_pause,
     )
 
+    # Post-build MCP pass (B+C) — only fires when codegen actually applied and the
+    # user marked the Editor build as passed. Re-invokes 4 editor-facing agents
+    # with prompts that list the now-compiled components, so they can emit a
+    # refreshed editor_action_spec that *attaches* those components.
     editor_allowed = editor_mode == "plan" or (editor_mode == "after-build" and build_status == "passed")
+    post_build_executions: tuple = ()
+    should_run_post_build = (
+        codegen_applied
+        and codegen_plan is not None
+        and codegen_plan.has_work
+        and editor_mode != "off"
+        and build_status == "passed"
+    )
+    if should_run_post_build:
+        store = ProjectMemoryStore(memory_dir)
+        # Components already compiled by previous applied codegen runs (cumulative).
+        # Exclude the ones we just emitted this round so the post-build prompt's
+        # "historical" vs "just-built" distinction stays clean.
+        all_applied = store.get_applied_components() if use_memory else ()
+        just_built = tuple(extract_component_names(codegen_plan))
+        just_built_set = set(just_built)
+        historical = tuple(c for c in all_applied if c not in just_built_set)
+
+        if just_built or historical:
+            print(f"\n[POST-BUILD] Components compiled into Editor: historical={len(historical)}, just-built={len(just_built)}")
+            print("[POST-BUILD] Re-invoking editor-facing agents with the available-components context...")
+            try:
+                producer_intake = next(
+                    (ex.output for ex in result.executions if ex.agent_name == "ProducerAgent" and ex.phase == "intake"),
+                    "",
+                )
+                project_memory = store.load_context(result.selected_agents) if use_memory else ""
+                post_build_executions = run_post_build_mcp_pass_sync(
+                    task=task,
+                    producer_plan=producer_intake,
+                    selected_modules=result.selected_modules,
+                    project_memory=project_memory,
+                    available_built_components=historical,
+                    just_built_components=just_built,
+                    picked_module_ids=result.picked_codegen_modules,
+                    env_file=env_file,
+                    ask_depth=ask_depth,
+                    max_agent_runs=max_agent_runs,
+                    skipped_agents=result.skipped_agents,
+                    progress_callback=lambda message: print(message, flush=True),
+                )
+            except Exception as exc:
+                print(f"[POST-BUILD] failed: {exc}")
+                post_build_executions = ()
+
     if editor_mode != "off" and editor_allowed:
-        editor_plan = build_editor_action_plan_from_result(result, default_dry_run=True)
+        if post_build_executions:
+            # Use the post-build agent outputs as the source of truth for MCP planning.
+            texts = [(ex.agent_name, ex.output) for ex in post_build_executions]
+            editor_plan = build_editor_action_plan(task, texts, default_dry_run=True)
+        else:
+            editor_plan = build_editor_action_plan_from_result(result, default_dry_run=True)
         print_mcp_progress(editor_plan=editor_plan, editor_mode=editor_mode, build_status=build_status)
         editor_report = render_editor_action_plan_markdown(editor_plan)
         print("\n" + editor_report)
@@ -329,7 +478,26 @@ def main() -> int:
     parser.add_argument("--depth", choices=("compact", "standard", "full"), default="standard", help="Automatic workflow breadth. Default: standard.")
     parser.add_argument("--ask-depth", choices=("none", "basic", "deep"), default="basic", help="Clarification question limit. none=0, basic=3, deep=8. Default: basic.")
     parser.add_argument("--max-agent-runs", type=int, default=DEFAULT_MAX_AGENT_RUNS, help=f"Hard cap for model Agent calls. Default: {DEFAULT_MAX_AGENT_RUNS}.")
+    parser.add_argument(
+        "--codegen-modules-per-run",
+        type=int,
+        default=DEFAULT_CODEGEN_MODULES_PER_RUN,
+        help=(
+            f"How many dynamic game-system modules emit C++ codegen this run. Already-covered "
+            f"modules from previous runs are skipped automatically; the rest are deferred to the "
+            f"next run. Default: {DEFAULT_CODEGEN_MODULES_PER_RUN}."
+        ),
+    )
     parser.add_argument("--output", help="Optional markdown report path for the automatic prototype workflow.")
+    parser.add_argument(
+        "--output-mode",
+        choices=("summary", "full"),
+        default="full",
+        help=(
+            "Report verbosity. 'full' (default) includes every agent's raw output (often hundreds of KB). "
+            "'summary' drops the per-agent dump and keeps run header + module/agent selection + final plan."
+        ),
+    )
     parser.add_argument("--list-selected", action="store_true", help="Only print selected agents for the prototype task without model calls.")
     parser.add_argument("--memory-dir", help="Optional persistent memory directory. Default: XXProject/maf/memory.")
     parser.add_argument("--no-memory", action="store_true", help="Disable loading and saving persistent workflow memory for this run.")
@@ -364,11 +532,13 @@ def main() -> int:
             env_file=args.env_file,
             depth=args.depth,
             output=args.output,
+            output_mode=args.output_mode,
             list_only=args.list_selected,
             memory_dir=args.memory_dir,
             use_memory=not args.no_memory,
             ask_depth=args.ask_depth,
             max_agent_runs=args.max_agent_runs,
+            codegen_modules_per_run=args.codegen_modules_per_run,
             codegen_mode="apply" if args.yes else args.codegen_mode,
             editor_mode=args.editor_mode,
             package_mode=args.package_mode,

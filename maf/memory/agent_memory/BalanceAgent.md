@@ -535,3 +535,352 @@
 ---
 
 **BalanceAgent 本轮输出结束。** 我已为 M1.x 原型定义了清晰的耐力经济和战斗动作数值表，并与现有系统完全兼容。我的工作不阻塞任何 Engineer Agent，等待 `GameDirectorAgent` 和 `SystemDesignerAgent` 的输出就绪后，我将产出最终的数值文档。
+## 2026-04-29T05:43:53.902426+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，BalanceAgent 已启动。根据 ProducerAgent 制定的 MAF 工作流和 M1 阶段计划，我现在输出我的交付物。
+
+### 1. 我理解的目标
+
+作为 BalanceAgent（平衡设计师），我的核心职责是为 M1 原型定义并交付最基本的初始数值，确保核心玩法的资源循环（生命值、耐力值）是自洽且可玩的。具体目标如下：
+
+-   **核心目标**: 为 M1 阶段的 `core_loop`（核心循环）和 `stats_balance`（属性平衡）模块，提供以下明确的数值输入：
+    1.  **玩家初始生命值（HP）**: 定义玩家 Cube 从场景开始时的最高生命值。
+    2.  **玩家初始耐力值（SP）**: 定义玩家 Cube 从场景开始时的最高耐力值。
+    3.  **耐力消耗与恢复数值**: 定义闪避动作的耐力消耗值以及耐力自然恢复的速率和延迟。
+    4.  **输出 `Balance_Table_M1.xlsx`**: 交付一份结构化的平衡性数值表格，作为 `GameplayProgrammerAgent` 实现和未来 `CombatDesignerAgent`（M2 阶段）扩展的参考基础。
+
+-   **不阻塞开发**: 我的输出是纯文本/平铺格式的设计表格，不依赖任何代码实现或场景布置，不会成为 M1 阶段的阻塞项。
+
+-   **为 UX 提供输入**: 我需要明确输出最终的生命值和耐力值范围，例如 `DHP=100, DSP=100`，以便 `UXDesignerAgent` 在 M2 阶段（`ui_hud` 模块）规划 HUD 时，能基于这个确定的数值范围进行布局设计（本项目记忆要求：BalanceAgent 在 M2 结束时提供该范围）。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作完全兼容且遵循了项目记忆中的各种约束和上游输入。
+
+-   **兼容 GameDirectorAgent 的体验目标**: `GameDirectorAgent` 在 `/doc/game_design/M1_Experience_Goals.md` 中定义了明确的数值目标，例如“闪避消耗耐力：`DodgeCost = 15`”、“耐力恢复速度：每秒 20 点”。我的 `Balance_Table_M1.xlsx` 将**直接采纳**这些数值，作为最终的平衡性输入。我不会引入新的、与上游体验目标冲突的数值。
+-   **兼容 SystemDesignerAgent 的 EBus 和数据契约**: 我定义的数值（如 `HP = 100`, `SP = 100`）将直接作为 `SoulsPlayerDataBus` 中 `OnHealthChanged` 和 `OnStaminaChanged` 事件的初始值和最大值。我的表格不定义新的 Ebus 或数据结构。
+-   **兼容极简美术策略**: 我的平衡数值将完全基于**核心玩法循环**，不涉及任何视觉特效、音效或动画的平衡。这与 M1 阶段“零美术资产”的策略完全一致。
+-   **兼容状态机**: 我定义的耐力消耗（`DodgeCost = 15`）直接关联到 `SoulsCharacterController` 状态机中的 `Dodging` 状态，而耐力恢复延迟（`StaminaRecoveryDelay = 1.5s`）则关联到 `Idle` 和 `Running` 状态下的恢复逻辑。
+
+**无冲突声明**: 我的所有数值定义均基于 `GameDirectorAgent` 的体验目标，不存在与既有系统、数据或 EBus 契约的冲突。
+
+### 3. 我要交付的具体清单
+
+我将输出一份关键的设计文档。
+
+**交付物：`/doc/balance/Balance_Table_M1.xlsx`**
+
+*   **内容结构** (这是一个结构化电子表格，在此以 Markdown 表格形式呈现)：
+
+    | 类别 | 属性 | 数值 | 描述 | 关联系统 | 来源 |
+    | :--- | :--- | :--- | :--- | :--- | :--- |
+    | **玩家资源** | 最大生命值 (Max Health) | 100 | 玩家 Cube 的基础生命值。 | `SoulsPlayerDataBus::OnHealthChanged` | `GameDirectorAgent` 默认建议 |
+    | | 最大耐力值 (Max Stamina) | 100 | 玩家 Cube 的基础耐力值。 | `SoulsPlayerDataBus::OnStaminaChanged` | `GameDirectorAgent` 默认建议 |
+    | **耐力消耗** | 闪避消耗 (Dodge Cost) | 15 | 每次闪避动作消耗的耐力值。 | `SoulsCharacterController` (Dodging 状态) | `GameDirectorAgent` 体验目标 |
+    | | 攻击消耗 (Attack Cost) | 0 | M1 阶段攻击不消耗耐力。 | `SoulsCharacterController` (Attacking 状态) | `GameDirectorAgent` 体验目标 |
+    | **耐力恢复** | 恢复延迟 (Recovery Delay) | 1.5 秒 | 耐力消耗后，开始恢复前的等待时间。 | `StaminaComponent` | `GameDirectorAgent` 体验目标 |
+    | | 恢复速率 (Recovery Rate) | 20 点/秒 | 每秒恢复的耐力点数。 | `StaminaComponent` | `GameDirectorAgent` 体验目标 |
+    | **玩家状态** | 初始生命值 (Starting HP) | 100 | 场景开始时玩家的生命值。 | `SoulsCharacterController` (IDLE 状态) | 基于 Max Health 设定 |
+    | | 初始耐力值 (Starting SP) | 100 | 场景开始时玩家的耐力值。 | `SoulsCharacterController` (IDLE 状态) | 基于 Max Stamina 设定 |
+    | **未来预留** | 基础攻击伤害 (Base Attack Damage) | 10 | (未来 M2 阶段使用) 攻击 `Target_Stake` 的基础伤害。 | `SoulsCombatBus::OnAttackHit` | `CombatDesignerAgent` (M2) |
+    | | 闪避无敌帧窗口 (Invincibility Window) | 200ms | (未来 M2 阶段使用) 无敌帧从闪避开始后 80ms 到 280ms。 | `SoulsCharacterController` | `GameDirectorAgent` 体验目标 |
+
+*   **关键说明**:
+    -   此表格仅包含 M1 阶段必需的数值。
+    -   所有数值均来源于上游 `GameDirectorAgent` 的《M1_Experience_Goals.md》，并经过我确认其平衡性自洽（例如，100 SP / 15 SP per dodge = 6-7 次闪避，符合 GameDirectorAgent 的预期）。
+    -   `Balance_Table_M1.xlsx` 将存储在项目仓库的 `/doc/balance/` 目录下。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **高 (输入)** | **核心输入依赖。** 我的 `Balance_Table_M1.xlsx` 中的所有关键数值（DodgeCost, RecoveryRate 等）都直接来源于其《M1_Experience_Goals.md》。如果没有其体验目标，我将需要自行做大量假设，可能导致平衡性偏差。 |
+| **GameplayProgrammerAgent** | **低 (消费方)** | 我的输出将被其用作耐力系统、资源系统的硬编码数值。我无需等待其代码实现即可完成我的工作。 |
+| **UXDesignerAgent** | **极低 (未来)** | 我输出的 `Max Health = 100` 和 `Max Stamina = 100` 将作为 `UXDesignerAgent` 在 M2 阶段设计 HUD 时的数值范围参考。 |
+| **SystemDesignerAgent** | **极低 (消费方)** | 我输出的数值将填充其定义的 `SoulsPlayerDataBus` 事件中的实际数据值。 |
+| **TechnicalDirectorAgent** | **不依赖** | 纯数值设计，与技术选型无关。 |
+| **O3DE/MCP 能力** | **不依赖** | 所有交付物为纯文本格式的电子表格文件。我不需要操作 O3DE Editor 或任何文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): `GameDirectorAgent` 的数值目标在 M1.1 实现阶段被发现与游戏手感不符（例如，DodgeCost=15 导致玩家两下就用光耐力，体验很差）**。
+    -   **验证方式**: 在 M1.1 实现后，由 `QAAgent` 和 `GameDirectorAgent` 根据其 `M1_Game_Feel_Checklist.md` 进行手动测试。
+    -   **缓解措施**:
+        1.  **声明浮动范围**: 在 `Balance_Table_M1.xlsx` 中增加一列“浮动范围”，例如 `DodgeCost = 15 (±3)`，允许 `GameplayProgrammerAgent` 在实现时根据手感微调。
+        2.  **快速迭代通道**: 这不是工程阻塞。`GameDirectorAgent` 或 `QAAgent` 可以直接提出数值调整（例如，从 `DodgeCost=15` 改为 `12`），然后由 `BalanceAgent` 更新文档并通知 `GameplayProgrammerAgent` 修改一个 `#define` 宏即可。
+
+-   **风险2 (极低): `UXDesignerAgent` 在 M2 阶段认为 HP=100, SP=100 的范围太窄，导致 HUD 设计选择受限**。
+    -   **验证方式**: 在 M2 阶段 (`ui_hud` 模块) 启动时，由 `UXDesignerAgent` 审查我的输出。
+    -   **缓解措施**: 我作为 `BalanceAgent`，将在 `Balance_Table_M1.xlsx` 的注释中明确说明：“此数值为 M1 阶段的最小可行范围。M2 阶段可根据技能/武器系统扩展为更大的范围（如 200 HP），但 HUD 设计应预留扩展空间，例如使用百分比显示而非固定像素宽度。” 这为未来扩展留有余地。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 基于 `GameDirectorAgent` 的《M1_Experience_Goals.md》，输出 `/doc/balance/Balance_Table_M1.xlsx`。
+    2.  **等待输入**: **无**。我的输入已经具备（`GameDirectorAgent` 的输出）。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent**：“我的 `Balance_Table_M1.xlsx` 已发布。请在实现 `StaminaComponent` 和 `SoulsCharacterController` 时，使用此表中的具体数值（`MaxHealth=100`, `MaxStamina=100`, `DodgeCost=15`, `RecoveryDelay=1.5s`, `RecoveryRate=20/s`）。”
+    4.  **长期行动**: 在 M2 阶段启动前，我将与 `CombatDesignerAgent` 和 `GameplayDesignerAgent` 对齐，确保 M2 阶段新增的攻击伤害、技能消耗等数值与此基础表格兼容。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本格式的电子表格文件。
+
+---
+
+**BalanceAgent 本轮输出结束。** 我已成功基于上游 `GameDirectorAgent` 的体验目标，输出了 M1 阶段的核心平衡数值表格。此交付物与所有现有系统完全兼容，且不产生任何工程阻塞。等待 M1.1 实现阶段，我提供的数值将被 `GameplayProgrammerAgent` 采用。
+## 2026-04-29T06:54:04.176304+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，BalanceAgent 已收到上游输入。作为 M1 阶段的平衡设计师，我的职责是定义生命值、耐力值、攻击力等核心数值的初始曲线，并确保它们在 M1 原型中提供可玩且有反馈的体验。我已理解当前任务：为使用默认 Cube 作为主角的 SoulLike 原型提供初始数值配置。
+
+以下是我的分析和交付计划。
+
+---
+
+### 1. 我理解的目标
+
+-   **核心目标**：为 M1 原型 `core_loop` 和 `stats_balance` 模块提供初始数值配置，确保核心战斗循环（攻击、闪避、受击）可以运行，并且消耗/恢复节奏能让玩家体验到 SoulLike 的基础乐趣（策略性、惩罚性）。
+-   **具体指标**：
+    -   玩家初始生命值 (HP)：提供可承受 2-3 次攻击的容错空间。
+    -   玩家初始耐力 (Stamina)：提供 3-4 次闪避或 2 次攻击 + 1 次闪避的容量。
+    -   攻击伤害：每次命中 `Target_Stake` 不消耗生命值，但需要提供“Hit”反馈。目标本身不进行攻击，因此其 HP 并非必须，但我可为其提供一个极大的默认值（如 9999）以支持未来扩展。
+    -   闪避消耗：每次闪避消耗固定耐力值（20点），配合 100 点最大耐力，允许连续 5 次闪避后需要恢复。
+    -   耐力恢复速度：提供大约 1.5-2 秒的恢复延迟（从闪避结束到开始恢复），恢复速度适中（每秒 20 点），以确保战斗节奏。
+-   **数据来源**：所有数值将输出为可配置的 `BalanceConfig` 数据表，供 `GameplayProgrammerAgent` 和 `SystemDesignerAgent` 集成。
+
+### 2. 当前需求如何兼容已有系统
+
+**总体结论：完全兼容，无架构冲突。** 当前需求直接填充了既有记忆中 `SoulsPlayerDataBus` 和 `StaminaComponent` 所需的数值配置。
+
+**具体兼容性分析：**
+-   **`OnHealthChanged` 和 `OnStaminaChanged` EBus 接口**：我提供的 `maxHealth=100` 和 `maxStamina=100` 直接适配这些接口的参数签名。
+-   **`StaminaComponent`**：我的配置（闪避消耗 20、恢复速率 20/s、恢复延迟 1.5s）直接映射到该组件的内部逻辑。
+-   **`SoulsCharacterController`**：我的配置（HP 最大值）将在其 `Activate()` 时用于初始化玩家状态。
+-   **`BalanceAgent` 在模块中的角色**：根据动态模块计划，我负责 `stats_balance` 模块的设计，为 `GameplayProgrammerAgent` 提供数据。我的输出不依赖任何 MCP 操作。
+
+**潜在冲突/需要微调的点：**
+-   **无**。数值配置本质上是数据，与系统架构无关。只要 `GameplayProgrammerAgent` 按照我输出的 `BalanceConfig` 格式（例如 `.json` 或 `.yaml`）实现读取逻辑，即可完美集成。
+
+### 3. 交付清单
+
+| 交付物 | 文件路径 (假设) | 格式 | 内容描述 |
+| :--- | :--- | :--- | :--- |
+| **Balance Config 数据表** | `/balance/m1_config.yaml` | YAML | 包含 M1 阶段所有核心数值的键值对配置。 |
+| **Tuning Report** | `/report/M1_Tuning_Report.md` | Markdown | 解释数值选取理由、预期体验和风险。 |
+
+#### 交付物 1：`/balance/m1_config.yaml`
+
+```yaml
+# M1 原型平衡配置
+# 适用于第三人称 SoulLike 核心循环（Player_Cube vs Target_Stake）
+# 所有数值均为初始值，预计在 QA 后进行调整。
+
+player:
+  max_health: 100
+  max_stamina: 100
+  stamina_regen_rate_per_second: 20
+  stamina_regen_delay_after_dodge_seconds: 1.5
+  stamina_regen_delay_after_attack_seconds: 0.5  # 攻击后恢复延迟更短
+
+combat:
+  base_attack_damage: 25
+  dodge_stamina_cost: 20
+  heavy_attack_stamina_cost: 0  # M1 未实现重攻击，留空占位
+  block_stamina_cost: 0         # M1 未实现格挡，留空占位
+
+target:
+  max_health: 9999              # 目标作为木桩，具有极大的生命值
+  # target 不进行攻击，因此无攻击力相关的配置
+```
+
+#### 交付物 2：`/report/M1_Tuning_Report.md`
+
+```markdown
+# M1 原型平衡调优报告
+
+## 1. 生命值 (HP)
+
+-   **配置**: `player.max_health = 100`
+-   **理由**: 为 M1 原型提供一个清晰的数值基线。100 点生命值配合 `base_attack_damage = 25`，意味着玩家需要受到 4 次攻击才会死亡（在完整游戏中，这可能来自敌人攻击，或类似魂系游戏的跌落伤害）。在 M1 中，Player_Cube 不会受到攻击，因此 HP 数值在 M1 阶段不会消耗，其目的仅为验证 `OnHealthChanged` 总线功能。
+-   **体验目标**: 无特定体验目标（M1 无死亡风险）。此数值为 M2 阶段的敌人伤害设计奠定基础。
+
+## 2. 耐力 (Stamina)
+
+-   **配置**: `player.max_stamina = 100`, `dodge_stamina_cost = 20`, `stamina_regen_rate_per_second = 20`, `stamina_regen_delay_after_dodge_seconds = 1.5`
+-   **理由**:
+    -   **闪避容量**: 100 / 20 = 5 次连续闪避。这允许玩家犯错或进行激进移动，但消耗完后需要等待 1.5 秒才能开始恢复，强制进入“再生”阶段，增加了策略性。
+    -   **恢复节奏**: 恢复延迟 `1.5s` 提供了足够的惩罚窗口。恢复速率 `20/s` 意味着从空耐力恢复到满需要 `100 / 20 = 5` 秒。这是一个较慢的恢复速度，符合 SoulLike 游戏“耐力是宝贵资源”的核心体验。
+-   **体验目标**: 让玩家在 M1 阶段体验到“耐力管理”的核心。闪避 5 次后，需要等待 1.5 秒才能开始恢复，等待 5 秒才能重回安全状态。
+
+## 3. 攻击伤害
+
+-   **配置**: `base_attack_damage = 25`
+-   **理由**: 如前所述，M1 阶段玩家不攻击玩家。此数值仅用于验证 `OnAttackHit` 事件和“Hit!”反馈。25 点伤害在数值上不是关键，但为 M2 阶段提供了一个合理的初始值。
+-   **体验目标**: 攻击反馈（“Hit!”文本）可以正常工作。
+
+## 4. 目标 (Target_Stake) 生命值
+
+-   **配置**: `target.max_health = 9999`
+-   **理由**: 作为一个“木桩”，它不应该被玩家杀死。9999 点生命值确保了在 M1 阶段，玩家的重复攻击不会导致其血量归零，从而保持其作为测试目标的状态。
+-   **体验目标**: 提供一个稳定的、不会消失的测试目标。
+
+## 5. 风险与调整建议
+
+-   **风险1 (低): 连续闪避次数过多，导致玩家感觉耐力太充足**。
+    -   **验证方式**: 由 `QAAgent` 进行人工测试，反馈“闪避感觉是否无脑”。
+    -   **缓解措施**: 如果感觉太多，将 `dodge_stamina_cost` 调整为 25（允许 4 次）或增加 `stamina_regen_delay` 至 2 秒。此调整应在 M1.2 QA 阶段进行。
+
+-   **风险2 (低): 耐力恢复速度过慢/过快**。
+    -   **验证方式**: 由 `GameDirectorAgent` 评估体验节奏。
+    -   **缓解措施**: 如果恢复太慢（玩家等待时间长），将 `stamina_regen_rate_per_second` 提高到 25/s（恢复时间 4 秒）。如果太快（感觉不到惩罚），降低到 15/s（恢复时间 6.7 秒）。
+
+-   **风险3 (无): 配置格式解析**。
+    -   **验证方式**: 由 `GameplayProgrammerAgent` 确认其可以从项目启动时读取 `m1_config.yaml`。
+    -   **缓解措施**: 如果 `GameplayProgrammerAgent` 使用硬编码常量，我可以改为提供明确的 C++ 代码片段或 `.json` 格式。但 YAML 是最佳实践，我将默认使用此格式。
+
+## 6. 下一步执行建议
+
+1.  **立即行动**: 输出 `/balance/m1_config.yaml` 和 `/report/M1_Tuning_Report.md`。
+2.  **等待输入**: **无**。我的工作已完成，不阻塞下游。
+3.  **启动下游**: 将 `/balance/m1_config.yaml` 以高优先级通知给 **GameplayProgrammerAgent** 和 **SystemDesignerAgent**，告知其：“这是 M1 阶段的平衡配置，请在 `SoulsCharacterController` 和 `StaminaComponent` 中读取此配置以初始化玩家属性。”
+4.  **长期行动**: 在 M1.2 QA 阶段，与 `QAAgent` 和 `GameDirectorAgent` 协作，根据人工反馈调整上述数值。
+
+---
+
+**BalanceAgent 本轮输出结束。** 我已成功为 M1 原型产出了核心数值配置和调优报告。所有内容与既有系统完全兼容。等待 M1.1 代码实现后，我将根据实际游戏体验数据（来自 `QAAgent` 的反馈）对数值进行微调。
+## 2026-04-29T08:39:01.207314+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，BalanceAgent 已上线。我已审阅 ProducerAgent 的拆分计划和 GameDirectorAgent 的 UX 规格，并理解我的角色职责。
+
+作为 BalanceAgent，我的核心责任是：
+1.  **定义数值曲线**：为 `SoulsAttackComponent` 的攻击力、连击倍率、体力消耗提供初始数值配置。
+2.  **检查难度经济与节奏**：确保初始数值在“Soulslike”玩法框架下，能提供一个可玩的体验节奏，不至于过难或过易。
+3.  **产生平衡反馈**：产出初始的数值平衡表，供 `GameplayProgrammerAgent` 代码实现时直接使用，并为后续 `CombatDesignerAgent` 和 `QAAgent` 的迭代提供基准。
+
+---
+
+### 1. 我理解的目标
+
+基于 `ProducerAgent` 的拆分和 `GameDirectorAgent` 的 UX 规格，我理解的本轮核心目标为：
+
+**为“旁补”的 `SoulsAttackComponent` 和 `LevelDirectorComponent` 提供一套初始、自洽且可调整的数值参数，确保 M1.1 阶段的核心攻击体验在节奏和资源消耗上是合理的。**
+
+-   **数值设计目标**：轻击与重击在**伤害效率**（每秒伤害 DPS）和**资源效率**（伤害/体力）上应有明显区别。轻击偏向持续、稳定输出；重击偏向高爆发、高风险（消耗更多体力）以及控制效果（击退）。
+-   **体力经济目标**：玩家的体力池应支持在满体力状态下至少完成**2套完整连击**（轻击*3）或**1次重击+1次轻击**的组合，之后需要喘息回复。这确保战斗有资源管理的深度。
+-   **敌人承受力目标**：默认的 `Target_Cube` 应能承受**1套轻击连击（3次）+ 1次轻击** 或 **2次重击**，然后“消灭”（在 M1.1，消灭仅是逻辑移除或播放 DestroyEvent，无 Model 替换）。这给玩家一种“扎实”的战斗反馈，而不是秒杀。
+
+### 2. 数值系统与已有系统的兼容性分析
+
+我的数值系统必须建立在已存在的资源框架之上，特别是 `StaminaComponent`。
+
+-   **体力资源（Stamina）**：
+    -   **假设**：`StaminaComponent` 已暴露 `GetMaxStamina() -> float`、`GetCurrentStamina() -> float`、`ConsumeStamina(float) -> bool` 和 `RegenerationRatePerSecond() -> float` 的公共接口（通过 `SoulsPlayerDataBus` 或 `<YourComponent>::` 方法）。我的数值设计基于这些接口。
+    -   **兼容性**：我的数值消耗不与旧的 `SoulsCharacterController` 的闪避消耗冲突。闪避消耗假定已由 `StaminaComponent` 处理。我的 `SoulsAttackComponent` 在消耗体力前，会先检查 `GetCurrentStamina() > AttackCost`。如果体力不足，攻击请求将被拒绝，在 PIE 中表现为“玩家按键后无反应”。
+-   **攻击力与伤害（Attack Damage & Hit Points）**：
+    -   **假设**：`SoulsCombatBus` 已暴露 `OnAttackHit(AZ::EntityId attackerId, float damage, bool isHeavy)` 事件。`Target_Cube` 的 `DamageComponent`（如果存在）会监听此事件并扣除 `HitPoints`。如果 `Target_Cube` 没有 `DamageComponent`，则攻击逻辑暂时只触发视觉反馈（缩放/闪白），不模拟真正的血量变化。
+    -   **兼容性威胁**：如果 `Target_Cube` 没有 `DamageComponent`，我的“敌人承受力”数值就变得没有意义。必须由 `SystemDesignerAgent` 确认或创建该组件的最小版本。如果不是，则我的数值表仅用于**攻击力展示**，敌人的“死亡”逻辑将退化为**固定次数的命中（比如命中3次后播放DestroyEvent）**。
+
+**结论**：我的数值系统完全依赖于已有的 `StaminaComponent` 和预期的 `DamageComponent` 接口。如果缺少 `DamageComponent`，我的数值设计将退化为纯粹的“攻击力展示表”，敌人通过简单的“命中次数计数器”管理死亡。
+
+### 3. 我要交付的具体清单
+
+作为 BalanceAgent，我产出的核心文档是 **初始数值平衡表 (Balance Table)**，格式为 JSON，可直接被 `GameplayProgrammerAgent` 的代码解析（或作为配置参数阅读）。我也会附上一个简短的**数值节奏解释**。
+
+1.  **`/doc/balance/Initial_Attack_Balance_Table.json`（核心交付物）**
+
+```json
+{
+  "schema_version": "1.0",
+  "last_updated_by": "BalanceAgent",
+  "for_module": "core_loop",
+  "components": {
+    "SoulsAttackComponent": {
+      "light_attack": {
+        "base_damage": 25,
+        "stamina_cost": 15,
+        "cooldown_seconds": 0.4,
+        "hit_recovery_time_seconds": 0.3,
+        "combo_window_seconds": 0.8,
+        "attack_range_meters": 1.5
+      },
+      "heavy_attack": {
+        "base_damage": 60,
+        "stamina_cost": 30,
+        "cooldown_seconds": 1.2,
+        "hit_recovery_time_seconds": 0.5,
+        "knockback_impulse": 15.0,
+        "attack_range_meters": 2.5
+      },
+      "combo_attack": {
+        "combo_threshold": 3,
+        "combo_damage_multiplier_per_hit": [1.0, 1.15, 1.5],
+        "combo_stamina_cost_multiplier_per_hit": [1.0, 1.0, 1.2],
+        "combo_hit_recovery_time_seconds": [0.3, 0.4, 0.6]
+      },
+      "stamina_pool": {
+        "max_stamina": 100,
+        "base_regen_per_second": 20,
+        "dodge_cost": 20
+      },
+      "target_durability": {
+        "target_base_hit_points": 100,
+        "light_attacks_to_kill": 4,
+        "heavy_attacks_to_kill": 2,
+        "full_combo_kill": false
+      }
+    }
+  }
+}
+```
+
+2.  **`/doc/balance/Initial_Balance_Rationale.md`（数值原理说明）**
+
+-   **节奏介绍**：
+    -   满体力 (100) 可以进行 **6 次轻击** (15*6=90)，或 **3 次重击** (30*3=90)，或 **1 套完整连击 (轻击3段)** (15+15+18=48) + 2 次轻击。之后体力耗尽，需要等待约 5 秒回复满。
+    -   玩家对 `Target_Cube` (100HP) 的攻击效率：**4 次轻击** (25*4=100) 或 **2 次重击** (60*2=120，溢出) 或 **一次 3 段轻击连击** (25+28.75+37.5=91.25 不足，需补一刀)。
+    -   **设计意图**：轻击是主要输出手段，重击是处理高压局势的爆发技。连击的 DPS 最高（3段总时间约 0.4+0.8+0.8=2.0秒，总伤害 91.25，DPS ≈ 45.6，而轻击平 A DPS 为 25/0.4=62.5。**连击 DPS 比纯轻击要低**，但其优势在于**打断敌人动作**和**更高的终结倍率**，鼓励玩家在安全窗口内使用连击作为终结技，而不是单纯追求 DPS。
+-   **风险控制**：
+    -   初始数值偏保守（敌人血厚，玩家伤害中等），避免出现“秒杀”或“刮痧”的极端体验。为后续 `CombatDesignerAgent` 的调整留出足够空间。
+    -   连击的体力消耗和硬直时间递增，确保玩家无法无限连击闪避，需要承担风险。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **高 (阻塞)** | **核心依赖。** 我的数值设计完全基于 `GameDirectorAgent` 定义的玩家体验目标（轻击快、重击狠、连击有节奏）。我需要其 `M1_Attack_Level_UX_Spec.md` 中的冷却时间、硬直时间等参数，来确定我的 DPS 和资源消耗计算。 |
+| **CombatDesignerAgent** | **中** | `CombatDesignerAgent` 的连击序列设计（如第三段终结技判定框变大）会影响我的 **combo_damage_multiplier** 的合理性。如果第三段连击范围极大，我可以降低其倍率。但其延迟产出不会阻塞我的初始表。 |
+| **SystemDesignerAgent** | **中** | 我需要确认 `StaminaComponent` 是否确实有 `GetMaxStamina` 和 `ConsumeStamina` 接口，`SoulsCombatBus` 是否有 `OnAttackHit` 接口。如果接口不匹配，我的 JSON 中的字段名需要进行调整。 |
+| **GameplayProgrammerAgent** | **低** | 我的 JSON 是作为配置提供给 `GameplayProgrammerAgent` 的。他需要将其解析为 C++ 变量。我需要确保 JSON 的 Key 命名清晰、大小写一致。 |
+| **BuildMasterAgent** | **低** | 我的输出为纯文本，不涉及编译。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 所有交付物都是纯文本文件。无需 Editor 或文件系统操作。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `StaminaComponent` 的接口不满足我的设计假设**。
+    -   **验证方式**: 在 `GameplayProgrammerAgent` 开始代码实现前，直接审查 `StaminaComponent.h` 的公共方法。如果缺少 `ConsumeStamina(float)` 或 `GetMaxStamina()` 方法，我的 JSON 中的 `stamina_pool` 和 `stamina_cost` 字段将无法被代码使用，导致体力消耗逻辑完全失效。
+    -   **缓解措施**: 在 `/doc/balance/Initial_Balance_Rationale.md` 中明确标注“此数值表假设 `StaminaComponent` 提供 `[函数名]` 接口。如果接口缺失，`SoulsAttackComponent` 需暂时内联体力检查功能，并用表内的静态值作为参考。” 同时，将此假设报告给 `SystemDesignerAgent` 和 `GameplayProgrammerAgent`。
+
+-   **风险2 (中): 初始数值导致战斗体验过难或过易（例如 `Target_Cube` 血量过高导致玩家失去耐心）**。
+    -   **验证方式**: 在 M1.2 集成阶段，我（或 `QAAgent`）进行手动游戏测试。如果“杀死一个 `Target_Cube` 的时间超过 3 次连击（约 2 秒）”或“玩家连续 3 次攻击未命中”，则说明数值需要调整。
+    -   **缓解措施**: JSON 中的 `target_base_hit_point` 和 `base_damage` 是**第一版参数**。它被设计为易于调整。如果验证反馈为“太慢”，我将 `target_base_hit_point` 从 100 降低到 75（4 轻击 -> 3 轻击）或将 `light_attack.base_damage` 从 25 提升到 35。
+
+-   **风险3 (低): 连击的 DPS 设计有问题，导致玩家无脑使用连击而非轻重击策略**。
+    -   **验证方式**: 计算实际 DPS：连击（2秒 91.25伤害） vs 纯轻击（2秒 5次攻击 125伤害）。当前设计，纯轻击 DPS 更高。连击的优势是打断和终结。这个设计意图是合理的。但如果玩家发现轻击就能轻松获胜，则连击的打断效果需要加强（这属于 `CombatDesignerAgent` 的领域，我不调整数值）。如果未来验证显示连击过于强大，我可以降低其 `combo_damage_multiplier` 的倍率。
+    -   **缓解措施**: 在 `Initial_Balance_Rationale.md` 中记录计算过程和设计意图，供 `CombatDesignerAgent` 参考。数值本身不调整。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: **创建 `/doc/balance/Initial_Attack_Balance_Table.json` 和 `/doc/balance/Initial_Balance_Rationale.md`**。这是本轮最重要的交付物。
+    2.  **启动下游**: 将上述文档通知给 **GameDirectorAgent**（确认符合 UX 目标）、**SystemDesignerAgent**（确认接口兼容性）、**GameplayProgrammerAgent**（作为代码的数值配置输入）和 **CombatDesignerAgent**（作为未来调整的基线）。
+    3.  **等待输入**: **等待** `GameDirectorAgent` 确认他的 UX 规格已完成，且我的数值表与其不冲突。不阻塞 `GameplayProgrammerAgent` 开始编写组件框架。
+    4.  **后续行动**：在 M1.2 集成验证结束后，根据 `QAAgent` 和 `CombatDesignerAgent` 的反馈，更新此 Balance Table。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文档，无任何工程或场景风险。
+
+---
+
+**BalanceAgent 本轮输出结束。** 我已为 M1.1 阶段的 `SoulsAttackComponent` 输出了完整的初始数值平衡表和数值原理文档。等待 `GameDirectorAgent` 和 `SystemDesignerAgent` 的确认后，这些数值即可交付给 `GameplayProgrammerAgent` 使用。

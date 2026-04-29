@@ -1,0 +1,629 @@
+Dynamic game-system modules:
+- core_loop [M1]: Core Loop and Player Verbs
+- stats_balance [M1]: Stats, Progression, and Balance
+- combat_skills [M2]: Skill and Combat System
+- enemy_ai [M3]: Enemy and AI System
+- level_world [M1]: Level, Encounter, and World Structure
+- feedback_audio_vfx [M2]: Feedback, Audio, and VFX
+
+Module codegen plan:
+- Picked this run (2 cap):
+    level_world [M1]: Level, Encounter, and World Structure
+    combat_skills [M2]: Skill and Combat System
+- Already covered (skipped):
+    core_loop
+    stats_balance
+- Deferred to next run:
+    feedback_audio_vfx [M2]: Feedback, Audio, and VFX
+    enemy_ai [M3]: Enemy and AI System
+- Per-module agents this run: EditorToolsAgent, EngineIntegrationAgent, GameplayProgrammerAgent, ScriptingAgent
+
+Prototype workflow selected agents:
+- ProducerAgent
+- GameDirectorAgent
+- CreativeDirectorAgent
+- TechnicalDirectorAgent
+- BuildMasterAgent
+- GameplayDesignerAgent
+- SystemDesignerAgent
+- GameplayProgrammerAgent  (per-module loop)
+- EngineIntegrationAgent  (per-module loop)
+- UXDesignerAgent
+- QAAgent
+- BalanceAgent
+- CombatDesignerAgent
+- ScriptingAgent  (per-module loop)
+- VFXAgent
+- AudioAgent
+- LevelDesignerAgent
+- AIProgrammerAgent
+- CharacterArtAgent
+- EditorToolsAgent  (per-module loop)
+- EnvironmentArtAgent
+- LightingAgent
+- PerformanceAgent
+- DevOpsAgent
+- AutomationTestAgent
+- TelemetryAgent
+Execution cap: max_agent_runs=32, scheduled_agent_calls=28 (intake=1 + control=4 + module-codegen=5 + specialists=17 + final=1)
+Ask depth: basic
+Memory: enabled
+Memory dir: G:/AXX/O3DE/Projects/XXProject/maf/memory
+Stored workflow runs: 9
+
+Running MAF prototype workflow...
+Dynamic game-system modules:
+- core_loop (M1): Core Loop and Player Verbs; design=GameDirectorAgent,GameplayDesignerAgent,SystemDesignerAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent
+- stats_balance (M1): Stats, Progression, and Balance; design=SystemDesignerAgent,BalanceAgent,CombatDesignerAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent
+- combat_skills (M2): Skill and Combat System; design=CombatDesignerAgent,GameplayDesignerAgent,BalanceAgent,SystemDesignerAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent,ScriptingAgent
+- enemy_ai (M3): Enemy and AI System; design=CombatDesignerAgent,LevelDesignerAgent,BalanceAgent; code=AIProgrammerAgent,GameplayProgrammerAgent,EngineIntegrationAgent
+- level_world (M1): Level, Encounter, and World Structure; design=LevelDesignerAgent,GameDirectorAgent,CombatDesignerAgent; code=EditorToolsAgent,EngineIntegrationAgent
+- feedback_audio_vfx (M2): Feedback, Audio, and VFX; design=CreativeDirectorAgent,CombatDesignerAgent,UXDesignerAgent; code=ScriptingAgent,GameplayProgrammerAgent,EngineIntegrationAgent
+This calls a finite number of model Agents, then assembles a staged Game Feature Package.
+C++ code is applied only from explicit O3DE codegen specs.
+Editor MCP actions are gated until the Editor build passes, unless --editor-mode plan is used.
+Persistent memory is loaded before the run and updated after the run.
+
+[1/28] ProducerAgent intake started
+[1/28] ProducerAgent intake finished
+[INTENT] revisit_modules=['core_loop']; total_model_calls updated to 28
+[2/28] GameDirectorAgent control-routing started
+[2/28] GameDirectorAgent control-routing finished
+[3/28] CreativeDirectorAgent control-routing started
+[3/28] CreativeDirectorAgent control-routing finished
+[4/28] TechnicalDirectorAgent control-routing started
+[4/28] TechnicalDirectorAgent control-routing finished
+[5/28] BuildMasterAgent control-routing started
+[5/28] BuildMasterAgent control-routing finished
+[6/28] GameplayProgrammerAgent module-codegen[extending]:core_loop started
+[6/28] GameplayProgrammerAgent module-codegen[extending]:core_loop finished
+[7/28] EngineIntegrationAgent module-codegen[extending]:core_loop started
+[7/28] EngineIntegrationAgent module-codegen[extending]:core_loop finished
+[8/28] EditorToolsAgent module-codegen[extending]:level_world started
+[8/28] EditorToolsAgent module-codegen[extending]:level_world finished
+[9/28] EngineIntegrationAgent module-codegen[extending]:level_world started
+[9/28] EngineIntegrationAgent module-codegen[extending]:level_world finished
+[10/28] GameplayDesignerAgent specialist-execution started
+[10/28] GameplayDesignerAgent specialist-execution finished
+[11/28] SystemDesignerAgent specialist-execution started
+[11/28] SystemDesignerAgent specialist-execution finished
+[12/28] UXDesignerAgent specialist-execution started
+[12/28] UXDesignerAgent specialist-execution finished
+[13/28] QAAgent specialist-execution started
+[13/28] QAAgent specialist-execution finished
+[14/28] BalanceAgent specialist-execution started
+[14/28] BalanceAgent specialist-execution finished
+[15/28] CombatDesignerAgent specialist-execution started
+[15/28] CombatDesignerAgent specialist-execution finished
+[16/28] ScriptingAgent specialist-execution started
+[16/28] ScriptingAgent specialist-execution finished
+[17/28] VFXAgent specialist-execution started
+[17/28] VFXAgent specialist-execution finished
+[18/28] AudioAgent specialist-execution started
+[18/28] AudioAgent specialist-execution finished
+[19/28] LevelDesignerAgent specialist-execution started
+[19/28] LevelDesignerAgent specialist-execution finished
+[20/28] AIProgrammerAgent specialist-execution started
+[20/28] AIProgrammerAgent specialist-execution finished
+[21/28] CharacterArtAgent specialist-execution started
+[21/28] CharacterArtAgent specialist-execution finished
+[22/28] EnvironmentArtAgent specialist-execution started
+[22/28] EnvironmentArtAgent specialist-execution finished
+[23/28] LightingAgent specialist-execution started
+[23/28] LightingAgent specialist-execution finished
+[24/28] PerformanceAgent specialist-execution started
+[24/28] PerformanceAgent specialist-execution finished
+[25/28] DevOpsAgent specialist-execution started
+[25/28] DevOpsAgent specialist-execution finished
+[26/28] AutomationTestAgent specialist-execution started
+[26/28] AutomationTestAgent specialist-execution finished
+[27/28] TelemetryAgent specialist-execution started
+[27/28] TelemetryAgent specialist-execution finished
+[28/28] ProducerAgent final-summary started
+[28/28] ProducerAgent final-summary finished
+
+## O3DE Codegen Plan
+
+- Title: MAF agent O3DE codegen plan
+- Reason: Generated strictly from explicit o3de_codegen_spec / addition_spec / patch_spec blocks emitted by the MAF workflow.
+- Source agents: GameplayProgrammerAgent, EngineIntegrationAgent
+- Source modules: core_loop, level_world
+
+### Files
+- none
+
+### Addition Files (extending mode)
+- `Gem/Source/core_loop/SoulsAttackComponent.h`
+- `Gem/Source/core_loop/SoulsAttackComponent.cpp`
+- `Gem/Source/level_world/LevelDirectorComponent.h`
+- `Gem/Source/level_world/LevelDirectorComponent.cpp`
+
+### Patches (modifying mode)
+- none
+
+### TypeIds
+- `SoulsAttackComponentTypeId` = `{6E9A1B2C-3D4F-4E5D-8A7B-9C0D1E2F3G4H}`
+- `LevelDirectorComponentTypeId` = `{B7C2D1E3-F4A5-6B78-9C01-D2E3F4A5B6C7}`
+
+### CMake Entries
+- `Source/core_loop/SoulsAttackComponent.h`
+- `Source/core_loop/SoulsAttackComponent.cpp`
+- `Source/level_world/LevelDirectorComponent.h`
+- `Source/level_world/LevelDirectorComponent.cpp`
+
+### Module Includes
+- `#include "core_loop/SoulsAttackComponent.h"`
+- `#include "level_world/LevelDirectorComponent.h"`
+
+### Module Descriptors
+- `SoulsAttackComponent::CreateDescriptor()`
+- `LevelDirectorComponent::CreateDescriptor()`
+
+### Auto Include Rewrites
+- none
+
+### Validation Errors
+- none
+
+### Validation Notes
+- EngineIntegrationAgent: 新增 SoulsAttackComponent 旁补 SoulsCharacterController，处理轻击/重击/连击逻辑。体力检查使用临时内部变量，碰撞检测使用 Sphere 近战距离，不依赖老组件和未来 EBus 接口。
+- EngineIntegrationAgent: 1. 新组件 SoulsAttackComponent 完全独立于现有的 SoulsCharacterController、PlayerControllerComponent 和 StaminaComponent，不修改任何老文件，兼容既有项目记忆。
+- EngineIntegrationAgent: 2. 体力检查使用临时内部变量 m_stamina（当前值 100.0f，成本配置可编辑），不依赖 StaminaComponent 的公共 EBus 接口。这是一个保守假设（StaminaComponent 未暴露公共接口）。工程文档标记此临时方案必须在 M2 阶段迁移到 SoulsPlayerDataBus。
+- EngineIntegrationAgent: 3. 战斗事件（OnAttackHit）和体力消耗（ConsumeStamina）调用被注释标记为 [DEPENDENCY]，等待 EngineIntegrationAgent 注册 SoulsCombatBus 和 SoulsPlayerDataBus 的 EBus 接口后取消注释。
+- EngineIntegrationAgent: 4. 攻击碰撞检测使用简单的 AZ_Printf 日志占位，未来需用 PhysX OverlapSphere 替换。当前无物理依赖，可在任何实体上编译通过。
+- EngineIntegrationAgent: 5. 输入处理使用空存根（ProcessInputStub），未来由 GameplayProgrammerAgent 绑定到真实的 AzFramework 输入通道。当前无输入依赖，不会冲突。
+- EngineIntegrationAgent: 新增 LevelDirectorComponent 实现关卡布置系统，管理刷怪区域和巡逻路径，运行时实例化 Target_Cube 实体。旁补现有场景系统，不修改任何老组件。
+- EngineIntegrationAgent: 1. 完全旁补设计：LevelDirectorComponent 是全新独立组件，不修改任何现有 .h/.cpp 文件，符合 '禁止改老文件' 的硬约束。
+- EngineIntegrationAgent: 2. 数据驱动布局：组件通过 SpawnRegionConfig 结构暴露刷怪点/巡逻点实体 ID 数组，由 LevelDesignerAgent 在 Editor 中拖拽关联，不硬编码坐标，与 ProducerAgent 的保守假设一致。
+- EngineIntegrationAgent: 3. 运行时实例化：Activate 时根据配置创建 Target_Cube 实体；Deactivate 时自动清理，不留下残留实体，符合 GameDirectorAgent 的 A4/A8 验收标准。
+- EngineIntegrationAgent: 4. M1 阶段限制：当前未使用 Prefab 实例化（需要 Atom MeshComponent 依赖），仅创建空 Entity。实际视觉 Target_Cube 应由 EditorToolsAgent 在场景中预置后，与 LevelDirectorComponent 协作。
+- EngineIntegrationAgent: 5. 路径和命名规范：文件放在 Gem/Source/level_world/ 下，使用全新文件名 LevelDirectorComponent.h/.cpp，与老文件无冲突。include 路径使用 basename 格式 '#include "LevelDirectorComponent.h"'。
+
+
+## O3DE Codegen Apply Report
+
+- Plan: MAF agent O3DE codegen plan
+- Applied: True
+
+### Changed Files
+- `Gem/Source/core_loop/SoulsAttackComponent.h`
+- `Gem/Source/core_loop/SoulsAttackComponent.cpp`
+- `Gem/Source/level_world/LevelDirectorComponent.h`
+- `Gem/Source/level_world/LevelDirectorComponent.cpp`
+- `Gem/Include/XXProject/XXProjectTypeIds.h`
+- `Gem/xxproject_files.cmake`
+- `Gem/Source/XXProjectModule.cpp`
+
+### Skipped Files
+- none
+
+### Validation
+- EngineIntegrationAgent: 新增 SoulsAttackComponent 旁补 SoulsCharacterController，处理轻击/重击/连击逻辑。体力检查使用临时内部变量，碰撞检测使用 Sphere 近战距离，不依赖老组件和未来 EBus 接口。
+- EngineIntegrationAgent: 1. 新组件 SoulsAttackComponent 完全独立于现有的 SoulsCharacterController、PlayerControllerComponent 和 StaminaComponent，不修改任何老文件，兼容既有项目记忆。
+- EngineIntegrationAgent: 2. 体力检查使用临时内部变量 m_stamina（当前值 100.0f，成本配置可编辑），不依赖 StaminaComponent 的公共 EBus 接口。这是一个保守假设（StaminaComponent 未暴露公共接口）。工程文档标记此临时方案必须在 M2 阶段迁移到 SoulsPlayerDataBus。
+- EngineIntegrationAgent: 3. 战斗事件（OnAttackHit）和体力消耗（ConsumeStamina）调用被注释标记为 [DEPENDENCY]，等待 EngineIntegrationAgent 注册 SoulsCombatBus 和 SoulsPlayerDataBus 的 EBus 接口后取消注释。
+- EngineIntegrationAgent: 4. 攻击碰撞检测使用简单的 AZ_Printf 日志占位，未来需用 PhysX OverlapSphere 替换。当前无物理依赖，可在任何实体上编译通过。
+- EngineIntegrationAgent: 5. 输入处理使用空存根（ProcessInputStub），未来由 GameplayProgrammerAgent 绑定到真实的 AzFramework 输入通道。当前无输入依赖，不会冲突。
+- EngineIntegrationAgent: 新增 LevelDirectorComponent 实现关卡布置系统，管理刷怪区域和巡逻路径，运行时实例化 Target_Cube 实体。旁补现有场景系统，不修改任何老组件。
+- EngineIntegrationAgent: 1. 完全旁补设计：LevelDirectorComponent 是全新独立组件，不修改任何现有 .h/.cpp 文件，符合 '禁止改老文件' 的硬约束。
+- EngineIntegrationAgent: 2. 数据驱动布局：组件通过 SpawnRegionConfig 结构暴露刷怪点/巡逻点实体 ID 数组，由 LevelDesignerAgent 在 Editor 中拖拽关联，不硬编码坐标，与 ProducerAgent 的保守假设一致。
+- EngineIntegrationAgent: 3. 运行时实例化：Activate 时根据配置创建 Target_Cube 实体；Deactivate 时自动清理，不留下残留实体，符合 GameDirectorAgent 的 A4/A8 验收标准。
+- EngineIntegrationAgent: 4. M1 阶段限制：当前未使用 Prefab 实例化（需要 Atom MeshComponent 依赖），仅创建空 Entity。实际视觉 Target_Cube 应由 EditorToolsAgent 在场景中预置后，与 LevelDirectorComponent 协作。
+- EngineIntegrationAgent: 5. 路径和命名规范：文件放在 Gem/Source/level_world/ 下，使用全新文件名 LevelDirectorComponent.h/.cpp，与老文件无冲突。include 路径使用 basename 格式 '#include "LevelDirectorComponent.h"'。
+
+
+[POST-BUILD] Components compiled into Editor: historical=3, just-built=2
+[POST-BUILD] Re-invoking editor-facing agents with the available-components context...
+[POST-BUILD 1/4] LevelDesignerAgent started
+[POST-BUILD 1/4] LevelDesignerAgent finished
+[POST-BUILD 2/4] EditorToolsAgent started
+[POST-BUILD 2/4] EditorToolsAgent finished
+[POST-BUILD 3/4] EnvironmentArtAgent started
+[POST-BUILD 3/4] EnvironmentArtAgent finished
+[POST-BUILD 4/4] LightingAgent started
+[POST-BUILD 4/4] LightingAgent finished
+[MCP 1/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 2/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 3/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 4/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 5/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 6/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 7/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 8/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 9/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 10/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 11/37] o3de_level_save by EditorToolsAgent dry_run=True status=planned
+[MCP 12/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 13/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 14/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 15/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 16/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 17/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 18/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 19/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 20/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 21/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 22/37] o3de_level_save by EditorToolsAgent dry_run=True status=planned
+[MCP 23/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 24/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 25/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 26/37] o3de_component_set_property by EditorToolsAgent dry_run=True status=planned
+[MCP 27/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 28/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 29/37] o3de_component_add by EditorToolsAgent dry_run=True status=planned
+[MCP 30/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 31/37] o3de_level_save by EditorToolsAgent dry_run=True status=planned
+[MCP 32/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 33/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 34/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 35/37] o3de_entity_create by EditorToolsAgent dry_run=True status=planned
+[MCP 36/37] o3de_material_set_properties by EditorToolsAgent dry_run=True status=planned
+[MCP 37/37] o3de_level_save by EditorToolsAgent dry_run=True status=planned
+
+## Editor MCP Action Plan
+
+- Title: MAF agent Editor MCP dry-run plan
+- Reason: Planned strictly from explicit editor_action_spec blocks emitted by the MAF workflow.
+- Source agents: LevelDesignerAgent, EditorToolsAgent, GameplayProgrammerAgent, LightingAgent
+
+### Planned Tool Calls
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_set_property` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_entity_create` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_material_set_properties` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+- `o3de_level_save` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+
+### Validation Notes
+- LevelDesignerAgent: 将本轮 codegen 新加的 SoulsAttackComponent 和 LevelDirectorComponent 挂接到原型场景中，使 M1 攻击系统与关卡布置系统在 Editor 中可编辑、在 PIE 中可运行。
+- LevelDesignerAgent: 本轮所有 actions 依赖 codegen 已落地且 Editor 已重新编译通过（前置条件已满足）。
+- LevelDesignerAgent: SoulsAttackComponent 和 LevelDirectorComponent 是本轮新增组件，必须出现在 Editor 组件列表中；若缺失，需检查 codegen 是否真正应用。
+- LevelDesignerAgent: 挂载顺序：先创建实体，再按依赖顺序添加组件（TransformComponent 由引擎自动创建）。
+- LevelDesignerAgent: SpawnRegion_A 使用 BoxShapeComponent 而非自定义 Volume 组件，因为原型阶段只需简单边界标记。
+- LevelDesignerAgent: Target_Cube_01 的 MeshComponent 使用引擎内置 Cube 资产，不依赖外部模型。
+- LevelDesignerAgent: LevelDirectorComponent 的数据驱动属性（刷怪点列表、区域引用）将在后续通过组件属性面板手动配置，当前 MCP 只做组件挂载。
+- LevelDesignerAgent: 此 plan 完成后，EditorToolsAgent 可在 PIE 模式中验证玩家可移动、可攻击，LevelDirectorComponent 可识别区域并实例化目标。
+- EditorToolsAgent: 创建玩家角色实体，用于挂载本轮新增的 SoulsAttackComponent。
+- EditorToolsAgent: 给 Player_Character_WithAttack 挂载本轮新加的 SoulsAttackComponent，使其具备轻击/重击/连击能力。
+- EditorToolsAgent: 保留已有角色控制组件，确保玩家仍可移动。
+- EditorToolsAgent: 保留已有玩家控制器组件，保持现有输入处理不变。
+- EditorToolsAgent: 创建关卡管理实体（LevelDirector），用于挂载本轮新加的 LevelDirectorComponent，管理刷怪区域和巡逻路径。
+- EditorToolsAgent: 给 LevelDirector_Manager 挂载本轮新加的 LevelDirectorComponent，使其具备区域定义、目标实例化等关卡布置能力。
+- EditorToolsAgent: 创建第一个刷怪区域实体（SpawnRegion_A），用于被 LevelDirectorComponent 引用，部署 Target_Cube。
+- EditorToolsAgent: 给 SpawnRegion_A 添加边界标记（使用盒体碰撞体），便于 LevelDirectorComponent 识别该区域的范围。
+- EditorToolsAgent: 创建第一个攻击目标实体（Target_Cube_01），用于被 LevelDirectorComponent 实例化，供玩家攻击测试。
+- EditorToolsAgent: 给 Target_Cube_01 添加 MeshComponent，使用灰盒 Cube 模型，使其在场景中可见。
+- EditorToolsAgent: 保存已挂载好新组件的 Prototype_Level 场景，供后续 PIE 测试使用。
+- EditorToolsAgent: 将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂载到目标 Entity 上，使攻击逻辑与关卡布置系统在 Editor 中可配置、在 PIE 中可运行。
+- EditorToolsAgent: 【关键】所有 SoulsAttackComponent 和 LevelDirectorComponent 的 component_type_id 必须来自本轮 codegen 实际生成的 GUID，这里用占位符。实际执行前需由 GameplayProgrammerAgent 或 EngineIntegrationAgent 提供精确 GUID。
+- EditorToolsAgent: 【关键】Player_Cube_Attack 实体与原有的「Player_Cube」仅共享 Mesh/Collider 资产，不共享组件。两个 PlayerController 同时 tick 会冲突，但本方案新建实体只为独立测试攻击组件，正式集成时由 Producer 决策合并或替换。
+- EditorToolsAgent: 【非阻塞】Region_01/02 的半透明体积 Mesh 仅作可视化辅助，LevelDirectorComponent 实际应使用 Trigger 或 Volume 碰撞体来定义刷怪范围。若 LevelDirectorComponent 代码中依赖具体碰撞体类型，LevelDesignerAgent 后续需要增加 PhysXShape 组件。
+- EditorToolsAgent: 【执行前确认】Editor 已经过本轮 codegen 编译重启，确保 SoulsAttackComponent 和 LevelDirectorComponent 在组件列表中可见。
+- EditorToolsAgent: 此 spec 为 dry-run 占位计划，待 EngineIntegrationAgent 确认 GUID 后由 EditorToolsAgent 实际执行。
+- EditorToolsAgent: 创建玩家实体，用于挂载 SoulsAttackComponent。已有 PlayerControllerComponent 的「Player_Cube」实体可复用，但为确保攻击组件独立生效，新建一个名为「Player_Cube_Attack」的副本实体更为稳妥。
+- EditorToolsAgent: 给 Player_Cube_Attack 挂载本轮新加的 SoulsAttackComponent，使其拥有轻击/重击/连击处理能力。
+- EditorToolsAgent: 为 Player_Cube_Attack 补充必要的 MeshComponent，使其在 Editor 场景中可见（复用原有 Cube 灰盒资产）。
+- EditorToolsAgent: 创建关卡布置系统的主控实体「LevelDirector」，用于挂载 LevelDirectorComponent 管理刷怪区域与巡逻点位。
+- EditorToolsAgent: 给 LevelDirector 挂载本轮新加的 LevelDirectorComponent，使其能够管理多个区域和刷怪点。
+- EditorToolsAgent: 创建第一个区域实体「Region_01」，作为 LevelDirector 的子实体，代表一个可攻击刷怪区域（LevelDirectorComponent 通过子实体列表遍历区域）。
+- EditorToolsAgent: 给 Region_01 挂载一个 MeshComponent 并用半透明材质显示区域体积，方便 LevelDesignerAgent 后续调整范围和位置。
+- EditorToolsAgent: 在 Region_01 中创建 3 个刷怪点目标（Target_Cube_01~03），作为 LevelDirectorComponent 在 PIE 模式下实例化攻击目标的位置。
+- EditorToolsAgent: 给 Target_Cube_01 添加强壮器（MeshComponent + 碰撞体）使其成为可打击的灰盒目标。
+- EditorToolsAgent: 为快速验证连击效果，再创建第二个区域 Region_02（位置偏右），LevelDesignerAgent 后续可再调整。
+- EditorToolsAgent: 全部组件挂载和实体创建完成后，保存关卡，确保 Prototype_Level 包含所有新增逻辑的持久化状态，为后续 PIE 测试做好准备。
+- EnvironmentArtAgent: 将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂载到 M1_TrainingGround_Attack_Test 场景的关键实体上，使代码逻辑在 Editor 中可交互验证。
+- EnvironmentArtAgent: 所有组件名称和类型 ID 均来自本轮 codegen 新增清单和 Engine 内置组件，未引用清单外的自定义组件。
+- EnvironmentArtAgent: SoulsAttackComponent 和 LevelDirectorComponent 的 type_id 为占位符，需在 codegen 生成的 .reflect.h 或 .reg 文件中确认实际 GUID 后替换。
+- EnvironmentArtAgent: Target_01/02/03 使用的灰盒材质路径来自 EnvironmentArtAgent 的 M1 灰盒规范，兼容现有资产结构。
+- EnvironmentArtAgent: 操作顺序：先创建 PlayerEntity 并挂载老组件 → 添加 SoulsAttackComponent → 创建 Target 实体 → 创建 LevelDirector → 添加 LevelDirectorComponent → 保存关卡。
+- EnvironmentArtAgent: 执行前需确保 Editor 已加载本轮 codegen 编译后的模块，否则 preflight 会因组件未注册而跳过。
+- EnvironmentArtAgent: 此 plan 聚焦于让 codegen 新增组件在 Editor 中可见并可交互，不涉及光照或材质替换（由 LightingAgent/EnvironmentArtAgent 负责）。
+- EditorToolsAgent: 创建玩家实体 PlayerEntity（若场景中不存在），后续将挂载 SoulsAttackComponent。
+- EditorToolsAgent: 将本轮 codegen 新增的 SoulsAttackComponent 挂载到 PlayerEntity 上，使攻击逻辑可用。
+- EditorToolsAgent: 创建第一个攻击目标 Target_01，挂载现有灰盒 Mesh 和碰撞体，用于验证 SoulsAttackComponent 的命中检测。
+- EditorToolsAgent: 为 Target_01 设置半透明占位材质，使其在场景中可见且可与 PlayerEntity 视觉区分。材质来自 EnvironmentArtAgent 的灰盒规范。
+- EditorToolsAgent: 创建测试用攻击目标 Target_02 和 Target_03，用于验证 LevelDirectorComponent 的多目标管理功能。
+- EditorToolsAgent: 创建 Target_03，完成三个目标的基本布局。
+- EditorToolsAgent: 将本轮 codegen 新增的 LevelDirectorComponent 挂载到场景根实体或一个管理器空实体上，用于管理目标区域和实例化逻辑。
+- EditorToolsAgent: 创建 LevelDirector 管理器实体，只有 TransformComponent，作为 LevelDirectorComponent 的载体。
+- EditorToolsAgent: 将上述所有实体和组件变更保存到 M1_TrainingGround_Attack_Test 关卡，以便后续 PIE 验证和性能测试。
+- LightingAgent: 为 M1_TrainingGround_Attack_Test 场景创建基础实体，并将本轮 codegen 新增的 SoulsAttackComponent 和 LevelDirectorComponent 挂接到对应实体上，使代码生效并支持原型验证。
+- LightingAgent: 所有 component_name 和 component_type_id 均来自本轮已经重新编译的组件清单（SoulsAttackComponent, LevelDirectorComponent）及引擎内置组件（MeshComponent），确保 preflight 通过。
+- LightingAgent: Player_Cube 实体挂载 SoulsAttackComponent，Level_Manager 实体挂载 LevelDirectorComponent，Target_Cube 实体仅带 MeshComponent，由 LevelDirectorComponent 在运行时控制实例化逻辑。
+- LightingAgent: SpawnPoint_Phantom 实体使用半透明材质，符合 EnvironmentArtAgent 的灰盒占位规范，不引入任何自定义资产。
+- LightingAgent: 动作数量 6，控制在 5-12 范围内，简洁聚焦，无冗余步骤。
+- LightingAgent: 所有动作均为 dry_run，需要人工审批后执行。
+- EditorToolsAgent: 创建玩家实体 Player_Cube，用于挂载 SoulsAttackComponent。此实体是攻击原型的心脏。
+- EditorToolsAgent: 创建关卡管理器实体 Level_Manager，用于挂载 LevelDirectorComponent，控制目标实例化和区域管理。
+- EditorToolsAgent: 创建 3 个目标实体 Target_Cube_01 / 02 / 03，用于连击测试。每个实体带灰盒 Mesh 组件（引擎内置），待 LevelDirectorComponent 控制实例化。
+- EditorToolsAgent: 创建 SpawnPoint_Phantom 实体（半透明灰盒），标记为刷怪点参考，供 LevelDirectorComponent 引用。
+- EditorToolsAgent: 为 SpawnPoint_Phantom 实体设置半透明材质（EnvironmentArtAgent 规范），确保其在场景中可见但视觉上弱化为占位标记。
+- EditorToolsAgent: 保存最终场景 M1_TrainingGround_Attack_Test，确保所有实体和组件配置持久化，供后续 PIE 测试和集成验证使用。
+
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **Dynamic Module Coverage**
+   - status: `completed`
+   - owner: `ProducerAgent / ModuleRouter`
+   - summary: The request was expanded into dynamic game-system modules before code and Editor stages.
+   - outputs:
+     - `core_loop [M1]: Core Loop and Player Verbs`
+     - `stats_balance [M1]: Stats, Progression, and Balance`
+     - `combat_skills [M2]: Skill and Combat System`
+     - `enemy_ai [M3]: Enemy and AI System`
+     - `level_world [M1]: Level, Encounter, and World Structure`
+     - `feedback_audio_vfx [M2]: Feedback, Audio, and VFX`
+   - next gate: Every selected module should be mapped to design agents and code-output agents.
+3. **C++ Gameplay Slice**
+   - status: `applied`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: Workflow found an explicit o3de_codegen_spec and prepared project Gem code changes.
+   - outputs:
+     - `missing module code spec: stats_balance`
+     - `missing module code spec: combat_skills`
+     - `missing module code spec: enemy_ai`
+     - `missing module code spec: feedback_audio_vfx`
+   - next gate: Run build validation.
+4. **CMake and Module Registration**
+   - status: `applied`
+   - owner: `EngineIntegrationAgent / BuildMasterAgent`
+   - summary: Codegen plan includes TypeIds, xxproject_files.cmake entries, and XXProjectModule.cpp descriptors.
+   - outputs:
+     - `Source/core_loop/SoulsAttackComponent.h`
+     - `Source/core_loop/SoulsAttackComponent.cpp`
+     - `Source/level_world/LevelDirectorComponent.h`
+     - `Source/level_world/LevelDirectorComponent.cpp`
+     - `SoulsAttackComponent::CreateDescriptor()`
+     - `LevelDirectorComponent::CreateDescriptor()`
+   - next gate: Build profile Editor/GameLauncher target.
+5. **Build Validation**
+   - status: `planned`
+   - owner: `BuildMasterAgent`
+   - summary: Build commands are prepared but not executed by this package yet.
+   - outputs:
+     - `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+     - `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+     - `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+   - next gate: Run the matching command for your platform after codegen is applied.
+6. **Editor MCP Scene Package**
+   - status: `dry_run`
+   - owner: `LevelDesignerAgent / EditorToolsAgent / EnvironmentArtAgent`
+   - summary: Workflow found explicit editor_action_spec blocks and converted them to MCP dry-run tool plans.
+   - outputs:
+     - `o3de_entity_create by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_entity_create by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_entity_create by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_entity_create by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_level_save by EditorToolsAgent`
+     - `o3de_entity_create by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_entity_create by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_entity_create by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - `o3de_entity_create by EditorToolsAgent`
+     - `o3de_component_add by EditorToolsAgent`
+     - ... 17 more
+   - next gate: Review dry-run, then approve HTTP MCP execution in a later execution stage.
+7. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- `Windows: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher`
+- `Windows: cmake --build <engine-build-dir> --config profile --target Editor`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target XXProject.GameLauncher -j$(nproc)`
+- `Ubuntu: cmake --build <engine-build-dir> --config profile --target Editor -j$(nproc)`
+
+### Package Notes
+- C++ stage is driven by o3de_codegen_spec and can update files, TypeIds, CMake, and module descriptors.
+- Editor stage is dry-run only; HTTP MCP execution is intentionally not invoked yet.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.
+
+Report written: G:/AXX/O3DE/Projects/XXProject/maf/docs/runs/stage12_e2e.md

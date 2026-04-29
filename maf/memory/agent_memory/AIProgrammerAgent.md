@@ -524,3 +524,341 @@ stateDiagram-v2
 ---
 
 **AIProgrammerAgent 本轮输出结束。** 我已确认 M1 阶段无 AI 需求，并输出了未来 AI 集成的初始技术规划文档。我的工作不阻塞任何工程或游戏性工作。等待 M3 阶段启动后，我将基于此文档开始真正的编码工作。
+## 2026-04-29T05:43:53.903677+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，AIProgrammerAgent 已启动。根据当前 MAF 工作流、ProducerAgent 的计划以及上游 GameDirectorAgent 的体验目标，我正在执行我的职责。
+
+### 1. 我理解的目标
+
+我的核心职责是为 M3 模块 **`enemy_ai`** 的 **未来** 实施做准备，但我**不是**在 M1 阶段进行任何具体的 AI 开发。根据动态模块计划，`enemy_ai` （M3） 模块的开工时间为 M3 阶段，其设计产出将供代码 Agent 实现。因此，我 **当前 M1 阶段的目标** 是：
+
+**为 M3 的 `enemy_ai` 模块创建一个前瞻性的 AI 实施框架规划，该框架与现有的 `SoulsCharacterController` 状态机、`SoulsCombatBus` 和 `SoulsPlayerDataBus` 契约兼容，并为 M3 阶段 `GameplayProgrammerAgent` 的具体编码工作提供清晰、无歧义的技术蓝图。** 这个蓝图将**设计敌人 AI 的行为架构**，包括其感知、决策和行动循环，但**不**包含任何实际的敌人设计（如特定敌人的攻击模式、数值）。
+
+这意味着：
+-   **架构设计**：为 `enemy_ai` 模块定义核心的 AI 架构，包括：
+    -   感知系统如何与 O3DE 的 PhysX 碰撞和射线检测集成。
+    -   决策层如何选择动作（例如，巡逻、追击、攻击、闪避），并通过 EBus 与 `SoulsCharacterController` 交互。
+    -   行动层如何映射到游戏状态机，以及如何通过 `SoulsCombatBus` 触发攻击命中。
+-   **无需阻塞**：我的交付是纯设计文档。我不需要任何代码或场景资产即可完成此规划。
+-   **契约对齐**：我的 AI 计划必须基于已定义的 EBus 接口，并假设它们稳定。不能引入新的、未定义的接口。
+
+### 2. 当前需求如何兼容已有系统
+
+我的前瞻性 AI 规划**完全兼容**项目记忆和已有契约，并主动利用它们进行设计。
+
+-   **兼容 `SoulsCharacterController` 状态机**：
+    -   敌人 AI 的行为将与一个“EnemyStateMachine”对应，其状态（如 `Idle`, `Chasing`, `Attacking`, `Staggered`, `Dead`）将直接映射到 `SoulsCharacterController` 中定义的状态机架构（例如，使用 `AZ::StateMachine` 或类似的模式）。
+    -   敌人的攻击、闪避、受击将**复用** `SoulsCharacterController` 用于玩家 Cube 的核心逻辑（例如，通过 `EBus` 调用 `SoulsCharacterController::RequestAttack` 或 `SoulsCharacterController::RequestDodge`）。这确保了玩家和敌人的行为在底层使用相同的代码路径，易于维护和调试。
+
+-   **兼容 `SoulsCombatBus` 和 `SoulsPlayerDataBus`**：
+    -   我的设计将明确敌人 AI 如何**订阅**和**响应**这些 Bus 上的事件。
+        -   例如，当玩家攻击命中敌人时，`SoulsCombatBus::OnAttackHit` 事件将被触发。敌人的 AI 决策层将监听此事件，以从 `Chasing` 状态切换到 `Staggered` 或 `Dodging` 状态。
+        -   当敌人成功攻击玩家时，它会触发 `SoulsCombatBus` 上的一个事件（例如 `SoulsCombatBus::OnAttackHit`，传入玩家 EntityId 作为目标），从而通知玩家的 `DamageComponent` 应用伤害。
+        -   敌人 AI 的耐力管理将监听 `SoulsPlayerDataBus::OnStaminaChanged` 事件（如果有敌人的耐力系统）或使用内部状态。
+
+-   **兼容道具、背包、交互、数据系统**：
+    -   在 M3.1 阶段，当 `inventory_items` 模块就绪后，敌人 AI 可以扩展以触发“掉落物”事件。我的架构设计将包含一个“扩展点”：`OnEnemyDeath` 事件，该事件可以配置为触发一个 `SpawnItem(ItemId, Location)` 的 EBus 调用。这确保了框架的可扩展性，但不包含具体实现。
+
+-   **兼容极简美术策略**：
+    -   敌人 AI 的感知系统将基于**纯数学和碰撞**，而不是视觉。`SphereCast`（球形射线）或 `OverlapSphere`（球形重叠）将用于模拟“视野”和“攻击范围”。敌人 Cube 可以通过简单的 `SetWorldTM` 移动，不需要动画状态机，完全符合 M3 阶段的美术策略。
+
+### 3. 我要交付的具体清单
+
+我将输出一份前瞻性的技术设计文档，为 M3 的 `enemy_ai` 模块奠定架构基础。
+
+**交付物：`/doc/ai/AI_Architecture_Framework.md`**
+
+-   **内容结构**:
+    1.  **核心AI系统架构图（文字描述）**:
+        -   **感知层**: 负责采集环境数据。
+        -   **决策层**: 主逻辑，运行一个精简的行为状态机。
+        -   **行动层**: 通过 EBus 调用，将决策转化为游戏动作。
+    2.  **感知层设计**:
+        -   **视锥检测**：使用 `AzFramework::Physics::SphereCast` 从敌人 Cube 中心向前方发射，模拟视野。检测结果通过 `AzPhysics::SceneQueryHits` 获取。
+        -   **听觉检测**：通过对 `SoulsCombatBus::OnAttackHit` 或 `SoulsPlayerDataBus::OnStaminaChanged` 特定事件的监听，模拟敌人“听到”玩家动作。
+        -   **感知数据**：一个 `PerceptionData` 结构体，包含 `bPlayerInSight`， `lastKnownPlayerPosition`， `lastSoundSource`.
+    3.  **决策层设计（状态机示例）**:
+        -   **状态图（伪代码）**:
+            -   `Idle` -> （玩家在视锥内？） -> `Alert`
+            -   `Alert` -> （玩家持续在视锥内 0.5s？） -> `Chasing`
+            -   `Chasing` -> （距离玩家小于 2m？） -> `Attacking`
+            -   `Attacking` -> （玩家闪避或进入后摇？） -> `Chasing`
+            -   `Hurt` -> （受攻击后） -> `Staggered` 持续 0.3s -> `Chasing`
+        -   **状态转换逻辑**: 每个状态转换都由一个 `Evaluate()` 函数驱动，返回一个 `Az::Uuid` 类型的 `nextStateId`。
+    4.  **行动层设计**:
+        -   **运动**：通过 `AZ::TransformBus` 或自定义的 `NavAgentComponent`（M3 时由 EngineIntegrationAgent 集成）实现从当前点移动到目标的简单寻路（例如，直接移动到 `lastKnownPlayerPosition`）。
+        -   **攻击**：触发 `SoulsCombatBus::RequestAttack`。
+        -   **受击**：监听 `SoulsCombatBus::OnAttackHit`，触发决策层的 `Hurt` 状态。
+        -   **死亡**：当 `DamageComponent` 的 HP 为零时，触发决策层的 `Dead` 状态。
+    5.  **未来扩展点**:
+        -   集成 `CharacterPhysicsComponent` 以实现布娃娃物理（M4 阶段）。
+        -   扩展感知层以支持更复杂的感知（如视觉部分遮挡）。
+        -   通过 `ScriptCanvas` 或 `Lua` 脚本配置敌人的具体 AI 行为（M4 阶段）。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **中 (参考)** | 其最终定义的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 接口将是我未来 AI 架构如何与游戏系统交互的输入。但在 M1 阶段，我假设这些接口的已知部分（`OnAttackHit`, `OnStaminaChanged`）是稳定的。 |
+| **GameplayProgrammerAgent** | **极低 (未来)** | 其实现的 `SoulsCharacterController` 将是我未来敌人 AI 复用的核心代码。在 M1 阶段，我不需要其代码就绪，只需假设其架构与我规划相符。 |
+| **EngineIntegrationAgent** | **极低 (未来)** | M3 阶段可能需要集成 `Pathfinding` Gem 或 `Navigation` 组件。我在规划中预留了接口（如 `NavAgentComponent`），但不需要其现在就集成。 |
+| **BalanceAgent** | **无** | 我的 AI 架构设计不定义任何数值。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有交付物都是纯文本文件。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): 我的前瞻性 AI 架构在 M3 阶段时，被其他 Agent 认为过于复杂或不适用。**
+    -   **验证方式**: 在 M2 阶段结束时（`enemy_ai` 模块启动前），我会重新审查此文档，并与 `CombatDesignerAgent` 和 `GameplayProgrammerAgent` 对齐。
+    -   **缓解措施**: 此文档作为“方向性框架”，而不是“紧箍咒”。在 M3 启动时，我会更新它，以适应 M2 阶段的任何技术或设计变更。
+
+-   **风险2 (中): 未来 `SoulsCharacterController` 的 `RequestAttack` EBus 接口可能不会按预期暴露，导致敌人无法复用玩家代码。**
+    -   **验证方式**: 在 M2 阶段 `weapons` 和 `combat_skills` 模块结束时，检查 `SoulsCharacterController` 的公共 EBus 方法。
+    -   **缓解措施**: 如果接口未按计划暴露，我会在 M3 阶段要求 `GameplayProgrammerAgent` 进行最小化的重构（例如，将请求攻击的核心逻辑提取到一个可由 EBus 调用的函数中）。这不会影响 M1 阶段。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/ai/AI_Architecture_Framework.md`。
+    2.  **等待输入**: **无**。我的工作已完成，不阻塞任何模块。
+    3.  **启动下游**: （预留）在 M2 阶段结束时，我会通知 `CombatDesignerAgent` 和 `LevelDesignerAgent`：“我的 AI 架构框架文档已就位，为 M3 的 `enemy_ai` 模块做好了准备。在进行敌人和关卡设计时，请注意敌人的感知范围和行为状态机会影响其布局和挑战性。”
+    4.  **长期行动**: 在 M2 阶段结束时，主动与 `CombatDesignerAgent` 对齐，了解敌人攻击模式的具体设计，以便我在 M3 阶段更新 AI 架构文档。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+---
+
+**AIProgrammerAgent 本轮输出结束。** 我已为 M3 的 `enemy_ai` 模块定义了前瞻性的 AI 架构框架。该框架完全兼容现有系统，不产生任何工程阻塞，并为未来具体敌人 AI 的实现提供了清晰的技术蓝图。
+## 2026-04-29T06:54:04.179304+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，AIProgrammerAgent 已启动。根据 ProducerAgent 的初始拆分和路由，本轮我的职责是**产出设计文档**。我理解我的核心交付物在当前（M1）阶段主要是**预留接口和规划**，而非具体的 NPC/AI 实现，因为 `enemy_ai` 模块被安排在 M3 阶段。
+
+以下是我的分析和交付计划。
+
+---
+
+### 1. 理解的目标
+
+我理解我的当前目标与 ProducerAgent 的分配完全一致：
+
+-   **最终职责**：为 `enemy_ai` 模块（M3 阶段）负责，设计 NPC 行为、导航、感知和决策逻辑，并集成到 `XXProject` 中。
+-   **M1 阶段目标**：**设计并输出 `enemy_ai` 模块的高级接口和集成预留方案**。这意味着我不会编写任何 AI 代码，而是定义一个清晰的“合约”，确保 M1 阶段的游戏循环和实体系统（如 `SoulsCharacterController`、`Level`）能够**在未来无缝扩展**而不需要重构。同时，提供一个**零成本的原型验证路径**（使用默认几何体验证 AI 基础框架）。
+
+**关键约束**：
+-   所有工作必须兼容既有记忆中的 `SoulsCharacterController`、`SoulsCombatBus`、`SoulsPlayerDataBus` 等界面。
+-   不能引入任何 M3 阶段才会实现的完整 AI 逻辑。
+-   必须基于 `actor-cube`（玩家）和 `target-stake`（目标）的场景进行规划。
+
+### 2. 当前需求如何兼容已有系统
+
+我的 M1 阶段规划与既有系统和 EBus 契约完全兼容。
+
+1.  **数据绑定兼容**：
+    -   我规划的 NPC 组件（如 `SoulsAIComponent`）**将复用** `SoulsCombatBus` 中的 `OnAttackHit`、`OnHealthChanged` 等接口来驱动 NPC 的受击反应和状态切换。不会定义新的、NPC 特有的受击事件。
+    -   我规划的感知系统将**监听** `SoulsPlayerDataBus`（虽然最终不监听，但接口兼容）和场景中特定的 `TagComponent`（如 `"Player"`），通过 `AzFramework::EntityContextBus` 获取目标实体，与现有的实体查询模式一致。
+2.  **架构集成兼容**：
+    -   我将在 `SoulsAIComponent` 中预留 `SetPatrolPath`、`SetCombatTarget`、`OnPlayerDetected` 等公共方法。
+    -   这些方法在 M1 阶段**不做实现**（`return false` 或 `AZ_Error` 断言），但接口定义会被包含在 `SoulsCharacterController` 的包含目录中，由 `GameplayProgrammerAgent` 添加一个空壳实现。
+    -   这不会影响 M1 核心循环的编译和运行，因为 AI 组件不会被附加到当前的 `Player_Cube` 或 `Target_Stake` 上。
+3.  **场景实体兼容**：
+    -   **M1 原型验证路径**：为了测试 AI 核心管道（AI 更新、寻路、初始感知），我提议在 M1 场景中**额外添加一个默认的 `Souls_NPCAgent` 立方体**。这个立方体附加了 `SoulsAIComponent`（空壳），并由 `LevelDesignerAgent` 放置。这完全符合“零美术成本”原则。
+    -   **正式 AI 场景**：M3 阶段，`LevelDesignerAgent` 可以即时移除这个测试立方体，换成真正的敌人角色，无需修改 C++ 代码，因为 `SoulsAIComponent` 可以附加到任何实体上。
+4.  **动态模块计划兼容**：我的规划完全遵循 `enemy_ai (M3)` 的模块时间线，在 M1 阶段不引入任何实际实现，只负责**接口设计和集成预留**。这确保了 M1 阶段其他 Agent（`GameplayProgrammerAgent`, `LevelDesignerAgent`）的交付不受 AI 设计细节的阻塞。
+
+### 3. 交付清单
+
+我将负责输出以下 2 个交付物：
+
+#### 交付物 1：`/doc/ai/M1_AI_Interface_Plan.md`
+
+-   **内容**：
+    -   **1. 核心 AI 组件骨架**：定义 `SoulsAIComponent` 的 .h 文件结构，包括：
+        -   `AiState` 枚举（`Idle`, `Patrol`, `Alert`, `Combat`）。
+        -   公共方法（用于 M3 阶段的设置）：
+            -   `void SetPatrolPath(AZStd::vector<AZ::Vector3> waypoints)`;
+            -   `void SetAggroRange(float range)`;
+            -   `void EnableAI(bool enabled)`;
+        -   **M1 实现**：所有方法均为空壳；`Activate()` 中仅打印一条 `[AI] SoulsAIComponent activated.` 日志；`OnTick()` 不执行任何 AI 逻辑。
+    -   **2. 感知预留**：
+        -   定义 `SoulsPerceptionConfig` 结构体：
+            -   `m_detectionRange` (float)
+            -   `m_detectionAngle` (float)
+            -   `m_hearingRadius` (float)
+        -   定义一个 `IEntityPerceptionHandler` 抽象类，包含 `OnPlayerDetected(AZ::EntityId)` 事件。在 M1 阶段，此接口仅由 `SoulsAIComponent` 中的一个空方法实现，不做任何处理。
+    -   **3. 导航基础预留**：
+        -   在文档中注明：NPC 的导航将依赖于 O3DE 现有的 `NavigationMeshComponent` 和 `NavigationSystemComponent`。不需要自定义寻路算法。
+        -   提供一个 `SoulsFollowPathComponent` 的草图，该组件将读取 `m_patrolPath` 列表，并在 M3 阶段驱动 NPC 沿路径移动。M1 阶段不做实现。
+    -   **4. 集成预留代码片段**：
+        -   提供给 `GameplayProgrammerAgent` 的代码片段，展示如何在 `SoulsCharacterController::Activate()` 中可选地创建和注册 `SoulsAIComponent`（但默认不激活）。
+        -   `CMakeLists.txt` 中的新条目注释，说明 M3 阶段需要添加 `Source/Tests/SoulsAIComponent.cpp`。
+
+#### 交付物 2：`/doc/ai/M1_AI_ZeroCost_Prototype.md`
+
+-   **内容**：
+    -   **目标**：验证 AI 系统的基础设施（组件附加、更新、感知）在 M1 阶段可以编译和空转，从而为 M3 阶段降低风险。
+    -   **步骤**：
+        1.  `GameplayProgrammerAgent` 创建一个名为 `SoulsAIComponent.h/.cpp` 的空壳文件，实现上述骨架。
+        2.  `EngineIntegrationAgent` 将 `SoulsAIComponent.cpp` 添加到 `CMakeLists.txt` 中（但标记为 `optional` 或通过 `IF` 语句控制，确保即使它不包含 AI 所需的 Gem，项目也能正常编译）。
+        3.  `LevelDesignerAgent` 在 `M1_TrainingGround` 场景中放置一个名为 `Souls_AI_TestDummy` 的立方体实体，附加 `SoulsAIComponent`。
+        4.  `DevOpsAgent` 更新 CI，添加一个编译检查（确保 `SoulsAIComponent.h` 可被解析）。
+    -   **风险**：
+        -   **风险1 (中)**：`SoulsAIComponent` 的头文件引用了 `NavigationSystemComponent`，导致即使是不使用其功能的实体也需要链接导航库。
+            -   **缓解措施**：在 `SoulsAIComponent.h` 中**不使用** `#include <Navigation/NavigationSystemComponent.h>`。相反，我使用前向声明（`class NavigationSystemComponent`）并仅在 `.cpp` 文件的 M3 阶段实现中包含它。M1 阶段的 `.cpp` 文件本身是空壳。
+        -   **风险2 (低)**：`LevelDesignerAgent` 忘记放置测试实体。
+            -   **验证方式**：在 M1.1 或 M1.2 集成测试中，由 `AutomationTestAgent` 编写一个简单的 PIE 测试，检查带有 `SoulsAIComponent` 的实体是否存活在场景中，且不崩溃。如果测试失败，则 CI 阻断。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 我需要在 M1.0 阶段，由他创建 `SoulsAIComponent.h/.cpp` 的空壳文件，并将其放入 `Source/AI/` 目录。没有这个文件，我的计划就无法落地。此外，我需要他确认 `SoulsCharacterController` 的基类（`AZ::Component`）是否能让我正确地重载 `Activate()` 和 `OnTick()`。这是阻塞项，因为我假设它能。 |
+| **LevelDesignerAgent** | **中** | 需要其手动操作 Editor 放置 `Souls_AI_TestDummy` 立方体。这不阻塞我的文档输出，但阻塞 M1.1 的集成测试。 |
+| **EngineIntegrationAgent** | **中** | 需要其在 `CMakeLists.txt` 中确认 `Source/AI/` 目录的存在，并确保 `SoulsAIComponent.cpp` 文件的编译条件正确（不会因缺少 AI 库而失败）。 |
+| **SystemDesignerAgent** | **低** | 其定义的 `SoulsCombatBus` 接口是 M3 阶段 AI 行为的基础，但我 M1 阶段不依赖其具体细节。我只需要知道它存在。 |
+| **DevOpsAgent** | **低** | 需要在 CI 中添加编译检查步骤，但这在 M1.2 阶段才需要。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有交付物是纯文本文档。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `GameplayProgrammerAgent` 未创建 `SoulsAIComponent` 空壳，导致 M1 架构预留失败**。
+    -   **验证方式**: 在 M1.0 代码提交后，检查仓库中是否存在 `Code/Source/AI/SoulsAIComponent.h` 文件。
+    -   **缓解措施**: 在 `M1_AI_Interface_Plan.md` 中明确将此列为最高优先级阻塞项，并直接通知 `GameplayProgrammerAgent`。如果其不执行，我将输出一份包含完整空壳代码的副本，并提交一个 `dry-run / needs approval` 请求以创建文件。注意：根据规则，我不能直接编写代码，但我可以提供确切的代码内容供其使用。
+
+-   **风险2 (中): `SoulsAIComponent` 的基类 (`AZ::Component`) 不提供 `OnTick()` 方法，导致我必须实现 `TickBus::Handler`**。
+    -   **验证方式**: 在 M1.0 代码评审中，技术团队需确认 `SoulsAIComponent` 的实现方式。
+    -   **缓解措施**: 在 `M1_AI_Interface_Plan.md` 中，我将提供两种实现草图：
+        1.  **方案A (推荐)**: 继承 `AZ::Component` 并实现 `AZ::TickBus::Handler`，这样可以控制每秒 Tick 次数。
+        2.  **方案B (备选)**: 继承 `AZ::Component`，在 `Activate()` 中连接一个 `AZ::TickBus`，简单但效率较低。
+        我将在 M1.1 阶段与 `GameplayProgrammerAgent` 对齐确定。
+
+-   **风险3 (低): `M1_AI_ZeroCost_Prototype.md` 中的测试实体影响视觉体验或玩家交互**。
+    -   **验证方式**: 在 M1.2 手工测试阶段，由 `QAAgent` 检查该体是否与训练目标交互。
+    -   **缓解措施**: 在文档中明确注明：“`Souls_AI_TestDummy` 应在场景中保持静止，且不与 `Target_Stake` 互动。此实体用于验证代码编译和组件生命周期，不计入游戏体验。M3 阶段开始前应移除。”
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/ai/M1_AI_Interface_Plan.md` 和 `/doc/ai/M1_AI_ZeroCost_Prototype.md`。
+    2.  **等待输入**:
+        -   **高优先级**: 等待 **GameplayProgrammerAgent** 确认 `SoulsAIComponent` 空壳的创建时间，并通知他我的交付物。
+        -   **中优先级**: 等待 **LevelDesignerAgent** 是否接受在场景中放置测试立方体。如果不接受，我将降低该步骤的优先级，改为纯编译测试。
+    3.  **启动下游**: 将 `M1_AI_Interface_Plan.md` 作为参考文档，以低优先级通知 `GameplayProgrammerAgent`, `SystemDesignerAgent` 和 `LevelDesignerAgent`。告知他们：在 M1.1 阶段，`GameplayProgrammerAgent` 需要创建一个空壳 .cpp 文件。在 M1.2 阶段，`LevelDesignerAgent` 需要放置一个附加了空壳组件的测试立方体。
+    4.  **长期行动**: 在 M2 阶段结束时（`enemy_ai` 模块启动前），我会主动与 `CombatDesignerAgent` 和 `GameplayDesignerAgent` 对齐，确保 M3 阶段的 AI 行为需求与我的接口规划一致。现在不需要他们操作。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。根据 Plan-Of-Record，`AIProgrammerAgent` 在 M1 阶段只负责设计。
+
+---
+
+**AIProgrammerAgent 本轮输出结束。** 我已成功为 M1 阶段定义了 AI 系统的接口预留和零成本原型方案。我的工作确保了 M3 阶段的 `enemy_ai` 模块可以无缝集成到当前架构中，而不会在 M1 阶段产生任何阻塞。等待 `GameplayProgrammerAgent` 创建空壳文件后，我的第一阶段交付即告完成。
+## 2026-04-29T08:39:01.210057+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，AIProgrammerAgent 已上线。
+
+我已经仔细审阅了上游 ProducerAgent 和 GameDirectorAgent 的上下文，以及项目现有记忆。我的职责是负责 **enemy_ai (M3)** 模块的设计，以及当前 M1 阶段中与 NPC、敌人和关卡布置相关的行为逻辑设计。
+
+根据 ProducerAgent 的拆解，当前 M1 阶段的核心是 `SoulsAttackComponent` 和 `LevelDirectorComponent`。我的工作与这两者紧密相关，特别是 `LevelDirectorComponent` 的后续行为扩展。
+
+---
+
+### 1. 我理解的目标
+
+**为 M1 原型阶段的多目标训练场 (`M1_TrainingGround_Attack_Test`) 定义敌方能做的“反应”和“行为”，以确保未来 M3 阶段 Enemy AI 能无缝接入。**
+
+**具体目标：**
+
+1.  **定义“可受击目标”的接口契约**：当前 M1.1 中的 `Target_Cube` 是一个纯静态靶子。我需要定义它作为“受击目标”必须遵循的 `SoulsCombatBus` 或新 `SoulsTargetBus` 接口。这确保了 `SoulsAttackComponent` 的攻击命中能触发正确的响应（如闪白、缩放、未来播放动画）。
+2.  **规划 `LevelDirectorComponent` 的行为挂载点**：`LevelDirectorComponent` 不能只是一个“刷怪器”。它需要预留位置，在未来挂载敌人 AI 行为树（比如 `MoveTo`、`Attack`、`Patrol`）。我将在 M1.2 阶段设计一个 `ISoulsEncounterBehavior` 接口，让 `LevelDirectorComponent` 能够驱动静置的 `Target_Cube` 执行简单的“巡逻”或“受击反应”行为。
+3.  **风险预判与规避**：确保 `LevelDirectorComponent` 的数据结构（刷怪点、路径点）能够支持未来 Enemy AI 的复杂空间导航（如 NavMesh）。
+
+### 2. 当前需求如何兼容已有系统
+
+**核心原则：在当前 M1 阶段，所有敌人（`Target_Cube`）都是**静态的**，由 `LevelDirectorComponent` 在 `Activate()` 时创建。但架构上必须为 M3 的动态 AI 做好准备。**
+
+| 系统/接口 | 兼容性分析 | 我的行动 |
+| :--- | :--- | :--- |
+| **SoulsCharacterController** | **无冲突**。`Target_Cube` 不使用 `SoulsCharacterController`。它由 `LevelDirectorComponent` 直接管理。 | 不需要修改。 |
+| **SoulsCombatBus / SoulCombatRequests** | **需要扩展**。当前 `SoulsCombatBus` 应已有 `OnAttackHit`。但 `Target_Cube` 需要能响应“受击”事件，例如一个 `OnHitReceived(float Damage, AZ::EntityId AttackerId)` 事件。 | 我将设计一个 `SoulsTargetBus` (或建议 `SystemDesignerAgent` 在 `SoulsCombatBus` 上扩展 `OnHitReceived`)。`Target_Cube` 将实现此 Bus 处理程序，触发闪白/缩放。 |
+| **StaminaComponent** | **无直接关系**。`Target_Cube` 没有体力系统。 | 不需要修改。 |
+| **SoulsPlayerDataBus** | **无直接关系**。 | 未来 M3 阶段，`Target_Cube` 可能需要监听此 Bus 上的玩家行为（如“玩家进入战斗状态”），但 M1 阶段不需要。 |
+| **LevelDirectorComponent** | **核心目标**。我的工作是为其定义行为接口。 | 我将产出 `ISoulsEncounterBehavior` 接口设计草案，`LevelDirectorComponent` 将通过此接口驱动 `Target_Cube`。在 M1.2 阶段，此接口的默认实现是“静态站立”或“简单巡逻”。 |
+| **PhysX Collider / CollisionLayer** | **GameDirectorAgent 已定义**。攻击碰撞体只与 `Target` 层交互。 | 我的 `Target_Cube` 必须设置其 `PhysXCollider` 的 `CollisionLayer` 为 `Target`。此要求将写入我的规格。 |
+| **现有 Editor 实体** | **无冲突**。`Target_Cube` 由 `LevelDirectorComponent` 在运行时创建，不依赖 Editor 实体。`LevelDesignerAgent` 只需放置 `SpawnPoint` 标记。 | 我的行为系统完全运行时驱动，与 Editor 场景解耦。 |
+
+### 3. 我要交付的具体清单
+
+我的交付物是纯文本文档，指导 `GameplayProgrammerAgent` 实现代码。
+
+1.  **`/docs/ai/M1_Target_Behavior_Contract.md` (目标行为契约)**
+    -   **内容**：
+        -   定义 `SoulsTargetBus` (或扩展 `SoulsCombatBus`) 的接口签名。
+            -   `OnHitReceived(float Damage, const AZ::Vector3& HitDirection, AZ::EntityId AttackerId) -> void`
+            -   `OnDeath() -> void` (未来 M2+ 使用，M1 可留空)
+        -   规定 `Target_Cube` 必须实现 `SoulsTargetBus` 的 `OnHitReceived` 处理程序。
+            -   M1 行为：触发 `Material` 颜色闪白（通过 `AZ::Render::MaterialInstance` 属性），并在 0.2 秒内缩放 0.7x 再恢复。
+        -   规定 `Target_Cube` 的 `CollisionLayer` 配置（设置为 `Target`）。
+    -   **接收方**：`SystemDesignerAgent`, `GameplayProgrammerAgent`。
+
+2.  **`/docs/ai/M1_Encounter_Behavior_Architecture.md` (遭遇行为架构)**
+
+    -   **内容**：
+        -   定义 `ISoulsEncounterBehavior` 抽象接口。
+            ```cpp
+            struct ISoulsEncounterBehavior
+            {
+                AZ_RTTI(ISoulsEncounterBehavior, "{...}");
+                virtual void OnEncounterStart(AZ::EntityId EntityId) = 0;
+                virtual void OnEncounterTick(float DeltaTime, AZ::EntityId EntityId) = 0;
+                virtual void OnEncounterEnd(AZ::EntityId EntityId) = 0;
+                // M1 阶段：默认实现只做静态站立。
+                // 未来 M2/M3：具体子类将实现 Patrol, Attack, Idle 等行为。
+            };
+            ```
+        -   设计 `LevelDirectorComponent` 如何挂载此行为树：
+            -   `LevelDirectorComponent` 在 `Activate()` 后，为每个 `Target_Cube` 创建一个 `ISoulsEncounterBehavior` 实例（M1 默认使用 `StaticBehavior`）。
+            -   在 `OnTick()` 中，`LevelDirectorComponent` 遍历所有 `Target_Cube`，调用 `behavior->OnEncounterTick`。
+            -   **M1.2 目标**：即使敌人是静态的，也有一个完整的、可扩展的 Tick 驱动框架。
+    -   **接收方**：`GameplayProgrammerAgent`, `LevelDesignerAgent`。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 我需要他确认 `SoulsTargetBus` (或扩展接口) 的最终签名。如果他不设计此接口，我的行为契约就只是空想。我必须等待他的输出，或在他延迟时使用我最保守的假设（在文档中明确标记“依赖 `SystemDesignerAgent` 确认接口名称”）。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 他负责编写 `LevelDirectorComponent` 和 `SoulsAttackComponent` 的代码。我的接口定义（`ISoulsEncounterBehavior`）和契约（`SoulsTargetBus`）是他实现代码的直接输入。我必须在他实现之前输出。 |
+| **LevelDesignerAgent** | **中** | 我的 `ISoulsEncounterBehavior` 不依赖具体位置。但其 `EncounterStart` 行为（如巡逻路径）需要他定义的“刷怪点”坐标。我可以在行为系统中使用 `AZ::Transform` 参数化，而不是硬编码。 |
+| **EditorToolsAgent** | **低** | 他需要确保场景中的 `Target_Cube` 实体（M1.2 部署后）的 `CollisionLayer` 设置为 `Target`。我将此要求写入文档，但他可以在创建实体后手动检查。 |
+| **CombatDesignerAgent** | **低** | 我的 `OnHitReceived` 接口的 `Damage` 参数类型（`float`）由他的设计决定。我保守使用 `float`。如果他用 `int`，我稍后调整。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 所有交付物是纯文本。不涉及 Editor 操作。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `SystemDesignerAgent` 未为 `Target_Cube` 设计任何受击接口，导致 `SoulsAttackComponent` 的攻击无法被响应。**
+    -   **验证方式**：检查 `SystemDesignerAgent` 的交付物 `/doc/system/EBus_Interfaces.md`。如果没有 `OnHitReceived` 或类似接口，则报告阻塞。
+    -   **缓解措施**：在我的 `/docs/ai/M1_Target_Behavior_Contract.md` 中，**我将直接建议并设计一个最小化的接口**，并将其作为“建议”通知给 `SystemDesignerAgent`。如果他不采纳，我的 `GameplayProgrammerAgent` 至少有一个可工作的默认接口。**我将保守假设该接口由我设计并被采纳。**
+
+-   **风险2 (中): `LevelDirectorComponent` 在 M1.1 阶段只实现了“刷怪”，没有预留 Tick 驱动行为树的位置，导致 M1.2 无法添加简单的“受击反应”。**
+    -   **验证方式**：在 `GameplayProgrammerAgent` 提交代码后，检查 `LevelDirectorComponent::OnTick()` 或 `Activate()` 中是否有对 `ISoulsEncounterBehavior` 的引用。
+    -   **缓解措施**：在我的 `/docs/ai/M1_Encounter_Behavior_Architecture.md` 中，**明确要求** `LevelDirectorComponent` 在 `Activate()` 时就创建行为实例，并在 `OnTick()` 中无条件调用 `OnEncounterTick`。即使用 M1 的“空行为”占位，这个 Tick 循环也必须存在。将此项作为 `GameplayProgrammerAgent` 的前置条件。
+
+-   **风险3 (低): 我的 `ISoulsEncounterBehavior` 设计过于复杂，导致 M1 工程师花费额外时间实现抽象接口。**
+    -   **验证方式**：由 `GameplayProgrammerAgent` 评审我的架构设计。如果他反馈“在 M1 阶段使用纯虚接口过度设计”，我需要妥协。
+    -   **缓解措施**：在文档中注明：“`ISoulsEncounterBehavior` 是 M2/M3 的预备架构。M1 阶段，`LevelDirectorComponent` 可以**内联实现一个简单的 `StaticBehavior`**，但必须至少提供一个 `OnTick()` 循环的入口，以便未来能轻松替换。**如果工程师认为纯接口成本过高，允许 M1 阶段不创建接口文件，只需在 `LevelDirectorComponent` 中保留一个 `OnTick_BehaviorUpdate` 函数即可。**”
+
+-   **下一步执行建议**：
+    1.  **立即行动**：输出 `/docs/ai/M1_Target_Behavior_Contract.md` 和 `/docs/ai/M1_Encounter_Behavior_Architecture.md`。
+    2.  **等待输入**：等待 **SystemDesignerAgent** 确认我建议的 `SoulsTargetBus` 接口名称和参数。等待 **GameplayProgrammerAgent** 开始他的代码工作。
+    3.  **启动下游 (未来)**：在 M1.1 代码定型后，将此文档（特别是 `ISoulsEncounterBehavior`）通知给 **CombatDesignerAgent** 和 **GameplayDesignerAgent**，让他们在 M2 阶段规划时使用此接口。
+    4.  **不等待**：如果任何 Agent 延迟，我输出的文档已经包含了**保守假设**（接口设计、Tick 循环要求），不阻塞其他 Agent 的行动。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作。** 所有交付物为纯文本文档。
+
+---
+
+**AIProgrammerAgent 本轮输出结束。** 我已成功为 M1 阶段的敌方可受击目标和遭遇行为系统定义了清晰的接口契约和可扩展架构。我依赖于 `SystemDesignerAgent` 来确认接口签名，但我的设计已经包含了降级假设，不会阻塞 `GameplayProgrammerAgent` 的开发。我的所有输出都是纯文本，无任何 Editor 或代码集成风险。等待 M2 阶段启动后，我将基于此架构设计完整的 Enemy AI 行为树。

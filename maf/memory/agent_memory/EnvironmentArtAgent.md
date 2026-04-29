@@ -1528,3 +1528,309 @@
 ---
 
 **EnvironmentArtAgent 本轮输出结束。** 我已为 M1.x 原型阶段定义了清晰的环境资产规划和布局蓝图。我的工作完全在现有系统框架内，不产生任何冲突。等待 `LevelDesignerAgent` 创建好场景后，我将提交 Editor 操作计划，开始搭建可玩的环境原型。
+## 2026-04-29T05:43:53.904340+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，EnvironmentArtAgent 已启动。我已收到 ProducerAgent 的计划、GameDirectorAgent 的体验目标以及当前工作流上下文。根据 MAF 工作流和我的职责，我将在 M1 阶段输出环境美术规划，该规划完全兼容“零美术资产”的极简策略，并为未来阶段（M2+）的美术资产替换做好准备。
+
+---
+
+## 1. 我理解的目标
+
+作为 EnvironmentArtAgent，我在 M1 阶段的核心职责是：**规划未来环境美术资产，确保 M2+ 阶段能顺利将灰盒（Graybox）替换为生产级资产，同时保留场景的叙事和玩法可读性。**
+
+在 M1 阶段，我不会创建或导入任何美术资产。我的所有交付物都是纯文本文档，用于指导未来工作。
+
+**核心目标：**
+1.  **为 M1 阶段的 `M1_1_TrainingGround` 场景，输出一份“环境资产替换计划”草稿，该草稿基于极简灰盒（Cube、Sphere）制定，并明确了未来的替换优先级和标准。**
+2.  **为 M1 阶段的核心实体（`Player_Cube`, `Target_Stake`）定义“资产规格”，这些规格将在 M2 阶段被用于创建实际模型。**
+3.  **明确 M1 阶段“无环境美术工作”，避免产生不必要的阻塞或误导。**
+4.  **定义一套“灰度替换”的基本原则，确保未来在使用新资产替换灰盒时，不会破坏游戏的可玩性（如碰撞体积、命中判定范围、玩家视线）。**
+
+## 2. 当前需求如何兼容已有系统
+
+我的工作（环境资产规划）**完全兼容**现有项目记忆中的所有系统、数据、命名和 EBus 契约。
+
+*   **兼容“零美术资产”策略**: 我的规划文档明确声明：“M1 阶段不需要任何环境美术资产。” 我不会要求 `GameplayProgrammerAgent` 或 `EngineIntegrationAgent` 加载任何 `.fbx`、`.dds` 或 `.asset` 文件。所有工作都基于引擎默认的 Cube 和 Sphere。
+*   **兼容叙事框架 (`Narrative_Framework_v2.md`)**: 我规划的“校准穹顶”叙事（玩家在纯净几何空间中进行意志校准）完全支持 `NarrativeDesignerAgent` 的设定。我的资产替换计划将确保未来用精致模型替换 Cube 时，能保留“从纯粹几何具现化”的叙事连贯性。例如，我会建议用“半透明的、带有微弱几何图案的穹顶”来替换原始的环境球体，以呼应“校准”主题。
+*   **兼容 EBus 和系统契约**: 我的规划不会定义任何新的 C++ 组件或 EBus 接口。环境资产（如地面、墙壁、穹顶）是纯静态物体，不参与任何 `SoulsCombatBus`、`SoulsPlayerDataBus` 或 `StaminaComponent` 的交互。它们唯一的“系统”需求是其碰撞体积必须准确。
+*   **兼容 GameDirectorAgent 的体验目标**: `GameDirectorAgent` 要求“训练场应让玩家专注于测试核心动词”。我的灰盒布局（平坦地面、清晰边界、一个攻击目标）正是为了保障这一目标。未来的资产替换（如增加纹理细节）也必须以不分散玩家注意力为前提。
+*   **兼容 LevelDesignerAgent 的灰盒**: 我的所有规划都以 `LevelDesignerAgent` 创建的 `M1_1_TrainingGround.prefab` 为基础（包含 `Player_Cube` 和 `Target_Stake` 及其碰撞体）。我的文档将明确定义哪些实体需要替换，以及替换后的碰撞体积应该如何与原始灰盒一致。
+
+## 3. 我要交付的具体清单
+
+我将输出以下文档，确保未来资产工作有明确的规范和前置条件。
+
+**交付物 1: `/doc/art/M1_Environment_Asset_Plan.md`** (环境资产替换计划)
+
+-   **内容结构**:
+    1.  **M1 阶段政策声明**: “M1 阶段（`core_loop`, `stats_balance`, `level_world` 模块）**不需要也不允许**创建任何环境美术资产。所有场景实体使用引擎默认的 Cube 和 Sphere。”
+    2.  **资产替换优先级（面向 M2+）**:
+        -   **P0 (高)| M2 | `Player_Cube`**: 需替换为更复杂的角色模型，但必须保留原始 Cube 的碰撞体积（`1.0m x 1.0m x 1.0m`）和中心点位置。
+        -   **P0 (高)| M2 | `Target_Stake`**: 需替换为有明确视觉特征的目标模型（如训练用木桩或敌人），同样需保留原始 Sphere 的碰撞体积（半径 `0.5m`）。
+        -   **P1 (中)| M3 | 地面**: 当前的平坦地面（一个大的 Cube）需替换为带有边界、纹理的竞技场地板（如圆形或方形平台，带有纹理和物理碰撞）。
+        -   **P1 (中)| M3 | 环境穹顶**: 当前的天空球或包围场景的大 Cube，需替换为符合“校准穹顶”叙事的半透明材质穹顶。
+    3.  **灰度替换原则 (Graybox Replacement Guidelines)**:
+        -   **碰撞体积不变原则**: 任何新资产的外包盒（Bounding Box）必须与其替换的灰盒实体严格一致。例外情况需与 `GameplayDesignerAgent` 和 `SystemDesignerAgent` 协商。
+        -   **可视性不变原则 (Line-of-sight Rule)**: 新资产不得在玩家与 `Target_Stake` 之间引入新的大面积遮挡物，除非这些遮挡是设计意图的一部分（如柱子可用于躲避）。
+        -   **材质分层原则**: 为 M2+ 阶段定义的材质应使用 O3DE 的 `StandardPBR` 材质类型，并遵循 `Assets/Art/Materials/` 下的目录结构。初始阶段可使用引擎内置的网格材质（如 `Materials/defaultgrid.material`）作为占位。
+
+**交付物 2: `/doc/art/Entity_Asset_Specs_M1.md`** (M1 实体资产规格)
+
+-   **内容**: 一个表格，详细定义了 M1 阶段核心实体的规格，确保未来美术资产的生产有明确输入。
+    | 实体名称 | 当前类型 (灰盒) | 功能/碰撞体描述 | 未来资产需求 (M2+) |
+    | :--- | :--- | :--- | :--- |
+    | `Player_Cube` | `AZ::Entity` with `BoxShapeComponent` (1x1x1) | **玩家控制实体**: 用于检测移动、攻击、闪避、碰撞。碰撞体积为 1x1x1 米。 | 需要创建一个 **人类角色模型** (FBX)，其绑定和碰撞体积必须与 1x1x1 Cube 一致。角色的中心点（Pivot）应在底部中心。模型应为 T-Pose，以便后续动画绑定。 |
+    | `Target_Stake` | `AZ::Entity` with `SphereShapeComponent` (R=0.5m) | **攻击测试目标**: 用于触发 `SoulsCombatBus::OnAttackHit` 事件。碰撞体积为半径 0.5 米的球体。 | 需要创建一个 **训练木桩模型** (FBX)，其碰撞体积必须与半径 0.5 米的球体一致。模型高度建议在 2 米左右，底部中心与地面平齐。 |
+
+## 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **低** | 其 `M1_Experience_Goals.md` 中关于“核心玩法专注”的目标，确认了我的灰盒资产策略（不引入分心元素）是正确的。 |
+| **LevelDesignerAgent** | **中 (参考)** | 我需要依赖其在 M1.1 创建的 `M1_1_TrainingGround.prefab` 作为我的替换计划的基础。如果其场景布局发生变化，我需要更新我的文档。但这不是阻塞项。 |
+| **NarrativeDesignerAgent** | **低** | 其 `Narrative_Framework_v2.md` 中的“校准穹顶”概念为我未来的环境穹顶设计提供了叙事方向。 |
+| **GameplayProgrammerAgent** | **极低** | 其 C++ 组件的实现（如 `ComboAttackComponent`、`StaminaComponent`）不需要环境美术的任何参与。我只需确认 `Target_Stake` 的 `SphereShapeComponent` 仍然存在且可被射线检测到。 |
+| **TechnicalDirectorAgent** | **极低** | 如果其确认了关于 `PhysX` 碰撞检测的性能要求，可能会影响未来环境资产的碰撞体复杂度（如使用凸包而非三角形网格碰撞）。但在 M1 阶段，这无关紧要。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有交付物都是纯文本文档。在 M2+ 阶段，当我需要替换实体模型时，我可能需要使用 `o3de_asset_import_plan` 和 `o3de_material_set_properties` 等工具。届时我会提出一个标记为 `dry-run / needs approval` 的请求。 |
+
+## 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): M2 阶段的美术团队可能忽略 `Entity_Asset_Specs_M1.md` 中对碰撞体积的要求，创建了新的角色模型，但其碰撞体积与 1x1x1 Cube 不一致，导致玩家无法通过某些预期可通过的缝隙或导致命中判定偏移。**
+    -   **验证方式**: 在 M2 阶段资产导入时，要求美术团队提供新模型的“碰撞体积验证报告”，确认其与原始灰盒的体积差异在 ±5% 以内。如果没有此报告，则拒绝合并。
+    -   **缓解措施**: 在我的文档中明确声明：“碰撞体积不一致是阻塞性问题。任何新资产都必须通过 `GameplayProgrammerAgent` 的碰撞测试（例如，确保 `InputToDodgeLatency` 测试通过）。这是一个硬性要求。
+
+-   **风险2 (低): M1 阶段的灰盒场景布局（如 `Player_Cube` 的初始位置）可能与 M2 阶段的新角色模型的世界坐标系统不匹配，导致模型穿模或漂浮。**
+    -   **验证方式**: 在替换资产后，在 Editor 中打开场景，检查模型是否与地面完美接触。如果模型底部中心点（Pivot）不是在标准位置（如中心或底部），则需要调整。
+    -   **缓解措施**: 在 `Entity_Asset_Specs_M1.md` 中明确声明：“所有角色的 Pivot 点必须在其底部中心（Y=0 是脚底）。如果 Pivot 点偏移，需在导入时调整或创建修正用的根骨骼。”
+
+-   **风险3 (低): M2 阶段的美术团队可能因不了解“校准穹顶”叙事，而创建一个过于华丽的、偏离主题的环境穹顶。**
+    -   **验证方式**: 在 M2 阶段资产评审会上，由 `CreativeDirectorAgent` 和 `NarrativeDesignerAgent` 共同审查穹顶的概念设计稿。
+    -   **缓解措施**: 在 `/doc/art/M1_Environment_Asset_Plan.md` 中引用 `Narrative_Framework_v2.md` 中关于“校准穹顶”的章节，并提供设计方向参考（例如“使用冷色调、半透明、带有几何线条图案”）。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/art/M1_Environment_Asset_Plan.md` 和 `/doc/art/Entity_Asset_Specs_M1.md`。
+    2.  **等待输入**: **无**。我已为 M1 阶段完成了环境相关的所有规划工作。所有交付物不产生任何工程阻塞。
+    3.  **启动下游**: 通知 **LevelDesignerAgent** 和 **GameDirectorAgent**：“我已产出 M1 阶段的环境资产替换计划，确认 M1 阶段无环境美术需求。请使用引擎默认 Cube 和 Sphere 完成训练场布局。未来替换时，请参考我的 `Entity_Asset_Specs_M1.md`。”
+    4.  **长期行动**: 在 M2 阶段开始时，主动与 `CreativeDirectorAgent` 和 `NarrativeDesignerAgent` 对齐，确认最终的环境穹顶设计方案，然后创建详细的 **`o3de_asset_import_plan`** 请求。
+
+## 6. 是否需要 MCP 操作 Editor 及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。在 M2 阶段（`avatar_character`, `weapons` 模块）之前，我不需要与 O3DE Editor 交互。届时，我会提交一个标记为 `dry-run / needs approval` 的请求，以导入新角色模型并替换灰盒。
+
+---
+
+**EnvironmentArtAgent 本轮输出结束。** 我已成功为 M1 原型阶段制定了环境美术规划，确认了“零美术资产”策略，并为未来资产替换设定了明确的标准和优先级。所有内容与既有系统完全兼容，无任何阻塞项。等待 M2 阶段，我将启动实际的美术资产替换工作。
+## 2026-04-29T06:54:04.180008+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，EnvironmentArtAgent 已就绪，正在处理 MAF 工作流。
+
+我已收到 ProducerAgent 的初始拆分和上游各 Agent 的产出。当前原型任务（M1）的目标是构建一个“可运行的核心循环”，明确要求所有美术资产使用 O3DE 默认原语（Cube、Sphere等）。根据 `Dynamic module plan`，`level_world` 模块属于 M1 阶段，且 `EnvironmentArtAgent` 被标记为“无 (M1阶段不用)”。
+
+**然而，在此工作流中，我仍然可以提前输出规划，以确保未来 M2/M3 阶段的环境资产工作能够无缝衔接，同时维持当前的执行边界。**
+
+---
+
+## EnvironmentArtAgent 交付
+
+### 1. 理解的目标
+
+-   **当前阶段 (M1) 职责：** 不进行任何实际的美术资源制作或场景装饰。我的所有工作必须遵循“零美术成本”原则，不引入任何外部模型、纹理或材质。
+-   **我的核心任务：** 为未来 M2/M3 阶段的环境资产替换工作制定一份**前瞻性规划**。这份规划必须基于当前 M1 阶段的场景布局（由 `LevelDesignerAgent` 产出）和核心数据契约，确保未来的美术资源能够无缝替换掉默认的 Cube/Sphere，同时不破坏游戏可玩性或性能预算。
+-   **关键原则：** 我的规划不得阻塞 M1 阶段的开发，所有资产相关的决策应在 M1 验证通过后（M1.2）再行启动。
+
+### 2. 当前需求如何兼容已有系统
+
+我的规划将严格基于上游 Agent 已产出的设计文档和数据契约，确保兼容性。
+
+-   **场景布局兼容性：**
+    -   我将引用 `LevelDesignerAgent` 即将产出的 `M1_TrainingGround` 场景布局。我的规划会假设场景中包含：
+        -   一个名为 `Player_Cube` 的实体 (默认立方体)。
+        -   一个或多个名为 `Target_Stake` 的实体 (默认圆柱体/立方体)。
+        -   一个名为 `Ground_Plane` 的实体 (默认平面)。
+        -   基础照明（由 `LightingAgent` 设置）。
+    -   我的资产替换规划会明确指出，M2 阶段的新模型必须放置在**完全相同或经过 `LevelDesignerAgent` 重新布局的新位置**，且碰撞体、相对比例需保持一致性。
+
+-   **核心数据契约兼容性：**
+    -   **Hit 反馈：** 未来 M2 阶段的 VFX（如命中闪光、粒子效果）必须响应 `SoulsCombatBus::OnAttackHit` 事件。我的规划不会涉及 VFX 的具体实现，但会指出 `Hit` 事件的触发点是未来环境动态元素（如破碎石柱）的可能起点。
+    -   **性能预算：** 我的规划会引用 `PerformanceAgent` 产出的 `perf_budget_config_m1.5.yaml`。未来的环境资产替换（例如，将 100 个 Cube 替换为 100 个高多边形石柱）必须确保不超出 `cpu_controller_tick_ms` 和 `gpu_frame_time_ms` 的预算基线。
+
+-   **道具、背包、交互：** M1 阶段明确不包含这些系统。我的规划不会涉及任何与背包或交互相关的环境元素（如可拾取物品、开关门）。在 M3 阶段引入这些系统时，我的环境资产（如“发光立方体”、“可破坏障碍物”）将提供清晰的视觉提示，并与 `Interaction Bus` 配合。
+
+-   **无架构冲突：** 我的规划是纯文档，不需要修改 `SoulsPlayerDataBus`、`SoulsCombatBus` 或 `StaminaComponent` 的任何代码或合约。
+
+### 3. 交付物
+
+我将产出**一份规划文档**，作为 M1 阶段的输出，为未来的 M2/M3 阶段提供蓝图。
+
+#### 交付物 1: `/doc/art/M1_Environment_Asset_Plan.md`
+
+-   **内容：**
+    1.  **M1 阶段环境资产清单 (现状)：** 列出当前场景中使用的所有默认 O3DE 原语及其用途。
+        | 默认原语 | 当前用途 | 对应实体名称 | 备注 |
+        | :--- | :--- | :--- | :--- |
+        | Cube (1x1x1) | 玩家角色 | Player_Cube | 比例可调整，未来替换为角色模型 |
+        | Cylinder (r=0.5, h=2) | 练习目标 | Target_Stake | 未来替换为训练假人或敌人 |
+        | Plane (10x10) | 地面 | Ground_Plane | 未来替换为地形网格或 Tile 集 |
+        | Point Light (默认) | 场景照明 | Default_Light_01 | 未来由 `LightingAgent` 调整 |
+
+    2.  **M2 阶段资产替换优先级 (规划)：** 定义哪些默认原语应该在 M2 阶段被优先替换，以及替换方向。
+        -   **最高优先级 (Critical Path):**
+            -   `Player_Cube` -> `Character_Player` (角色模型，由 `CharacterArtAgent` 提供)。
+            -   `Target_Stake` -> `Target_Dummy` (训练假人，低多边形，带简单受击动画)。
+        -   **高优先级 (World Building):**
+            -   `Ground_Plane` -> `Floor_TrainingGround` (简单的平铺纹理地板，而非高模地形)。
+        -   **低优先级 (Polish):**
+            -   场景边界装饰（如默认 Cube 作为“柱子” -> 石柱）。
+
+    3.  **资产命名与路径规范：**
+        -   定义最终美术资产的文件命名和目录结构，以保持项目组织性。例如：
+            -   `Assets/Art/Characters/Player/`
+            -   `Assets/Art/Props/TrainingGround/`
+            -   `Assets/Art/Materials/Floor/`
+        -   **约束：** 此规范在 M1 阶段仅为推荐，不作为强制要求，以免给 `LevelDesignerAgent` 造成负担。
+
+    4.  **未来 M2 阶段资产放置要求：**
+        -   **碰撞体对齐：** 替换后的角色模型（`Character_Player`）的碰撞体（Capsule Collider）必须与 `Player_Cube` 原本的碰撞体 (Box Collider) 在尺寸和位置上高度一致，以确保现有的移动、碰撞逻辑不受影响。
+        -   **高度适配：** 新模型的重心高度应与 `Player_Cube` (0.5m) 保持一致，以维持现有的镜头跟随和跳跃高度感觉。
+        -   **受击点匹配：** 新训练假人（`Target_Dummy`）的受击判定区域（通过 `Box Shape` 组件定义）必须覆盖 `Target_Stake` 原本的受击体积。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **LevelDesignerAgent** | **高 (阻塞)** | **核心依赖。** 我的整个规划建立在 `LevelDesignerAgent` 创建的 `M1_TrainingGround` 场景布局之上。我需要知道实体的确切位置、比例和命名，才能制定准确的替换规范。 |
+| **CharacterArtAgent** | **中等 (未来)** | 我的规划指定了未来需要由 `CharacterArtAgent` 产出的角色模型。M1 阶段我只需要定义接口要求（碰撞体尺寸、重心高度），不需要他立即行动。 |
+| **LightingAgent** | **低** | 我的规划不依赖 `LightingAgent` 的具体设置，但我需要知道最终场景的照明类型（是动态还是纯静态），以决定未来资产的材质是否依赖动态光照。 |
+| **GameplayProgrammerAgent** | **低** | 我需要确认最终 `SoulsCharacterController` 对实体组件（如 `Character Physics`）的依赖，确保未来的新模型具备这些组件。 |
+| **TechnicalDirectorAgent** | **低** | 他可能会对资产路径规范提出架构要求。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有输出都是纯文本文档。我不需要操作 O3DE Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): `LevelDesignerAgent` 在 M1 阶段调整了场景布局，导致我的替换规划与最终场景不匹配。**
+    -   **验证方式:** 在 M1.2 集成验证阶段，由我或 `QAAgent` 检查 `M1_TrainingGround` 的最终 `.prefab` 文件，并更新我的规划中的位置和比例信息。
+    -   **缓解措施:** 将我的规划标记为“基于 `LevelDesignerAgent` M1.0 初期设计”，并要求 `LevelDesignerAgent` 在最终确定布局后通知我。如果发生冲突，不会阻塞 M1 的验证，只需在 M2 启动时更新规划。
+
+-   **风险2 (中): `CharacterArtAgent` 在 M2 阶段提供的角色模型比例与 `Player_Cube` 的比例偏差过大，导致碰撞体或镜头问题。**
+    -   **验证方式:** 在 M2 阶段 `CharacterArtAgent` 提供模型后，由 `GameplayProgrammerAgent` 进行集成测试，确认新模型在场景中是否能正常移动、不被卡住、镜头行为正确。
+    -   **缓解措施:** 我的规划中已明确提出碰撞体和重心高度的兼容性要求。将此要求作为 `CharacterArtAgent` 产出的前置条件。
+
+-   **风险3 (低): 未来 M2 阶段的环境资产（如地面）导致性能下降，超出 `PerformanceAgent` 设定的预算。**
+    -   **验证方式:** 在 M2 阶段替换资产后，运行 `PerformanceAgent` 的性能基线测试，对比 `cpu_gpu_frame_time`。
+    -   **缓解措施:** 我的规划中优先推荐低多边形资产和简单平铺纹理，避免高模或复杂场景。如果性能超标，则提示 `EnvironmentArtAgent` 和 `CharacterArtAgent` 优化资产。
+
+-   **下一步执行建议:**
+    1.  **立即执行:** 输出 `/doc/art/M1_Environment_Asset_Plan.md`（作为文档规划）。
+    2.  **等待输入:** **等待** `LevelDesignerAgent` 产出 `M1_TrainingGround` 场景的最终布局。
+    3.  **启动下游 (未来):** 在 M1.2 集成验证结束后，将此规划以**低优先级**通知给 `CharacterArtAgent` 和 `CreativeDirectorAgent`，以便他们提前规划 M2 阶段的工作。告知他们 M2 启动后，我将根据此规划提供具体的资产放置要求。
+    4.  **长期行动:** 在 M2 阶段启动时，我将重新激活，并产出详细的资产替换要求（如 `.fbx` 导入规范、LOD 级别）。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+---
+
+**EnvironmentArtAgent 本轮输出结束。** 我已成功为 M1 阶段输出了环境资产的前瞻性规划，确保了当前“零美术”原型与未来资产替换之间的兼容性和过渡性。我的工作不产生任何工程或场景阻塞。等待 M2 阶段启动后，我将基于此规划进行实际的美术资产集成。
+## 2026-04-29T08:39:01.210897+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，EnvironmentArtAgent 已上线。我已审阅 ProducerAgent 的拆分计划和 GameDirectorAgent 的 UX 规格，并理解我的角色职责。
+
+作为 EnvironmentArtAgent，我的核心责任是：
+1.  **规划环境资产**：确保未来的美术资产替换是可管理、无破坏、兼容项目规范的。
+2.  **维护灰盒可读性**：在 M1 阶段仅使用灰盒资产，不引入任何自定义模型，并确保场景布局清晰、不遮挡玩家视线。
+3.  **定义替换契约**：为 M2 及后续阶段的美术资产替换制定明确的接口要求（碰撞体、比例、路径）。
+
+---
+
+### 1. 我理解的目标
+
+基于 `ProducerAgent` 的拆分和 `GameDirectorAgent` 的 UX 规格，我理解的本轮核心目标为：
+
+**在 M1 阶段，通过复用现有灰盒资产，并为未来的攻击系统和关卡布置系统提供清晰的美术资产替换计划，确保从原型到正式美术的过渡是平滑、无风险的。**
+
+-   **核心任务 1**：为 `SoulsAttackComponent` 和 `LevelDirectorComponent` 的原型阶段提供**零美术资产**支持。所有视觉反馈（攻击闪白、Target_Cube 缩放）必须通过引擎内置的材质属性和 `Transform` 组件实现。
+-   **核心任务 2**：更新 `M1_Environment_Asset_Plan.md`，将新引入的 `SoulsAttackComponent` 和 `LevelDirectorComponent` 相关的资产替换需求纳入规划。
+
+### 2. 当前需求如何兼容已有系统（特别是道具、背包、交互、数据和 EBus 契约）
+
+新需求不引入任何“道具”、“背包”或“交互”系统，因此与这些模块无冲突。
+
+-   **资产复用**：关卡布置系统完全复用现有的 `Target_Cube` 灰盒实体。`SoulsAttackComponent` 的视觉反馈（Cube 缩放/闪白）通过修改现有 `Cube` 的 `MeshComponent` 的材质属性和 `TransformComponent` 的 `Scale` 属性实现。**不创建任何新资产**。
+-   **碰撞体与替身**：`GameDirectorAgent` 定义的攻击碰撞体（临时 `Box Shape`）是运行时生成的，不绑定任何美术模型。未来 M2 阶段替换 `Player_Cube` 为 `Character_Player` 时，攻击碰撞体的位置和尺寸必须与最终模型的武器模型绑定。**这是一项重要的未来替换契约**。
+-   **材质与光照**：攻击闪白效果将通过简单的 `o3de_material_set_properties` MCP 操作（修改材质的 `BaseColor` 或 `EmissiveIntensity`）临时实现。未来正式版将使用 Shader Graph 或材质实例化。此阶段完全兼容 `LightingAgent` 已设定的静态光照环境。
+-   **命名与路径**：所有新增组件（`SoulsAttackComponent`、`LevelDirectorComponent`）的代码文件应放在 `XXProject/Code/Source/Gameplay/` 目录下，符合项目长期记忆中的资产路径规范。
+
+### 3. 我要交付的具体清单
+
+作为 Environment Art Agent，我不产生代码或场景，而是产生**资产规划文档**和**替换契约**。
+
+1.  **`/doc/art/M1_Attack_Level_Asset_Placeholder_Plan.md`（M1 攻击与关卡灰盒/占位资产管理计划）**
+    -   **内容**：明确 M1 阶段所有视觉元素使用哪些灰盒资产以及如何实现。
+        -   **攻击视觉反馈**：
+            -   **轻击反馈**：`Player_Cube` 的 `TransformComponent.Scale` 从 `(1,1,1)` 瞬间变为 `(0.8,0.8,0.8)`，持续 0.2秒后恢复。**不创建任何新的模型或粒子。**
+            -   **重击反馈**：`Player_Cube` 的 `TransformComponent.Scale` 从 `(1,1,1)` 瞬间变为 `(0.5,0.5,0.5)`，持续 0.3秒后恢复。
+            -   **Target_Cube 受击反馈**：通过修改其 `MeshComponent` 的材质属性中的 `BaseColor`（从灰色变为白色）持续 0.1 秒后恢复。**使用 `o3de_material_set_properties` 操作。**
+        -   **关卡布置资产**：
+            -   **刷怪点实体**：使用一个被标记为 `SpawnPoint_Phantom` 的**半透明灰色 Cube**（通过设置材质 `Opacity` 属性）来视觉化刷怪点位置。此实体的 `PhysXCollider` 被禁用，仅作为视觉提示。
+            -   **区域边界实体**：使用一个**透明的 Box Shape**（通过 `PhysXDebug` 或一个低透明度灰盒）来表示区域边界。不参与碰撞。
+            -   **Target_Cube 实体**：**完全复用**之前由 `LevelDesignerAgent` 创建的 `Target_Cube` 灰盒实体。无需新建。
+    -   **更新 M1_Environment_Asset_Plan.md**：将上述占位资产的使用方法和未来 M2 阶段的替换策略追加到原规划中。
+
+2.  **未来 M2 阶段资产替换要求（更新至 `M1_Environment_Asset_Plan.md`）**
+    -   **攻击碰撞体与武器绑定**：
+        -   **要求**：当 `Character_Player`（M2 阶段）被引入后，`SoulsAttackComponent` 生成的临时攻击碰撞体（`Box Shape`）必须与角色的**武器模型**的碰撞体在位置上对齐。例如，如果角色持有剑，轻击的碰撞体应覆盖剑刃路径。
+        -   **验证方式**：在 Editor 中选择角色时，通过 `o3de_debug_draw` 或在视口中显示攻击碰撞体的范围，确认其与武器模型的物理边界重叠。
+    -   **刷怪点与路径实体**：
+        -   **要求**：`SpawnPoint_Phantom` 应被替换为静态的场景标记（如一个石柱或符文地板），且需要 `CollisionComponent`（用于阻止角色穿过）。
+        -   **验证方式**：角色在移动时不应穿过刷怪点实体。
+    -   **Target_Cube 替身**：
+        -   **要求**：`Target_Cube` 必须被替换为一个训练假人（`Target_Dummy`）模型。新模型的受击判定框（通过 `Box Shape` 组件定义）必须**完全覆盖** `Target_Cube` 原有的受击体积。
+        -   **验证方式**：在 `SoulsAttackComponent` 生成攻击碰撞体的所有位置（轻/重/连击），新模型都必须能被击中。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **LevelDesignerAgent** | **高 (阻塞)** | **核心依赖。** 我的占位资产规划依赖于 `LevelDesignerAgent` 最终确定的 `M1_TrainingGround_Attack_Test` 场景布局。我需要知道 `SpawnPoint_Phantom` 和 `Target_Cube` 放置的具体位置和数量，才能在我的计划中描述它们。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心依赖。** 我的“攻击视觉反馈（缩放/闪白）”规划，需要 `GameplayProgrammerAgent` 实现的 `SoulsAttackComponent` 在代码中触发这些视觉效果。如果他的组件不发起这些状态变化，我的规划就是空文。我需要确保我的需求（缩放属性、材质属性修改）被纳入他的组件逻辑中。 |
+| **GameDirectorAgent** | **中** | 我作为美术规划者，需要遵循他定义的 UX 规范。但我可以直接从他的文档中获取信息，无需等待他的主动输出。 |
+| **EditorToolsAgent** | **中 (未来)** | 在 M1.2 阶段，如果 `LevelDesignerAgent` 和 `GameplayProgrammerAgent` 的准备就绪，`EditorToolsAgent` 将执行 `o3de_material_set_properties` MCP 操作来设置灰盒实体的半透明度和占位材质。我需要确保我的规划为 MCP 操作提供了准确的参数（例如，`Target_Cube` 的材质路径）。我的规划是 `EditorToolsAgent` 的执行前提。 |
+| **CombatDesignerAgent** | **低** | 如果我需要为特殊攻击（如重击）设计不同的视觉反馈资产，我需要他给出的攻击类型定义。但在 M1 阶段，所有反馈都是简单的通用缩放/闪白，不依赖。 |
+| **O3DE/MCP 能力** | **需要（仅用于未来操作）** | 在 M1.2 集成阶段，`EditorToolsAgent` 将需要执行 `o3de_material_set_properties`。我将为此提供准确的参数。但我的交付物本身（纯文本文档）不涉及 Editor 操作。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高)：`GameplayProgrammerAgent` 在实现 `SoulsAttackComponent` 时，忘记实现攻击状态变化导致视觉反馈（缩放/闪白）无法触发。**
+    -   **验证方式**：在 M1.2 集成后，我手动进入 PIE 模式，按下攻击键，观察 `Player_Cube` 是否缩放。如果不缩放，说明 `GameplayProgrammerAgent` 未实现状态变化。
+    -   **缓解措施**：将我的视觉反馈需求明确写入 `/doc/art/M1_Attack_Level_Asset_Placeholder_Plan.md`，并作为 **前置条件** 通知给 `GameplayProgrammerAgent`。要求他必须在 `SoulsAttackComponent` 的 `EBus` 事件或直接函数调用中暴露这些状态变化的触发点（如 `OnLightAttack()` 内修改 Scale）。
+
+-   **风险2 (中)：`LevelDesignerAgent` 放置的 `SpawnPoint_Phantom` 实体缺少 `MeshComponent` 或使用了错误的材质，导致在场景中不可见。**
+    -   **验证方式**：在 PIE 模式下查看场景，检查 `SpawnPoint_Phantom` 是否显示为半透明灰色 Cube。如果不可见，检查其 `MeshComponent` 是否存在以及材质路径是否正确。
+    -   **缓解措施**：在我的规划中**明确定义** `SpawnPoint_Phantom` 的实体命名、Mesh（`Assets/Engine/Shapes` 下的 Cube）、材质（`Assets/Engine/Materials/BaseMaterials` 下的半透明材质），并要求 `EditorToolsAgent` 严格按照此规范执行。在 MCP 操作前，将规范提供给 `LevelDesignerAgent` 以供参考。
+
+-   **风险3 (低)：未来 M2 阶段替换的 `Target_Dummy` 模型比例与现有碰撞体不匹配。**
+    -   **验证方式**：在 M2 阶段代码合并前，由 `QAAgent` 或我进行碰撞体覆盖测试（使用 Debug Draw 检查受击框）。
+    -   **缓解措施**：已在 M2 替换要求中明确提出了“受击判定框必须覆盖原体积”的约束。此约束将在 `CharacterArtAgent` 的模型产出规范中进行二次强调。
+
+-   **下一步执行建议**：
+    1.  **立即行动**：**创建 `/doc/art/M1_Attack_Level_Asset_Placeholder_Plan.md`**，并更新 `/doc/art/M1_Environment_Asset_Plan.md`。
+    2.  **通知下游**：将创建/更新的文档，特别是**占位资产使用规范**和 **M2 替换要求**，通知给 **EditorToolsAgent**（作为 MCP 操作依据）、**GameplayProgrammerAgent**（作为代码实现输入）、**LevelDesignerAgent**（作为场景布局约束）和 **CharacterArtAgent**（作为未来模型产出规范）。
+    3.  **等待输入**：**等待** `LevelDesignerAgent` 的最终场景布局和 `GameplayProgrammerAgent` 的攻击组件实现，以便更新我的规划。
+    4.  **不等待**：我的规划格式和内容已完全独立于这些依赖。即使 `LevelDesignerAgent` 延迟，我的文档结构（“如何实现视觉反馈”、“如何定义替换契约”）也是完整的。我可以提前完成文档。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文档。我的职责是在代码和场景创建之前定义好“美术资产如何被替换”和“当前灰盒如何被使用”。
+
+`EditorToolsAgent` 在 M1.2 阶段需要执行的 `o3de_material_set_properties` MCP 操作，其参数（实体名、材质路径、属性值）将全部源自我的规划文档。我的文档是他的操作脚本。
+
+---
+
+**EnvironmentArtAgent 本轮输出结束。** 我已为 M1 阶段攻击系统与关卡布置定义了清晰的灰盒资产使用策略和未来替换契约。所有输出均为纯文本，无任何工程或 Editor 风险。我将等待 `LevelDesignerAgent` 和 `GameplayProgrammerAgent` 的输入，以便在必要时更新我的占位资产规范。

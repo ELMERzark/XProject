@@ -909,3 +909,350 @@ graph TD
 ---
 
 **UXDesignerAgent 本轮输出结束。** 我已为 M1 阶段定义了完整的交互设计，包括输入映射、调试 HUD 布局和动作优先级矩阵。我的设计完全兼容项目记忆和 既有系统，无任何冲突。等待 GameplayProgrammerAgent 和 SystemDesignerAgent 的交付物就绪后，我将进行交互验证。
+## 2026-04-29T05:43:53.900241+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，UXDesignerAgent 已启动。我理解在 M1 阶段，HUD 不需要美术资源，而是使用程序化生成的简易 UI（文本和矩形条）来显示生命值和耐力值。我的工作重点是规划这个“零美术”HUD 的布局、层级结构、数据绑定方案，以及定义未来（M3 阶段）UI 资产创作的输入条件。
+
+### 1. 我理解的目标
+
+根据 ProducerAgent 的计划和上游需求，我在 M1 阶段的核心目标是：
+
+**为 M1.1“核心循环实现与集成”阶段，设计一套“零美术资源”的 HUD 方案，明确其层级结构、数据绑定方式，并产出文档，作为未来 M3 阶段 `ui_hud` 模块 UI 资产创作的输入。同时，确保此方案不阻塞任何 M1 阶段的开发和集成工作。**
+
+具体来说，这意味着：
+-   **定义 HUD 层级和数据来源**：明确 HUD 中包含什么（HP 条、SP 条），它们如何与 `SoulsPlayerDataBus` 上的事件（`OnHealthChanged`, `OnStaminaChanged`）绑定。这是最核心的部分。
+-   **定义“零美术”下的呈现方式**：说明在 M1 阶段，HUD 将采用程序化生成的文本和矩形条，而不使用任何 UI 图片或字体资源。
+-   **不与工程冲突**：我的规划不依赖任何 C++ 组件实现。我只需要知道 `SoulsPlayerDataBus` 会发出哪些事件，以及这些事件会携带什么数据（如新的 HP/SP 值）。
+-   **为未来铺路**：我的输出文档将明确列出未来 M3 阶段 `ui_hud` 模块需要创作的 UI 资产清单，这些资产将替换 M1 阶段的“零美术”HUD。
+
+### 2. 当前需求如何兼容已有系统
+
+我的设计完全兼容，且是所有已有系统的数据最终呈现方式。
+
+*   **兼容 `SoulsPlayerDataBus` 契约**: 我的 HUD 层级设计完全围绕 `SoulsPlayerDataBus` 的事件展开。
+    *   当 `OnHealthChanged` 事件携带 `(AZ::EntityId target, float newHealth, float maxHealth)` 参数时，HUD 中的 `HP_Bar_Background` 和 `HP_Bar_Fill` 矩形会对应更新长度。
+    *   当 `OnStaminaChanged` 事件携带 `(AZ::EntityId target, float newStamina, float maxStamina)` 参数时，HUD 中的 `SP_Bar_Fill` 矩形会对应更新长度。
+*   **兼容极简美术策略**: 我的规划明确不引用任何 `.png`, `.jpg` 或 `.ttf` 文件。HP/SP 条的视觉效果仅通过程序化生成的矩形颜色（如 HP: 红色, SP: 蓝色）和位置来体现。这是对 M1 阶段“无美术资产”策略的直接落地。
+*   **兼容 M3 阶段 UI 资产创作**: 我的 `NoAsset_UI_Plan.md` 文档将以“占位符”的形式描述 UI 元素，但会附带一份 `UI_Asset_Checklist_M3.md`，详细说明未来需要哪些 UI 图片、字体、布局和动画。这使得 M3 阶段的 UI 创作者有明确的输入。
+*   **兼容其他 Agent 的设计**:
+    *   **BalanceAgent**: 我的 HP/SP 条的 `maxHealth` 和 `maxStamina` 值将由其在 `Balance_Table_M1.xlsx` 中定义。我将在文档中注明“等待 BalanceAgent 提供最终数值”。
+    *   **GameDirectorAgent**: 我的 HUD 设计直接响应其定义的体验目标（如“耐力消耗速度应让玩家感觉危急”），通过在 SP 条上增加未来 M3 阶段的闪烁效果来体现。
+
+### 3. 我要交付的具体清单
+
+我将输出两份核心文档。
+
+**交付物 1：`/doc/art/NoAsset_UI_Plan.md`**
+
+-   **内容结构**:
+    1.  **目标**: 明确本 HUD 为 M1 阶段临时方案，使用纯程序化 UI 元素，旨在验证数据绑定和玩家反馈。
+    2.  **HUD 层级结构 (基于 C++ 组件)**:
+        -   **Canvas**: 一个简单的、与屏幕对齐的 `<Image>` 或 `<FadeOut>` UI 组件（由 `GameplayProgrammerAgent` 或未来 `ScriptingAgent` 在代码中创建）。
+        -   **HP_Bar_Panel**: 位于屏幕左上角的 `<Empty>` 容器。
+            -   `HP_Bar_Background`: 一个与容器对齐的 `<Image>`，颜色为暗红色 (`#880000`)，不透明度 0.8。
+            -   `HP_Bar_Fill`: 位于背景之上的 `<Image>`，颜色为亮红色 (`#FF0000`)，其宽度属性绑定到 `SoulsPlayerDataBus::OnHealthChanged` 传递的 `(newHealth / maxHealth)` 比例值。
+            -   `HP_Text_Label`: 一个 `<Text>` 元素，显示文本 "HP"，字体为系统默认，字号 24。
+        -   **SP_Bar_Panel**: 位于 HP 条下方的 `<Empty>` 容器。
+            -   `SP_Bar_Background`: 颜色为暗蓝色 (`#000088`)。
+            -   `SP_Bar_Fill`: 颜色为亮蓝色 (`#0000FF`)，宽度绑定到 `OnStaminaChanged` 数据。
+            -   `SP_Text_Label`: 显示文本 "SP"。
+    3.  **数据绑定方案 (伪代码示例)**:
+        ```cpp
+        // 伪代码，由 GameplayProgrammerAgent 或 ScriptingAgent 实现
+        // 当 HUD 组件激活时：
+        HUDCanvas->FindElementById("HP_Bar_Fill")->SetFillWidth(1.0f);
+        BusConnect = SoulsPlayerDataBus::OnHealthChanged([this](EntityId target, float newHealth, float maxHealth) {
+            float fillRatio = newHealth / maxHealth;
+            HUDCanvas->FindElementById("HP_Bar_Fill")->SetFillWidth(fillRatio);
+        });
+        ```
+    4.  **M3 阶段 UI 资产占位说明**: “所有 `<Image>` 和 `<Text>` 元素将在 M3 阶段被替换为定制的美术资产。”
+
+**交付物 2：`/doc/art/UI_Asset_Checklist_M3.md`**
+
+-   **内容**: 一份清单，列出 M3 阶段 `ui_hud` 模块所需创作的 UI 资产。
+    -   **HP 条资产**:
+        -   `hud_hp_bar_background.png`: HP 条背景图 (512x64, 9-sliced)
+        -   `hud_hp_bar_fill.png`: HP 条填充图 (512x64, 9-sliced)
+        -   `hud_hp_icon.png`: 生命值图标 (64x64)
+    -   **SP 条资产**:
+        -   `hud_sp_bar_background.png`: SP 条背景图 (512x64, 9-sliced)
+        -   `hud_sp_bar_fill.png`: SP 条填充图 (512x64, 9-sliced)
+        -   `hud_sp_icon.png`: 耐力值图标 (64x64)
+    -   **字体**:
+        -   `souls_game_font.ttf`: 游戏主要数字和标题使用的字体。
+    -   **布局**:
+        -   `hud_canvas.uicanvas`: 最终的 HUD UI Canvas 文件。
+    -   **动画**:
+        -   `hud_hp_low_flash.sequence`: HP 过低时，HP 条闪烁的序列。
+        -   `hud_sp_empty_flash.sequence`: SP 为空时，SP 条闪烁的序列。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **低** | 我的 HUD 数据绑定方案是伪代码，实际实现由其在 `SoulsCharacterController` 或 `HUDComponent` 中完成。我需要知道其最终是否实现 `HUDComponent`，但这非 M1.0 阶段阻塞项。 |
+| **SystemDesignerAgent** | **中 (参考)** | 我需要其 `SoulsPlayerDataBus` 的最终接口定义来确认 HUD 绑定的具体事件和参数名。但我可以在其文档最终化前，以占位符形式编写我的文档。 |
+| **BalanceAgent** | **低 (未来)** | 我需要其在 M2 阶段结束时提供最终的生命值/耐力值范围（如 100/100），以便我在 M3 阶段开始前更新 UI 资产尺寸。但 M1 阶段，我使用占位值。 |
+| **TechnicalDirectorAgent** | **极低 (未来)** | 其关于 `LyShine` 在无头模式下行为的决策会影响 M3 阶段 UI Canvas 的加载方式，但 M1 阶段不涉及。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我所有的交付物都是纯文本文件。我不需要操作 O3DE Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): `SystemDesignerAgent` 的 `SoulsPlayerDataBus` 最终事件名或参数与我文档中的假设不一致。**
+    -   **验证方式**: 在 M1.1 阶段，`BuildMasterAgent` 编译成功后，检查我的伪代码示例是否仍需调整。由于我是伪代码，不直接编译，此风险很低。
+    -   **缓解措施**: 在 `/doc/art/NoAsset_UI_Plan.md` 中明确标注：“此文档中的伪代码基于 `M1.0_Draft` 版本的 `SoulsPlayerDataBus` 接口。最终实现请参考 `SystemDesignerAgent` 的正式文档 `EBus_Interfaces.md`。” 并声明这不是阻塞项。
+
+-   **风险2 (低): `GameplayProgrammerAgent` 没有实现 `HUDComponent`，而是将 HUD UI 逻辑嵌入到 `SoulsCharacterController` 中。**
+    -   **验证方式**: 在 M1.1 代码提交后，检查其 C++ 代码结构。
+    -   **缓解措施**: 我的文档不指定实现位置（`HUDComponent` 或 `SoulsCharacterController`），只说明数据绑定逻辑。这是一个低风险，因为无论哪种实现，我的层级结构和数据绑定方案都适用。
+
+-   **风险3 (低): M1.2 阶段 `BalanceAgent` 提供的 HP/SP 范围不是 100/100，导致我的 UI 布局建议（如 HP 条最大宽度）失效。**
+    -   **验证方式**: 在 M2 阶段结束时，收到 `BalanceAgent` 的 `Balance_Table_M1.xlsx`。
+    -   **缓解措施**: 我的文档中使用的是百分比（`fillRatio`），而不是固定像素值。因此，无论最大值是 100 还是 200，布局都不会失效。这是更健壮的设计。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 基于上游上下文，**输出 `/doc/art/NoAsset_UI_Plan.md`** 和 **`/doc/art/UI_Asset_Checklist_M3.md`**。
+    2.  **等待输入**: **无**。我的工作已完成。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent**：“我的 `NoAsset_UI_Plan.md` 已产出。请在实现核心循环后（M1.1 阶段），参考此文档实现程序化 HUD 的数据绑定。请注意，当前阶段不使用任何 UI 图片字体。”
+    4.  **长期行动**: 在 M2 阶段结束时（开始 M3 阶段前），与 `SystemDesignerAgent` 和 `BalanceAgent` 进行一次三方会议，对齐最终数据和接口，为 M3 阶段的 UI 资产创作和整合做好准备。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+---
+
+**UXDesignerAgent 本轮输出结束。** 我已成功为 M1 阶段定义了“零美术”HUD 方案，并产出了未来 M3 阶段 UI 资产创作的输入检查清单。此方案完全兼容现有系统，不产生任何工程阻塞。等待 M1.1 阶段代码集成后，我的 HUD 设计将被验证。
+## 2026-04-29T06:54:04.175937+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，UXDesignerAgent 收到。
+
+我理解了任务。这是一个“第三人称类魂单机动作游戏”的 M1 原型阶段，核心目标是快速实现可运行的核心循环，而资产和表现层成本降到最低。
+
+我的职责：为 M1 原型定义“零美术 UI”的方案，即 HUD 完全通过 C++ 代码绘制，并定义好接口，以便未来 M3 阶段（`ui_hud` 模块）升级为精美的 LyShine Canvas 实现。我必须确保当前的设计与现有项目的 EBus、数据模型和风险演进路径完全兼容。
+
+---
+
+### 1. 我理解的目标 (M1 阶段 UX 目标)
+
+作为 UXDesignerAgent，我在 M1 阶段的目标是：
+
+1.  **提供可验证的游戏状态反馈**：玩家必须能直观地看到角色生命值（HP）和耐力值（Stamina）这两个核心数据，以验证 `SoulsPlayerDataBus` 事件是否正常工作。
+2.  **提供基础的攻击命中反馈**：玩家在攻击命中目标后，必须在视觉上得到即时确认，验证 `SoulsCombatBus::OnAttackHit` 事件被正确触发。
+3.  **定义清晰的可替换接口**：设计一个纯粹的 C++ 抽象接口（`IUIHUDProvider`），将 M1 的程序化 HUD 与 M3 的 LyShine HUD 解耦，确保架构的演进能力。
+4.  **零美术资产依赖**：所有 HUD 元素（文本、矩形条）必须通过 O3DE 引擎的原生代码渲染能力（如 `AzFramework::DebugDisplayRequest`）绘制，不创建任何 LyShine Canvas 或 UI 预制体。
+
+### 2. 当前需求与既有系统的兼容性分析
+
+我的设计将**完全兼容**当前记忆中的所有系统、数据、命名、风险和 EBus 契约。具体分析如下：
+
+| 既有系统 / 契约 | 兼容性 | 我的设计如何适配 |
+| :--- | :--- | :--- |
+| **EBus 事件** (`SoulsPlayerDataBus::OnHealthChanged`, `SoulsCombatBus::OnAttackHit`) | **完全兼容** | 我的 `IUIHUDProvider` 接口将直接监听这些事件。 `ProgrammaticHUDProvider` 是这些 Bus 的监听器。 |
+| **数据模型** (`maxHealth=100`, `maxStamina=100`) | **完全兼容** | `OnHealthChanged(float health, float maxHealth)` 和 `OnStaminaChanged(float stamina, float maxStamina)` 已经提供了这两个参数。我的 HUD 会使用它们来显示百分比或具体数值。 |
+| **GameplayDesignerAgent 的闪避消耗** (消耗 20 耐力) | **兼容** | 闪避消耗耐力后， `OnStaminaChanged` 事件会被触发，我的 HUD 会自动更新。 |
+| **LevelDesignerAgent 的场景** (`M1_TrainingGround`, `Player_Cube`, `Target_Stake`) | **不冲突** | HUD 的渲染不依赖于特定的场景布局。我只需要在 `SoulsCharacterController` 或一个新的 `SoulsHUDComponent` 中激活渲染逻辑即可。 |
+| **UIArtAgent 的 M1 规划** (不使用 LyShine Canvas) | **完全一致** | 这正是我的设计核心。我完全遵循他的技术选型，使用 `AzFramework::DebugDisplayRequest`。 |
+| **TechnicalDirectorAgent 的架构决策** | **兼容** | 我的 `IUIHUDProvider` 接口是一种标准的设计模式 (策略模式)，完全符合 O3DE 组件化、可替换的架构思想。 |
+
+**无冲突。所有设计都旨在强化既有系统，而非重写。**
+
+### 3. 交付物清单
+
+我将产出以下具体文档和代码规范：
+
+1.  **`/doc/ux/M1_HUD_Interaction_Flow.md`**：
+    *   **交互流程**：描述 HUD 元素（HP 文本、Stamina 文本、Hit 反馈）在玩家操作（承受伤害、闪避、攻击命中）时的数据流和更新时序。
+    *   **屏幕布局（文本化）**：例如，“HP 文本：屏幕左上角，格式为 `HP: 当前值 / 最大值`”，“Stamina 文本：屏幕左上角，HP 下方，格式为 `STAM: 当前值 / 最大值`”。
+    *   **Hit 反馈**：“触发 `OnAttackHit` 后 (，在屏幕中央显示浅灰色文本 `Hit!`，1秒后自动消失。
+
+2.  **`/doc/ux/IUIHUDProvider_Interface_Spec.md`**：
+    *   定义纯抽象 C++ 接口 `IUIHUDProvider`：
+        ```cpp
+        // IUIHUDProvider.h
+        class IUIHUDProvider {
+        public:
+            virtual ~IUIHUDProvider() = default;
+            virtual void OnHealthUpdate(float health, float maxHealth) = 0;
+            virtual void OnStaminaUpdate(float stamina, float maxStamina) = 0;
+            virtual void OnAttackHit() = 0;
+            virtual void OnLowStamina() = 0; // 为未来 M2 反馈预留
+        };
+        ```
+    *   明确声明此接口**不依赖** LyShine，也不引用任何 UI 框架。
+
+3.  **`/doc/ux/M1_Usability_Criteria.md`**：
+    *   **可读性**: HUD 文本（`AzFramework::DebugDisplayRequest` 字体）大小至少为 16 像素，确保在默认视口分辨率下清晰。
+    *   **实时性**: 从 `OnHealthChanged` 事件触发到屏幕上显示更新，延迟不超过 2 帧（约 33ms）。
+    *   **反馈明确性**: “Hit!” 文本必须至少有 1 秒的停留时间，位置不应与 HP/Stamina 文本重叠。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent / 能力 | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心依赖。** 他需要：
+1. 在我的 `IUIHUDProvider` 接口定义完成后，将其集成到 `SoulsCharacterController` 中，并在 `Activate()` 中实例化 `ProgrammaticHUDProvider`。
+2. 确保 `ProgrammaticHUDProvider` 能够正确监听 `SoulsPlayerDataBus` 和 `SoulsCombatBus` 事件。
+3. 在我的 `ProgrammaticHUDProvider` 实现中，包含 `#include <AzFramework/DebugDisplay/DebugDisplayRequest.h>`。我必须与他协作，定义渲染逻辑的具体位置（例如，在 `SoulsCharacterController::OnTick` 中，还是在新的 `SoulsHUDComponent` 中）。我会保守假设在 `SoulsCharacterController::OnTick` 中调用。 |
+| **SystemDesignerAgent** | **低** | 我会确认 `SoulsPlayerDataBus::OnHealthChanged` 的具体参数签名（是否包含 `float maxHealth`），但这不影响我当前的接口设计，因为我已经知道它包含此参数。 |
+| **PerformanceAgent** | **低** | 我的 HUD 渲染逻辑（每个 Tick 画几个文本）对性能影响微乎其微，无需担心。但我可以为其提供 HUD 的 CPU 耗时数据（如果他有要求）。 |
+| **O3DE/MCP 能力** | **本轮不需要** | 我的所有交付物都是纯文本设计文档。`ProgrammaticHUDProvider` 的 C++ 代码将由 `GameplayProgrammerAgent` 编写，我不需要直接操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+*   **风险1 (高): `GameplayProgrammerAgent` 未能正确集成 `IUIHUDProvider` 接口**。 他可能直接将 HUD 渲染逻辑写死在 `SoulsCharacterController::OnTick` 中，而不是通过接口调用，导致 M3 阶段无法无缝替换。
+    *   **验证方式**: 在 M1.1 代码合并前，由 `GameplayProgrammerAgent` 展示其代码。我会审查 `SoulsCharacterController` 中是否通过 `IUIHUDProvider` 指针调用 HUD 更新方法。
+    *   **缓解措施**: 在 [IUIHUDProvider_Interface_Spec.md] 中明确此依赖关系，并在 M1.0 阶段通知 `GameplayProgrammerAgent` 此关键架构决策。如果需要，我可以提供一个伪代码示例。
+
+*   **风险2 (中): `ProgrammaticHUDProvider` 的渲染时机和上下文不正确**。 如果在错误的 Tick 阶段（例如，在更新逻辑之前）或没有正确的 `DebugDisplayRequests` 句柄时绘制，HUD 可能不会显示或导致崩溃。
+    *   **验证方式**: 在 `GameplayProgrammerAgent` 实现后，由他在 Editor 的 PIE 模式下运行，确认 HUD 正确绘制在游戏视口上。
+    *   **缓解措施**: 我将明确指出，`ProgrammaticHUDProvider` 的渲染应放在 `OnTick` 的 `AZ::TICK_DEFAULT` 阶段，并且需要使用 `AzFramework::DebugDisplayRequestBus` 获取 `DebugDisplayRequests` 指针。
+
+*   **风险3 (低): “Hit!” 文本的显示/隐藏逻辑与 `OnAttackHit` 事件耦合不充分**。 如果事件触发频率过高，之前的“Hit!”文本可能会被错误覆盖。
+    *   **验证方式**: 手动测试：连续快速攻击 `Target_Stake` 10 次，观察屏幕上 “Hit!” 文本是否每次都稳定显示 1 秒后消失。
+    *   **缓解措施**: 在 `ProgrammaticHUDProvider` 中使用一个独立的计时器（`AZ::DelayTimer` 或 `AZ::Ticker`）来控制“Hit!”文本的显示时长。每次事件触发时，重置计时器。接口定义足够清晰，风险较低。
+
+*   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/ux/M1_HUD_Interaction_Flow.md`、`/doc/ux/IUIHUDProvider_Interface_Spec.md`、`/doc/ux/M1_Usability_Criteria.md`。
+    2.  **等待输入**: 等待 `SystemDesignerAgent` 确认 EBus 接口（低优先级，不阻塞）。等待 `GameplayProgrammerAgent` 开始实现核心组件。
+    3.  **启动下游**: 将我的接口文档通知给 **GameplayProgrammerAgent**，并明确指出他是我唯一的高阻塞依赖。告知他 `IUIHUDProvider` 接口的定义和集成方式。
+    4.  **后续**: 一旦进入 M2（`feedback_audio_vfx` 模块），我会重新激活，为 `OnLowStamina` 事件设计具体的视觉（如闪烁）反馈方案。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作。** 所有交付物为纯文本设计文档，不涉及对 O3DE Editor、CMake 文件或代码仓库的直接修改。我的工作完全在上游设计层面完成。
+
+---
+**UXDesignerAgent 本轮输出结束。** 我已为 M1 原型阶段定义了清晰、零美术资产的 HUD 方案，并提供了可演进的架构接口。我将此设计交由 `GameplayProgrammerAgent` 来实现。
+## 2026-04-29T08:39:01.206954+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，UXDesignerAgent 已上线。我已审阅 ProducerAgent 的拆分计划、GameDirectorAgent 的 UX 规格、以及项目长期记忆中的既有系统（SoulsCharacterController、StaminaComponent、SoulsCombatBus 等）。
+
+我的核心职责是设计 M1 阶段中 **攻击系统** 和 **关卡布置系统** 的 HUD 交互流程和用户体验标准，确保玩家能直观理解并操作新系统，同时识别出可能让玩家困惑或操作失败的风险点。
+
+---
+
+### 1. 我理解的目标
+
+基于 ProducerAgent 的拆解和 GameDirectorAgent 定义的玩家体验目标（PEG），我理解的本轮核心目标是：
+
+**在不破坏现有移动/闪避 UX 的前提下，为 M1 原型设计清晰、无歧义的攻击交互模型，并确保关卡布置系统带来的空间信息（可攻击目标位置）能被玩家自然感知。**
+
+- **核心 UX 支柱**：
+    1.  **可预测性 (Predictable)**：每次按下攻击键，玩家能立刻知道会触发什么（轻击、重击、还是连击的下一段）。
+    2.  **反馈即时性 (Immediate Feedback)**：攻击按下的瞬间，必须有明确反馈，即使实际攻击判定有前摇（启动帧）。
+    3.  **状态通透性 (State Transparency)**：玩家必须知道当前处于“连击窗口”内还是外，以及是否处于“攻击硬直”（不能操作）状态。
+    4.  **空间导向 (Spatial Orientation)**：当 `LevelDirectorComponent` 在关卡中生成多个 `Target_Cube` 时，玩家不应感到茫然，需要明确知道哪些目标是可攻击的。
+
+### 2. 当前需求如何兼容已有系统
+
+新系统（攻击 + 关卡布置）必须与现有 UX 设计和谐共存，不引入冲突或认知负荷。
+
+-   **交互模式兼容**：
+    -   现有 `Player_Cube` 的移动由 WASD（`AzFramework::InputChannel`）控制，闪避由空格键（可能）控制。
+    -   **新设计**：轻击映射鼠标左键，重击映射鼠标右键。连击通过连续按左键触发。这完全独立于移动/闪避的输入通道，**零冲突**。
+    -   **状态冲突处理**：当玩家处于攻击前摇或后摇硬直时，**攻击键输入不响应**（不是吞输入，而是不触发新攻击）。`UXDesignerAgent` 将要求 `GameplayProgrammerAgent` 在 `SoulsAttackComponent` 中**暴露一个 `bool IsAttacking() const` 状态查询**，以便未来 HUD 系统（M2）知晓玩家状态。当前 M1 阶段不需要 HUD，但此接口必须存在。
+
+-   **数据流与 EBus 契约兼容**：
+    -   **输入源**：如上所述，新组件将独立监听 `AzFramework::InputChannel` 的 Mouse Left/Right 事件。**不会修改** `PlayerControllerComponent` 或 `SoulsCharacterController` 的输入处理逻辑。
+    -   **体力和战斗事件**：如 `GameDirectorAgent` 所期望，`SoulsAttackComponent` 在发起攻击前会检查体力（通过 `SoulsPlayerDataBus::RequestStamina`），攻击命中后发射 `SoulsCombatBus::OnAttackHit`。**无冲突**，只要 `SystemDesignerAgent` 确保这些 EBus 接口存在并公开。
+
+-   **视觉反馈层兼容**（M1 的 Cube 闪白/缩放）：
+    -   这是纯粹的视觉提示，不依赖 UI Canvas 或 HUD。通过修改 `Player_Cube` 和 `Target_Cube` 的 `MeshComponent` 的材质颜色或 `TransformComponent` 的 Scale 属性实现。
+    -   **不受现有逻辑影响**。现有控制器不考虑这些视觉变化。
+
+-   **关卡布置与空间感知兼容**：
+    -   现有场景是平坦的训练场。新 `LevelDirectorComponent` 生成的 `Target_Cube` 将放置在平面上，玩家出生在中央。
+    -   **UX 设计**：为了使玩家无需 UI 就能感知目标位置，`Target_Cube` 的初始颜色应为略微明亮的绿色（区别于地面），而 `Player_Cube` 保持灰色。这构成了“信号 - 目标”的直觉关联。
+
+### 3. 我要交付的具体清单
+
+本轮我的所有交付物均为纯文本设计文档，不涉及 MCP 操作。
+
+1.  **`/docs/ux/M1_Attack_Input_Model_Spec.md`（攻击输入模型规格）**
+    -   **内容**：明确定义攻击交互的映射和状态机。
+        -   **键位映射**：
+            | 玩家操作 | 按键 | 触发的游戏动作 |
+            | :--- | :--- | :--- |
+            | 轻攻击 | 鼠标左键 | 进入轻攻击序列或触发连击下一段 |
+            | 重攻击 | 鼠标右键 | 触发重击（独立，不参与连击） |
+            | 闪避（已有） | 空格键（假设） | 闪避翻滚（可打断攻击硬直？此项需确认） |
+        -   **状态机**：
+            -   `Idle` -> 按下左键 -> `LightAttack_1_Startup` (前摇 0.1s) -> `LightAttack_1_Active` (判定帧 0.05s) -> `LightAttack_1_Recovery` (后摇 0.3s) -> `ComboWindow` (0.8s) -> `Idle`
+            -   在 `ComboWindow` 内再次按下左键：`LightAttack_2_Startup` -> ... -> `LightAttack_3_Active` -> `LightAttack_3_Recovery` -> `Idle`
+        -   **UX 约束**：
+            -   **可中断性**：在 `Startup` 阶段，被攻击/闪避是否可以打断攻击？**当前保守假设：任何攻击状态均不可被闪避或移动打断（即硬直）。** 此假设可简化实现，但必须标记为`风险`。
+            -   **输入缓冲**：在 `Startup` 或 `Active` 阶段收到的下一个攻击输入，不应立即执行，而应缓冲起来，在 `Recovery` 结束后自动执行（如果连击窗口仍有效）。如果窗口已过，则丢弃该缓冲输入。
+            -   **禁止双触发**：在单次按下左键期间，不能触发两次攻击。必须确保 `InputChannel` 的 `pressed` 事件只被消费一次。
+        -   **连击窗口可视化（M1 视觉提示）**：在 `Recovery` 结束后，如果处于 `ComboWindow`，**`Player_Cube` 更新材质颜色为微弱的蓝色**，提示玩家“可以继续连击”。
+
+    -   **验收标准**：
+        -   **U1**：在 PIE 中，连续按三次鼠标左键（每次间隔 < 0.8s），必须看到三段不同的攻击动画（Cube 缩放三次），且最后一次缩放大 50%。
+        -   **U2**：按一次左键，间隔 1.2s 后再按一次，必须看到两次独立的轻击（而非连击）。
+        -   **U3**：攻击硬直期间（`Startup` + `Active` + `Recovery`），按 WASD 不会导致移动，按空格不会触发闪避。唯一能做的事情是继续按左键（触发输入缓冲）。
+        -   **U4**：快速连按左键 5 次，只触发最多三段攻击。不应该有“无限加速”或“堆叠攻击”的情况。
+        -   **U5**：在没有任何目标的情况下按攻击键，必须触发完整动作（包含前摇和后摇）。这是一个“空挥”测试，用于验证攻击状态机的完整性。
+
+2.  **`/docs/ux/M1_Level_Awareness_Spec.md`（关卡感知规格）**
+    -   **内容**：定义玩家如何无需 UI 就能理解关卡布置。
+        -   **目标可视化**：所有由 `LevelDirectorComponent` 生成的 `Target_Cube`，其初始材质颜色设置为 `(0.2, 0.8, 0.2)`（亮绿色）。这代表“可攻击目标”。而环境中的装饰性 Cube（如柱子）应保持灰色或白色。
+        -   **攻击反馈可视化**：当 `Player_Cube` 的 `SoulsAttackComponent` 生成的临时碰撞体命中 `Target_Cube` 时，`Target_Cube` 应执行：
+            -   材质颜色瞬间变为白色（0.1s 闪白），然后渐变回绿色。
+            -   或者，`Target_Cube` 的 `TransformComponent` 的 Scale 瞬间变为 `(0.5, 0.5, 0.5)`（压缩），然后在 0.3s 内弹性恢复到 `(1.0, 1.0, 1.0)`。
+            -   **选择：采用“闪白 + 缩放压缩”组合，提供更强的击中感知。**
+        -   **出生点指示**：玩家出生在场景中心，周围 5 米内不应有目标，以便玩家在安全区内熟悉操作。
+
+    -   **验收标准**：
+        -   **U6**：进入 PIE 后，玩家能立即看到 3-5 个绿色 Cube 分散在场景中。
+        -   **U7**：当攻击命中绿色 Cube 时，Cube 会执行“闪白+压缩”动画。未命中时无变化。
+        -   **U8**：攻击不会影响非绿色的 Cube（环境装饰物），即使它们被碰撞体命中（通过 `CollisionLayer` 规避）。
+        -   **U9**：玩家出生周围有一个半径 2 米的“安全区域”，区域内无任何目标。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **高 (阻塞)** | **核心依赖。** 我需要他定义攻击帧数据（前摇、激活帧、后摇、连击窗口时间）、击退效果和碰撞体参数。没有这些数据，我的 UX 状态机（如“输入缓冲”和“连击窗口可视化”）无法精确设计。 |
+| **CombatDesignerAgent** | **高 (阻塞)** | **依赖。** 我需要其最终确认的攻击序列帧表和连击规则，以确保 UX 状态机与战斗节奏对齐。 |
+| **SystemDesignerAgent** | **中** | **依赖。** 我需要确认 `SoulsPlayerDataBus` 是否暴露了 `IsAttacking() const` 接口，以及 `SoulsCombatBus::OnAttackHit` 的传递参数（是否有伤害值）。这影响我的“攻击命中反馈”验收标准是否可测试。 |
+| **GameplayProgrammerAgent** | **中** | **依赖。** 我的规格（如输入缓冲、能理解鼠标事件、视觉反馈的材质/缩放实现）需要他的代码来实现。我需要与他确保所有 UX 要求是可实现的。 |
+| **LevelDesignerAgent** | **低** | 我的“安全区域”和“目标布局”仅要求他放置 3-5 个 `SpawnPoint`，最终位置由 `LevelDirectorComponent` 配置。不存在紧密耦合。 |
+| **CreativeDirectorAgent** | **低** | 其定义的 M2 美术规范（如角色颜色、材质效果）可能与我的 M1 视觉反馈冲突（如绿色在 M2 被重新定义）。但 M1 阶段为灰盒，冲突风险极低。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有交付物都是纯文本 UX 设计文档。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+- **风险1（极高）：攻击硬直不可打断导致玩家卡死。** 这是 UX 设计中最严重的风险。如果攻击期间无法移动且无法闪避，且攻击动作持续 1.2s（如重击），玩家在危险区域将会非常痛苦，并感觉操作不灵活。
+    - **验证方式**：在 M1.1 代码集成后，由 `QAAgent` 进行手动冒烟测试：在攻击连击中，突然按下空格（闪避）。若能打断，则风险解除。若不能，则必须重新设计。
+    - **缓解措施**：
+        1.  **最低限度**：在攻击状态的任何时刻，玩家都可以执行**闪避**（空格键）。闪避将立即中断当前攻击动作，进入闪避状态。这是 Soulslike 的核心操作冗余。
+        2.  **完善设计**：如果上述方案技术可行，则规定：在 `Startup` 阶段可闪避；在 `Active` 阶段可闪避（但攻击判定可能因此失效）；在 `Recovery` 阶段可闪避（但会清空连击窗口）。**我将在 `/docs/ux/M1_Attack_Input_Model_Spec.md` 中优先推荐此方案。** 如果 `GameplayProgrammerAgent` 认为实现复杂，则降级为“仅在 `Recovery` 阶段可闪避”。
+
+- **风险2（中）：输入缓冲导致玩家输入“幽灵操作”。** 如果输入缓冲设计不佳，玩家可能在一次攻击中误按了五次左键，导致自动连续打出三段攻击，即使玩家已经放开按键。这会让玩家感觉“失去控制”。
+    - **验证方式**：在 PIE 中快速连续按下左键 3 次，然后停止，观察攻击序列是否正好是 3 段，并且不会自动开始第 4 段（如果无窗口）。如果只触发 2 段，说明输入丢失；如果触发了 6 段，说明堆叠了。
+    - **缓解措施**：在 `Input Model Spec` 中明确定义：输入缓冲长度为 `1`。即最多缓冲一次输入。系统在处理当前攻击的 `Recovery` 阶段时，如果存在一个缓冲输入，就执行下一个攻击；如果不存在，就进入 `ComboWindow`。`ComboWindow` 结束时，清空所有缓冲输入。**这是最简单、最可预测的方案。**
+
+- **风险3（低）：`Target_Cube` 在帧率不稳定的情况下闪白/缩放动画闪现（卡顿）。**
+    - **验证方式**：在 `AutomationTestAgent` 的性能测试中，使用低性能模式（如锁定 30fps），观察视觉反馈是否平滑。
+    - **缓解措施**：在规格中要求 `SoulsAttackComponent` 的视觉反馈（材质颜色变化、缩放变化）必须通过 `AZ::SimpleLcgRandom` 驱动的插值函数实现，而非直接设置一个固定值。避免在 `OnTick` 中直接设置值，而是发送一个 `GameplayEvent` 给一个小的 `VisualFeedbackComponent` 去处理插值。**如果 `GameplayProgrammerAgent` 时间紧张，可采用直接设置材质颜色和缩放的简化方案，但需在风险日志中记录。**
+
+- **下一步执行建议**：
+    1.  **立即行动**：输出 `/docs/ux/M1_Attack_Input_Model_Spec.md` 和 `/docs/ux/M1_Level_Awareness_Spec.md`。
+    2.  **依赖阻塞**：**等待** `CombatDesignerAgent` 和 `GameDirectorAgent` 提供确切的攻击帧数据与碰撞参数。在得到数据前，我的交付物中的时间数值（如前摇 0.1s）均标记为 `[占位]`。
+    3.  **启动下游**：将这两份 UX Spec 通知给 **GameplayProgrammerAgent**，让他开始设计代码结构，特别是输入缓冲逻辑和状态查询接口。同时通知 **QAAgent**，让他可以根据我的验收标准编写测试用例。
+    4.  **不等待**：如果 `CombatDesignerAgent` 延迟超过 2 轮，我将保守假设默认数值（前摇 0.12s，激活帧 0.06s，后摇 0.35s，窗口 0.8s），并标记为`[待确认占位]`，以便开发进度不受影响。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物均为纯文本设计文档。我不需要操作 Editor 或文件系统。我的职责是在代码和场景创建之前定义好“玩家如何感受和操作新系统”。
+
+---
+
+**UXDesignerAgent 本轮输出结束。** 我已为 M1 阶段攻击系统与关卡布置系统定义了清晰的交互模型和视觉反馈规范，明确了所有依赖关系和风险。等待设计输入后即可完善交付物。

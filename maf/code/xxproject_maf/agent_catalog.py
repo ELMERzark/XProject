@@ -146,7 +146,7 @@ AGENT_SPECS: tuple[AgentSpec, ...] = (
 
     _spec("EditorToolsAgent", E, "editor tools engineer", "implement MCP tools and Editor automation; submit Editor Bridge EBus drafts to EngineIntegrationAgent; keep tool calls auditable", "tool requirements, editor state, approved EBus contracts", "MCP tool spec, editor automation plan, Editor EBus implementation", "read_only, editor_low_risk, editor_batch, code_change, ebus_draft"),
 
-    _spec("ScriptingAgent", E, "scripting engineer", "implement Lua ScriptCanvas and ScriptEvents hooks; submit BehaviorContext exposure requirements for EBus contracts", "gameplay spec, event requirements, approved EBus contracts", "script spec, script implementation plan, scripting exposure report", "read_only, script_change, ebus_draft"),
+    _spec("ScriptingAgent", E, "scripting engineer", "implement Lua scripts and ScriptEvents asset definitions under Assets/Scripts/; submit BehaviorContext exposure requirements for EBus contracts. Do NOT produce ScriptCanvas (.scriptcanvas) graph assets — gameplay scripting surface in this project is Lua + ScriptEvents only", "gameplay spec, event requirements, approved EBus contracts", "Lua script spec, ScriptEvents definitions, script implementation plan, scripting exposure report", "read_only, script_change, ebus_draft"),
 
     _spec("AIProgrammerAgent", E, "AI programmer", "design NPC behavior; integrate navigation perception and decision logic; support encounter goals", "combat spec, level brief", "AI implementation plan, behavior requirements", "read_only, code_plan"),
 

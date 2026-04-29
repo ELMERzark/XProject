@@ -1,0 +1,414 @@
+Dynamic game-system modules:
+- core_loop [M1]: Core Loop and Player Verbs
+- stats_balance [M1]: Stats, Progression, and Balance
+- combat_skills [M2]: Skill and Combat System
+- enemy_ai [M3]: Enemy and AI System
+- level_world [M1]: Level, Encounter, and World Structure
+- inventory_items [M3]: Inventory and Item System
+- weapons [M2]: Weapon System
+- avatar_character [M2]: Avatar and Character System
+- narrative_dialogue [M4]: Narrative and Dialogue System
+- ui_hud [M3]: UI, HUD, and Menus
+- feedback_audio_vfx [M2]: Feedback, Audio, and VFX
+- quest_progress [M4]: Quest and Progress System
+- save_persistence [M4]: Save, Progression Persistence, and Runtime Data
+
+Module codegen plan:
+- Picked this run (2 cap):
+    core_loop [M1]: Core Loop and Player Verbs
+    stats_balance [M1]: Stats, Progression, and Balance
+- Deferred to next run:
+    level_world [M1]: Level, Encounter, and World Structure
+    combat_skills [M2]: Skill and Combat System
+    weapons [M2]: Weapon System
+    avatar_character [M2]: Avatar and Character System
+    feedback_audio_vfx [M2]: Feedback, Audio, and VFX
+    enemy_ai [M3]: Enemy and AI System
+    inventory_items [M3]: Inventory and Item System
+    ui_hud [M3]: UI, HUD, and Menus
+    narrative_dialogue [M4]: Narrative and Dialogue System
+    quest_progress [M4]: Quest and Progress System
+    save_persistence [M4]: Save, Progression Persistence, and Runtime Data
+- Per-module agents this run: GameplayProgrammerAgent, EngineIntegrationAgent
+
+Prototype workflow selected agents:
+- ProducerAgent
+- GameDirectorAgent
+- CreativeDirectorAgent
+- TechnicalDirectorAgent
+- BuildMasterAgent
+- GameplayDesignerAgent
+- SystemDesignerAgent
+- GameplayProgrammerAgent  (per-module loop)
+- EngineIntegrationAgent  (per-module loop)
+- UXDesignerAgent
+- QAAgent
+- BalanceAgent
+- CombatDesignerAgent
+- ScriptingAgent
+- VFXAgent
+- AudioAgent
+- LevelDesignerAgent
+- AIProgrammerAgent
+- CharacterArtAgent
+- EditorToolsAgent
+- EnvironmentArtAgent
+- LightingAgent
+- UIArtAgent
+- NarrativeDesignerAgent
+- DevOpsAgent
+- PerformanceAgent
+- AutomationTestAgent
+- TelemetryAgent
+Execution cap: max_agent_runs=32, scheduled_agent_calls=31 (intake=1 + control=4 + module-codegen=4 + specialists=21 + final=1)
+Ask depth: basic
+Memory: enabled
+Memory dir: G:/AXX/O3DE/Projects/XXProject/maf/memory
+Stored workflow runs: 8
+
+Running MAF prototype workflow...
+Dynamic game-system modules:
+- core_loop (M1): Core Loop and Player Verbs; design=GameDirectorAgent,GameplayDesignerAgent,SystemDesignerAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent
+- stats_balance (M1): Stats, Progression, and Balance; design=SystemDesignerAgent,BalanceAgent,CombatDesignerAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent
+- combat_skills (M2): Skill and Combat System; design=CombatDesignerAgent,GameplayDesignerAgent,BalanceAgent,SystemDesignerAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent,ScriptingAgent
+- enemy_ai (M3): Enemy and AI System; design=CombatDesignerAgent,LevelDesignerAgent,BalanceAgent; code=AIProgrammerAgent,GameplayProgrammerAgent,EngineIntegrationAgent
+- level_world (M1): Level, Encounter, and World Structure; design=LevelDesignerAgent,GameDirectorAgent,CombatDesignerAgent; code=EditorToolsAgent,EngineIntegrationAgent
+- inventory_items (M3): Inventory and Item System; design=SystemDesignerAgent,GameplayDesignerAgent,UXDesignerAgent,BalanceAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent,ScriptingAgent
+- weapons (M2): Weapon System; design=CombatDesignerAgent,SystemDesignerAgent,BalanceAgent,UXDesignerAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent
+- avatar_character (M2): Avatar and Character System; design=GameplayDesignerAgent,SystemDesignerAgent,UXDesignerAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent
+- narrative_dialogue (M4): Narrative and Dialogue System; design=NarrativeDesignerAgent,SystemDesignerAgent,UXDesignerAgent; code=ScriptingAgent,GameplayProgrammerAgent,EngineIntegrationAgent
+- ui_hud (M3): UI, HUD, and Menus; design=UXDesignerAgent,SystemDesignerAgent,BalanceAgent; code=ScriptingAgent,GameplayProgrammerAgent,EngineIntegrationAgent
+- feedback_audio_vfx (M2): Feedback, Audio, and VFX; design=CreativeDirectorAgent,CombatDesignerAgent,UXDesignerAgent; code=ScriptingAgent,GameplayProgrammerAgent,EngineIntegrationAgent
+- quest_progress (M4): Quest and Progress System; design=NarrativeDesignerAgent,SystemDesignerAgent,GameplayDesignerAgent,BalanceAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent,ScriptingAgent
+- save_persistence (M4): Save, Progression Persistence, and Runtime Data; design=SystemDesignerAgent,TechnicalDirectorAgent; code=GameplayProgrammerAgent,EngineIntegrationAgent,DevOpsAgent
+This calls a finite number of model Agents, then assembles a staged Game Feature Package.
+C++ code is applied only from explicit O3DE codegen specs.
+Editor MCP actions are gated until the Editor build passes, unless --editor-mode plan is used.
+Persistent memory is loaded before the run and updated after the run.
+
+[1/31] ProducerAgent intake started
+[1/31] ProducerAgent intake finished
+[2/31] GameDirectorAgent control-routing started
+[2/31] GameDirectorAgent control-routing finished
+[3/31] CreativeDirectorAgent control-routing started
+[3/31] CreativeDirectorAgent control-routing finished
+[4/31] TechnicalDirectorAgent control-routing started
+[4/31] TechnicalDirectorAgent control-routing finished
+[5/31] BuildMasterAgent control-routing started
+[5/31] BuildMasterAgent control-routing finished
+[6/31] GameplayProgrammerAgent module-codegen:core_loop started
+[6/31] GameplayProgrammerAgent module-codegen:core_loop finished
+[7/31] EngineIntegrationAgent module-codegen:core_loop started
+[7/31] EngineIntegrationAgent module-codegen:core_loop finished
+[8/31] GameplayProgrammerAgent module-codegen:stats_balance started
+[8/31] GameplayProgrammerAgent module-codegen:stats_balance finished
+[9/31] EngineIntegrationAgent module-codegen:stats_balance started
+[9/31] EngineIntegrationAgent module-codegen:stats_balance finished
+[10/31] GameplayDesignerAgent specialist-execution started
+[10/31] GameplayDesignerAgent specialist-execution finished
+[11/31] SystemDesignerAgent specialist-execution started
+[11/31] SystemDesignerAgent specialist-execution finished
+[12/31] UXDesignerAgent specialist-execution started
+[12/31] UXDesignerAgent specialist-execution finished
+[13/31] QAAgent specialist-execution started
+[13/31] QAAgent specialist-execution finished
+[14/31] BalanceAgent specialist-execution started
+[14/31] BalanceAgent specialist-execution finished
+[15/31] CombatDesignerAgent specialist-execution started
+[15/31] CombatDesignerAgent specialist-execution finished
+[16/31] ScriptingAgent specialist-execution started
+[16/31] ScriptingAgent specialist-execution finished
+[17/31] VFXAgent specialist-execution started
+[17/31] VFXAgent specialist-execution finished
+[18/31] AudioAgent specialist-execution started
+[18/31] AudioAgent specialist-execution finished
+[19/31] LevelDesignerAgent specialist-execution started
+[19/31] LevelDesignerAgent specialist-execution finished
+[20/31] AIProgrammerAgent specialist-execution started
+[20/31] AIProgrammerAgent specialist-execution finished
+[21/31] CharacterArtAgent specialist-execution started
+[21/31] CharacterArtAgent specialist-execution finished
+[22/31] EditorToolsAgent specialist-execution started
+[22/31] EditorToolsAgent specialist-execution finished
+[23/31] EnvironmentArtAgent specialist-execution started
+[23/31] EnvironmentArtAgent specialist-execution finished
+[24/31] LightingAgent specialist-execution started
+[24/31] LightingAgent specialist-execution finished
+[25/31] UIArtAgent specialist-execution started
+[25/31] UIArtAgent specialist-execution finished
+[26/31] NarrativeDesignerAgent specialist-execution started
+[26/31] NarrativeDesignerAgent specialist-execution finished
+[27/31] DevOpsAgent specialist-execution started
+[27/31] DevOpsAgent specialist-execution finished
+[28/31] PerformanceAgent specialist-execution started
+[28/31] PerformanceAgent specialist-execution finished
+[29/31] AutomationTestAgent specialist-execution started
+[29/31] AutomationTestAgent specialist-execution finished
+[30/31] TelemetryAgent specialist-execution started
+[30/31] TelemetryAgent specialist-execution finished
+[31/31] ProducerAgent final-summary started
+[31/31] ProducerAgent final-summary finished
+
+## O3DE Codegen Plan
+
+- Title: MAF agent O3DE codegen plan
+- Reason: Generated strictly from explicit o3de_codegen_spec blocks emitted by the MAF workflow.
+- Source agents: GameplayProgrammerAgent, EngineIntegrationAgent
+- Source modules: core_loop, stats_balance
+
+### Files
+- `Gem/Source/Gameplay/PlayerControllerComponent.h`
+- `Gem/Source/Gameplay/PlayerControllerComponent.cpp`
+- `Gem/Source/CoreLoop/SoulsCharacterController.h`
+- `Gem/Source/CoreLoop/SoulsCharacterController.cpp`
+- `Gem/Source/Stats/StaminaComponent.h`
+- `Gem/Source/Stats/StaminaComponent.cpp`
+
+### TypeIds
+- `PlayerControllerComponentTypeId` = `{A981D7B8-968E-4A5D-9674-BE74D3B21B8A}`
+- `SoulsCharacterControllerTypeId` = `{3295599B-97A9-4DC8-B354-C10ADE3680F4}`
+- `StaminaComponentTypeId` = `{D3E45678-B901-4CAB-8DEF-123456789ABC}`
+
+### CMake Entries
+- `Source/Gameplay/PlayerControllerComponent.h`
+- `Source/Gameplay/PlayerControllerComponent.cpp`
+- `Source/CoreLoop/SoulsCharacterController.h`
+- `Source/CoreLoop/SoulsCharacterController.cpp`
+- `Source/Stats/StaminaComponent.h`
+- `Source/Stats/StaminaComponent.cpp`
+
+### Module Includes
+- `#include "Gameplay/PlayerControllerComponent.h"`
+- `#include "CoreLoop/SoulsCharacterController.h"`
+- `#include "Stats/StaminaComponent.h"`
+
+### Module Descriptors
+- `PlayerControllerComponent::CreateDescriptor()`
+- `SoulsCharacterController::CreateDescriptor()`
+- `StaminaComponent::CreateDescriptor()`
+- `// TODO(next-run for module=stats_balance): CreateDescriptor for StaminaUIComponent integration`
+
+### Auto Include Rewrites
+- none
+
+### Validation Errors
+- Gem/Source/Stats/StaminaComponent.cpp: include `XXProject/SoulsPlayerDataBus.h` does not match any generated XXProject header/source path.
+
+### Validation Notes
+- GameplayProgrammerAgent: Implement core_loop: PlayerControllerComponent for movement, dodge, and stamina/health data emission. Single component, stub combat logic, deferred HUD and hit feedback to next run.
+- GameplayProgrammerAgent: Only core_loop module: PlayerControllerComponent handles movement (WASD), dodge (Space with stamina check), stamina regen. Health/stamina EBus events are stubbed; HUD and AttackHit component deferred to next core_loop run.
+- GameplayProgrammerAgent: Inline minimal EBus (SoulsPlayerDataBus, SoulsCombatBus) as compile-time constants to avoid dependency on SystemDesignerAgent's spec; will be replaced by actual EBus interface once approved by EngineIntegrationAgent.
+- GameplayProgrammerAgent: Input via AzFramework::InputDeviceKeyboard direct channel read (M1 compatible, no InputSystem Gem dependency). Dodge direction falls back to backward when no key held.
+- GameplayProgrammerAgent: Current health set to max on Activate; no damage system yet (deferred to combat_skills module).
+- GameplayProgrammerAgent: Does not require or modify CMakeLists beyond adding these two source files; EngineIntegrationAgent will handle Gem registration and BUILD dependencies.
+- GameplayProgrammerAgent: [deferred to next run for module=core_loop] SoulsHUDComponent for debug HUD rendering (AzFramework::DebugDisplayRequest) and AttackHitComponent for OnAttackHit hit-feedback temporary text.
+- EngineIntegrationAgent: M1 core_loop: SoulsCharacterController component skeleton with input handling, movement, attack, dodge stubs. Listens on TickBus, responds to input events. PlayerDataBus handler deferred to stats_balance module.
+- EngineIntegrationAgent: Implements core_loop module only. PlayerDataBus/CombatBus EBus interfaces not included here (belong to stats_balance / deferred).
+- EngineIntegrationAgent: Input polling done via FindProfile() for M1 prototype; future version should use InputSystemComponent.
+- EngineIntegrationAgent: Attack and dodge are stubs with AZ_TracePrintf (expandable next round).
+- EngineIntegrationAgent: No EBus event emission yet; SoulsPlayerDataBus/SoulsCombatBus handlers deferred to stats_balance module.
+- EngineIntegrationAgent: TransformBus dependency assumed available via required services. No editor/MCP prefab usage required.
+- GameplayProgrammerAgent: Implement StaminaComponent for stats_balance module. Handles stamina regeneration, consumption, and low stamina state. Supports SoulsPlayerDataBus::OnStaminaChanged notifications.
+- GameplayProgrammerAgent: STATS_BALANCE_SCOPE: Only implements core StaminaComponent for stats_balance module. The SoulsPlayerDataBus contract (OnStaminaChanged, OnLowStamina) is referenced but the bus definition itself is owned by core_loop module and is assumed already emitted by SystemDesignerAgent. If the bus is not yet defined, CMake will fail; this is by design to enforce dependency order.
+- GameplayProgrammerAgent: Regen delay after consumption prevents immediate regen after dodge/attack (UX requirement from CombatDesignerAgent).
+- GameplayProgrammerAgent: Configurable parameters (max stamina, regen rate, threshold, multiplier, delay) exposed in editor for iterative balancing.
+- GameplayProgrammerAgent: Low stamina state is detected per tick and broadcast as a discrete event (OnLowStamina) to support HUD flashing / audio feedback in later phases.
+- GameplayProgrammerAgent: Deferred for next run: AddStaminaReserve system (for avoiding negative stamina edge-case), detailed PerfBudget telemetry markers ([TELEMETRY] [STAM]), and P2P packet-aware stamina cost smoothing.
+- EngineIntegrationAgent: 为 stats_balance 模块实现 StaminaComponent，负责体力管理：消耗、恢复、低耐力广播。该组件通过 SoulsPlayerDataBus 发布事件，供 HUD/反馈使用。
+- EngineIntegrationAgent: 本 spec 仅实现 StaminaComponent，是 stats_balance 模块的核心组件。StaminaUIComponent 推迟到下次运行。
+- EngineIntegrationAgent: 使用 SoulsPlayerDataBus 发布 OnStaminaChanged 和 OnLowStamina 事件，与项目记忆中的 UI HUD 需求兼容。
+- EngineIntegrationAgent: 低耐力事件只触发一次（`m_isLowStaminaTriggered` 标志），直到恢复至 50% 以上才重置。
+- EngineIntegrationAgent: 所有外部配置（maxStamina, regenRate, lowStaminaThreshold）可通过 Editor 的 EditContext 调整。
+- EngineIntegrationAgent: 使用了 `AUTO_UUID`——实际 UUID 需代码生成时分配/替换。
+- EngineIntegrationAgent: skipped duplicate TypeId `StaminaComponentTypeId`.
+- EngineIntegrationAgent: skipped duplicate file `Gem/Source/Stats/StaminaComponent.h`.
+- EngineIntegrationAgent: skipped duplicate file `Gem/Source/Stats/StaminaComponent.cpp`.
+
+
+## O3DE Codegen Apply Report
+
+- Plan: MAF agent O3DE codegen plan
+- Applied: True
+
+### Changed Files
+- `Gem/Source/Gameplay/PlayerControllerComponent.h`
+- `Gem/Source/Gameplay/PlayerControllerComponent.cpp`
+- `Gem/Source/CoreLoop/SoulsCharacterController.h`
+- `Gem/Source/CoreLoop/SoulsCharacterController.cpp`
+- `Gem/Source/Stats/StaminaComponent.h`
+- `Gem/Include/XXProject/XXProjectTypeIds.h`
+- `Gem/xxproject_files.cmake`
+- `Gem/Source/XXProjectModule.cpp`
+
+### Skipped Files
+- `Gem/Source/Stats/StaminaComponent.cpp`
+- `Source/Stats/StaminaComponent.cpp (file not applied)`
+
+### Validation
+- GameplayProgrammerAgent: Implement core_loop: PlayerControllerComponent for movement, dodge, and stamina/health data emission. Single component, stub combat logic, deferred HUD and hit feedback to next run.
+- GameplayProgrammerAgent: Only core_loop module: PlayerControllerComponent handles movement (WASD), dodge (Space with stamina check), stamina regen. Health/stamina EBus events are stubbed; HUD and AttackHit component deferred to next core_loop run.
+- GameplayProgrammerAgent: Inline minimal EBus (SoulsPlayerDataBus, SoulsCombatBus) as compile-time constants to avoid dependency on SystemDesignerAgent's spec; will be replaced by actual EBus interface once approved by EngineIntegrationAgent.
+- GameplayProgrammerAgent: Input via AzFramework::InputDeviceKeyboard direct channel read (M1 compatible, no InputSystem Gem dependency). Dodge direction falls back to backward when no key held.
+- GameplayProgrammerAgent: Current health set to max on Activate; no damage system yet (deferred to combat_skills module).
+- GameplayProgrammerAgent: Does not require or modify CMakeLists beyond adding these two source files; EngineIntegrationAgent will handle Gem registration and BUILD dependencies.
+- GameplayProgrammerAgent: [deferred to next run for module=core_loop] SoulsHUDComponent for debug HUD rendering (AzFramework::DebugDisplayRequest) and AttackHitComponent for OnAttackHit hit-feedback temporary text.
+- EngineIntegrationAgent: M1 core_loop: SoulsCharacterController component skeleton with input handling, movement, attack, dodge stubs. Listens on TickBus, responds to input events. PlayerDataBus handler deferred to stats_balance module.
+- EngineIntegrationAgent: Implements core_loop module only. PlayerDataBus/CombatBus EBus interfaces not included here (belong to stats_balance / deferred).
+- EngineIntegrationAgent: Input polling done via FindProfile() for M1 prototype; future version should use InputSystemComponent.
+- EngineIntegrationAgent: Attack and dodge are stubs with AZ_TracePrintf (expandable next round).
+- EngineIntegrationAgent: No EBus event emission yet; SoulsPlayerDataBus/SoulsCombatBus handlers deferred to stats_balance module.
+- EngineIntegrationAgent: TransformBus dependency assumed available via required services. No editor/MCP prefab usage required.
+- GameplayProgrammerAgent: Implement StaminaComponent for stats_balance module. Handles stamina regeneration, consumption, and low stamina state. Supports SoulsPlayerDataBus::OnStaminaChanged notifications.
+- GameplayProgrammerAgent: STATS_BALANCE_SCOPE: Only implements core StaminaComponent for stats_balance module. The SoulsPlayerDataBus contract (OnStaminaChanged, OnLowStamina) is referenced but the bus definition itself is owned by core_loop module and is assumed already emitted by SystemDesignerAgent. If the bus is not yet defined, CMake will fail; this is by design to enforce dependency order.
+- GameplayProgrammerAgent: Regen delay after consumption prevents immediate regen after dodge/attack (UX requirement from CombatDesignerAgent).
+- GameplayProgrammerAgent: Configurable parameters (max stamina, regen rate, threshold, multiplier, delay) exposed in editor for iterative balancing.
+- GameplayProgrammerAgent: Low stamina state is detected per tick and broadcast as a discrete event (OnLowStamina) to support HUD flashing / audio feedback in later phases.
+- GameplayProgrammerAgent: Deferred for next run: AddStaminaReserve system (for avoiding negative stamina edge-case), detailed PerfBudget telemetry markers ([TELEMETRY] [STAM]), and P2P packet-aware stamina cost smoothing.
+- EngineIntegrationAgent: 为 stats_balance 模块实现 StaminaComponent，负责体力管理：消耗、恢复、低耐力广播。该组件通过 SoulsPlayerDataBus 发布事件，供 HUD/反馈使用。
+- EngineIntegrationAgent: 本 spec 仅实现 StaminaComponent，是 stats_balance 模块的核心组件。StaminaUIComponent 推迟到下次运行。
+- EngineIntegrationAgent: 使用 SoulsPlayerDataBus 发布 OnStaminaChanged 和 OnLowStamina 事件，与项目记忆中的 UI HUD 需求兼容。
+- EngineIntegrationAgent: 低耐力事件只触发一次（`m_isLowStaminaTriggered` 标志），直到恢复至 50% 以上才重置。
+- EngineIntegrationAgent: 所有外部配置（maxStamina, regenRate, lowStaminaThreshold）可通过 Editor 的 EditContext 调整。
+- EngineIntegrationAgent: 使用了 `AUTO_UUID`——实际 UUID 需代码生成时分配/替换。
+- EngineIntegrationAgent: skipped duplicate TypeId `StaminaComponentTypeId`.
+- EngineIntegrationAgent: skipped duplicate file `Gem/Source/Stats/StaminaComponent.h`.
+- EngineIntegrationAgent: skipped duplicate file `Gem/Source/Stats/StaminaComponent.cpp`.
+- ERROR: Gem/Source/Stats/StaminaComponent.cpp: include `XXProject/SoulsPlayerDataBus.h` does not match any generated XXProject header/source path.
+- Verified generated file path: `Gem/Source/Gameplay/PlayerControllerComponent.h`.
+- Verified generated file path: `Gem/Source/Gameplay/PlayerControllerComponent.cpp`.
+- Verified generated file path: `Gem/Source/CoreLoop/SoulsCharacterController.h`.
+- Verified generated file path: `Gem/Source/CoreLoop/SoulsCharacterController.cpp`.
+- Verified generated file path: `Gem/Source/Stats/StaminaComponent.h`.
+- CMake entry `Source/Stats/StaminaComponent.cpp` was requested but is not visible in xxproject_files.cmake.
+
+[MCP 1/5] o3de_level_blockout_generate by LevelDesignerAgent dry_run=True status=planned
+[MCP 2/5] o3de_entity_create by LevelDesignerAgent dry_run=True status=planned
+[MCP 3/5] o3de_component_set_property by LevelDesignerAgent dry_run=True status=planned
+[MCP 4/5] o3de_component_add by LevelDesignerAgent dry_run=True status=planned
+[MCP 5/5] o3de_lighting_setup by EditorToolsAgent dry_run=True status=planned
+
+## Editor MCP Action Plan
+
+- Title: MAF agent Editor MCP dry-run plan
+- Reason: Planned strictly from explicit editor_action_spec blocks emitted by the MAF workflow.
+- Source agents: LevelDesignerAgent, EditorToolsAgent, LightingAgent
+
+### Planned Tool Calls
+- `o3de_level_blockout_generate` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+- `o3de_entity_create` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_set_property` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_component_add` by `LevelDesignerAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `low_risk_write`
+  - approval: `dry_run_first`
+- `o3de_lighting_setup` by `EditorToolsAgent`
+  - dry_run: `True`
+  - status: `planned`
+  - risk: `batch_write`
+  - approval: `human_required`
+
+### Validation Notes
+- LevelDesignerAgent: 创建 M1 训练场 (M1_TrainingGround) 的灰盒场景布局。这是首个可玩场景的 Editor 操作集合。
+- LevelDesignerAgent: 此操作依赖于 GameplayProgrammerAgent 和 EngineIntegrationAgent 完成代码构建，Editor 重启并加载新组件（SoulsCharacterController 等）后才能执行。
+- LevelDesignerAgent: 所有实体名称和位置字段必须与 LevelDesignerAgent 的 M1_TrainingGround_Design.md 文档完全一致。
+- LevelDesignerAgent: 所有组件（TransformComponent, MeshComponent, PhysXColliderComponent 等）均为 O3DE 内置组件，不依赖自定义 C++ 组件。
+- LevelDesignerAgent: 此次操作仅涉及灰盒几何体，不涉及任何材质、纹理或 UI Canvas。
+- LevelDesignerAgent: 创建第一个可玩的灰盒布局。必须等待 GameplayProgrammerAgent 和 EngineIntegrationAgent 的代码构建通过，Editor 重启后执行。
+- EditorToolsAgent: Create M1_TrainingGround scenario entities for core loop testing.
+- EditorToolsAgent: All custom C++ components (SoulsCharacterController) are attached at runtime by GameplayProgrammerAgent, not via Editor.
+- EditorToolsAgent: This scenario does not depend on custom C++ components being in the Editor component list.
+- EditorToolsAgent: Entity names must exactly match the contracts defined by GameplayProgrammerAgent (PlayerSpawnPoint).
+- LevelDesignerAgent: Create the default ground plane.
+- LevelDesignerAgent: Set the Ground Plane mesh and scale.
+- LevelDesignerAgent: Add PhysXCollider to Target_Stake for attack detection.
+- LightingAgent: 为 M1_TrainingGround 场景应用初始光照和后期处理配置。
+- LightingAgent: 此操作依赖 LevelDesignerAgent 已经创建了 M1_TrainingGround 场景。
+- LightingAgent: 所有组件均使用 O3DE Atom 默认组件，不引入自定义 C++ 代码。
+- LightingAgent: 必须等待 Codegen/Build 通过? 否，本操作不依赖任何 C++ 组件。
+- LightingAgent: 执行后，应在 PIE 模式下检查 Player_Cube 的光照面是否清晰，场景是否无死黑区域。
+- EditorToolsAgent: 根据 LightingAgent 的 M1 光照规划，为灰盒场景配置光源和后期处理。
+
+
+## Game Feature Package
+
+- Title: MAF Game Feature Package
+- Task: 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### Stages
+1. **Design and Memory Intake**
+   - status: `completed`
+   - owner: `ProducerAgent`
+   - summary: MAF agents loaded persistent memory, selected the production agents, and produced the feature plan.
+   - outputs:
+     - `Workflow report`
+     - `Updated project memory`
+2. **Dynamic Module Coverage**
+   - status: `completed`
+   - owner: `ProducerAgent / ModuleRouter`
+   - summary: The request was expanded into dynamic game-system modules before code and Editor stages.
+   - outputs:
+     - `core_loop [M1]: Core Loop and Player Verbs`
+     - `stats_balance [M1]: Stats, Progression, and Balance`
+     - `combat_skills [M2]: Skill and Combat System`
+     - `enemy_ai [M3]: Enemy and AI System`
+     - `level_world [M1]: Level, Encounter, and World Structure`
+     - `inventory_items [M3]: Inventory and Item System`
+     - `weapons [M2]: Weapon System`
+     - `avatar_character [M2]: Avatar and Character System`
+     - `narrative_dialogue [M4]: Narrative and Dialogue System`
+     - `ui_hud [M3]: UI, HUD, and Menus`
+     - `feedback_audio_vfx [M2]: Feedback, Audio, and VFX`
+     - `quest_progress [M4]: Quest and Progress System`
+     - `save_persistence [M4]: Save, Progression Persistence, and Runtime Data`
+   - next gate: Every selected module should be mapped to design agents and code-output agents.
+3. **C++ Gameplay Slice**
+   - status: `blocked`
+   - owner: `GameplayProgrammerAgent / EngineIntegrationAgent`
+   - summary: Codegen preflight found compile-risk errors before files were applied.
+   - outputs:
+     - `Gem/Source/Stats/StaminaComponent.cpp: include `XXProject/SoulsPlayerDataBus.h` does not match any generated XXProject header/source path.`
+   - next gate: Rerun the engineering agents so they correct o3de_codegen_spec before apply/build.
+6. **Editor MCP Scene Package**
+   - status: `dry_run`
+   - owner: `LevelDesignerAgent / EditorToolsAgent / EnvironmentArtAgent`
+   - summary: Workflow found explicit editor_action_spec blocks and converted them to MCP dry-run tool plans.
+   - outputs:
+     - `o3de_level_blockout_generate by LevelDesignerAgent`
+     - `o3de_entity_create by LevelDesignerAgent`
+     - `o3de_component_set_property by LevelDesignerAgent`
+     - `o3de_component_add by LevelDesignerAgent`
+     - `o3de_lighting_setup by EditorToolsAgent`
+   - next gate: Review dry-run, then approve HTTP MCP execution in a later execution stage.
+7. **Approval and Continuation Gates**
+   - status: `planned`
+   - owner: `ProducerAgent / User`
+   - summary: The package records what can be applied now and what needs manual approval before mutating code, assets, or levels.
+   - outputs:
+     - `C++ apply gate`
+     - `Editor MCP dry-run approval gate`
+     - `Build validation gate`
+   - next gate: Use the next run to continue from memory after approval/build results are known.
+
+### Build Commands
+- none
+
+### Package Notes
+- C++ stage is blocked by codegen preflight errors; do not build until the emitting agents correct the spec.
+- Editor stage is dry-run only; HTTP MCP execution is intentionally not invoked yet.
+- A full game requires repeated packages: M1 playable slice, M2 combat, M3 enemies/AI, M4 polish and validation.
+- Editor MCP scene/entity output is ordered after codegen and Editor build validation.
+
+Report written: G:/AXX/O3DE/Projects/XXProject/maf/docs/runs/soullike_run_e2e_v2.md

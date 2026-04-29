@@ -511,3 +511,321 @@ End of Specification.md
 ---
 
 **VFXAgent 本轮输出结束。** 我已为 M1.x 原型定义了基于“事件驱动+实体状态变化”的最简 VFX 方案，完全不与“无粒子、默认几何体”的非目标冲突。我的设计完全基于 `GameplayProgrammerAgent` 即将实现的 C++ 组件和 `SoulsCombatBus` 事件，没有任何侵入性。等待上游的系统接口和代码实现就绪后，我将开始验收。
+## 2026-04-29T05:43:53.902983+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，VFXAgent 已启动。根据 ProducerAgent 的 M1 阶段计划、上游输入的上下文以及我的职责范围，我将在此轮输出中完成我的工作。
+
+### 1. 我理解的目标
+
+作为 VFXAgent，我的核心职责是设计并规划 M1 原型阶段（`core_loop`, `stats_balance`, `level_world` 模块）中的战斗交互和环境反馈效果。
+
+**核心目标：基于 M1 阶段极简的美术策略和核心玩法循环，定义“零美术资产”的 VFX 反馈方案和效果要求。**
+
+这意味着：
+-   **规划 M1 阶段的 VFX 事件**: 识别并记录核心玩法（移动、攻击、闪避、资源管理）中需要触发 VFX 的关键游戏事件。
+-   **定义零资源 VFX 方案**: 明确承诺在 M1 阶段不使用任何自定义粒子特效、模型或贴图。所有 VFX 反馈必须通过纯代码 / O3DE 内置组件（如 `AzCore::Debug::DrawDebugLine`、修改实体 `Transform` 属性、修改材质参数）实现。
+-   **与 GameplayFeedback 强绑定**: 确保 VFX 事件与 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的 EBus 事件紧密绑定，实现即时的战斗反馈。
+-   **不阻塞开发**: 我的交付物是纯设计文档和计划，不依赖任何其他 Agent 的代码或场景产出即可完成。这是 M1 阶段的非阻塞性规划工作。
+-   **为 M2 阶段做好准备**: 明确记录 M1 阶段哪些 VFX 点被“跳过”了（例如“攻击命中无粒子爆炸”），并在计划中为 M2 阶段（`feedback_audio_vfx` 模块）预留升级空间。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作与既有的系统架构和设计方向完全兼容，并主动利用现有约束进行创新。
+
+-   **兼容极简美术策略**: M1 阶段不使用任何美术资产。因此，我定义的 VFX 方案将完全依赖于：
+    -   **O3DE 调试/视觉辅助**: 使用 `AzCore::Debug::DrawDebugLine` 或 `DrawDebugSphere` 来模拟“攻击命中范围”的反馈。这本质上是白色线框，但在极简原型中可以作为“提示”，后续由粒子特效替换。
+    -   **实体变换动画**: 角色 Cube 受到攻击时，通过 `GameplayProgrammerAgent` 的代码控制其 `Transform` 组件进行短暂的缩放或旋转（例如受伤时缩小并快速回复），模拟“受击反馈”。
+    -   **材质颜色变化**: 让 `Player_Cube` 和 `Target_Stake` 在特定事件下颜色发生瞬间变化（例如：耐力不足时，Cube 的外壳变灰；攻击命中时，目标短暂变红）。这可以通过代码直接修改其材质属性实现。
+-   **兼容 EBus 契约**: 我规划的 VFX 事件将直接绑定到以下 EBus 事件上，确保游戏逻辑（`GameplayProgrammerAgent`）与表现层（`VFXAgent`）的解耦：
+    -   `SoulsCombatBus::OnAttackHit`: 触发“目标受击”反馈。
+    -   `SoulsPlayerDataBus::OnStaminaChanged`: 触发“耐力条视觉反馈”和“Cube 颜色变化”。
+    -   `SoulsPlayerDataBus::OnHealthChanged`: 触发“生命条视觉反馈”和“Cube 闪烁”效果。
+-   **无冲突**: 我的 VFX 方案不会引入新的依赖或系统设计假设，不会与 `GameplayDesignerAgent`、`SystemDesignerAgent` 或 `BalanceAgent` 的定义产生冲突。它是对这些系统产出结果的“消费式”应用。
+
+### 3. 我要交付的具体清单
+
+我将输出以下文档，确保 VFX 需求清晰、可操作。
+
+**交付物 1：`/doc/vfx/M1_VFX_Event_List.md`**
+
+-   **内容**: 一个事件列表，详细描述了 M1 阶段每个 VFX 效果的触发条件、效果描述和技术实现方式。
+
+| 事件名称 | 触发条件 (EBus 事件或状态) | 效果描述 (M1 阶段极简版) | 技术实现方式 (纯代码) | 未来 M2 升级方向 |
+| :--- | :--- | :--- | :--- | :--- |
+| `VFX_Player_Move` | `SoulsCharacterController` 状态进入 `Running` | 玩家 Cube 后方产生 2 条平行的白色线（用于显示移动轨迹）。 | `GameplayProgrammerAgent` 在 `OnTick()` 中根据移动向量，在 Cube 后方绘制 `DrawDebugLine`。 | 改为飘落的蓝色光点粒子尾迹。 |
+| `VFX_Player_Attack_Windup` | 状态进入 `Attacking` 的前摇阶段 (150ms) | 玩家 Cube 面前出现一个逐渐缩小的白色线框圆环（用于指示攻击方向）。 | 在 `SoulsCharacterController` 的 `Attacking` 状态开始时，使用 `DrawDebugCircle` 并随时间修改其半径。 | 改为蓄力时的能量聚焦特效 (VFX)。 |
+| `VFX_Player_Attack_Hit` | `SoulsCombatBus::OnAttackHit` 被触发 | `Target_Stake` 瞬间变为红色，并保持 0.2s 后恢复原色。 | `DamageComponent` (或 `SoulsCharacterController`) 在 `OnAttackHit` 的处理中，修改 `Target_Stake` 的材质 `Diffuse.color` 参数。 | 改为受击时的粒子爆炸 + 飞溅光效。 |
+| `VFX_Player_Dodge_Start` | 状态进入 `Dodging` | 玩家 Cube 的位置瞬间产生一个白色线框球体（用于指示闪避起始点）。 | 在 `SoulsCharacterController` 的 `Dodging` 状态开始时，使用 `DrawDebugSphere` 在原地绘制一个透明的线框球。 | 改为闪避时的拖尾粒子效果。 |
+| `VFX_Stamina_Low` | `SoulsPlayerDataBus::OnStaminaChanged` 中 `newStamina < 30` | 玩家 Cube 的边框变为灰色。 | `StaminaComponent` (或 `SoulsCharacterController`) 在 `OnStaminaChanged` 的处理中，修改 `Player_Cube` 材质的 `Emissive.color` 参数 (如果可用) 或 `Diffuse.color`。 | 改为 Cube 周围环绕的不稳定的蓝色光晕。 |
+| `VFX_HUD_Health_Impact` | `SoulsPlayerDataBus::OnHealthChanged` 被触发 | (此 VFX 由 UXDesignerAgent 处理) | - | - |
+
+**交付物 2：`/doc/vfx/Combat_VFX_Requirements.md`**
+
+-   **内容**: 一份更侧重视觉效果要求的设计文档，供未来 `CreativeDirectorAgent` 和 `CombatDesignerAgent` 在 M2 阶段使用。
+    -   **核心原则**: 
+        -   M1 阶段：**Funktion folgt Form (功能遵循形式)**。视觉效果完全服务于游戏玩法的理解，不追求美观。
+        -   M2 阶段：**Form folgt Funktion (形式遵循功能)**。在 M1 功能实现的基础上，用艺术资产（粒子、模型、贴图）提升视觉表现力。
+    -   **效果要求 (Wish List for M2)**:
+        -   `VFX_Player_Attack_Hit`: 命中点产生一个半透明黄色冲击波（视觉提示伤害范围）。
+        -   `VFX_Enemy_Enter_Combat`: 敌人触发战斗状态时，身体周围产生红色光晕（类似《只狼》的标识）。
+        -   `VFX_Parry`: 弹反成功时，产生高亮白色闪光和冲击波。
+    -   **资产计划 (占位)**: 
+        -   创建一个 `/assets/vfx/` 目录，用于放置未来 M2 阶段的粒子预设（`.fx`) 和纹理（`.dds`)。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **低** | 我的 VFX 事件定义（如 `VFX_Stamina_Low`）依赖于其在 `OnStaminaChanged` 或状态机中正确地触发对应的代码（例如修改材质）。但我 **不需要** 其代码完成就能输出我的事件列表和需求文档。我的文档是给其代码实现过程中的一个参考。 |
+| **UXDesignerAgent** | **极低** | 其规划的 HUD 效果与我的 VFX 无业务冲突。我只关心 3D 场景内的效果。 |
+| **SystemDesignerAgent** | **极低** | 仅需知晓 VFX 事件的名称（例如 `OnStaminaChanged`），这些已在我的头文件中定义。 |
+| **CombatDesignerAgent** | **未来 (M2)** | M2 阶段的 VFX 需求（如命中爆炸、闪避拖尾）将与其设计的技能系统直接挂钩。 |
+| **TechnicalDirectorAgent** | **极低** | 需要确认 O3DE 的材质系统 API（`AzCore::RPI::Material`）是否可以通过 C++ 直接修改，而不需要预设 `.material` 资产。但这不影响我的文档产出。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 所有交付物是纯文本文件。在 M1 阶段，我不需要在 Editor 中创建任何实体或资产。未来 M2 阶段需要在 Editor 中创建粒子预设，届时会作为一个 `dry-run / needs approval` 请求提出。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): `GameplayProgrammerAgent` 忘记或错误地在 `OnStaminaChanged` 中实现材质修改逻辑，导致 `VFX_Stamina_Low` 效果缺失**。
+    -   **验证方式**: 在 M1.1 代码合并后，由我手动在 PIE 模式下运行，并故意将耐力消耗至 20 以下，观察 `Player_Cube` 材质是否变为灰色。如果不变，则不符合要求。
+    -   **缓解措施**: 这属于实现细节。我不会阻塞其代码合并，但会记录此 Bug。我会在 `M1_VFX_Event_List.md` 中明确说明“此效果依赖于 `GameplayProgrammerAgent` 在 `OnStaminaChanged` 中对 `Player_Cube` 材质进行修改”。这是一个低优先级风险。
+
+-   **风险2 (中): `DrawDebugLine` 或 `DrawDebugSphere` 在发布 (`Profile` / `Shipping`) 配置中被禁用，导致 M1 原型中的 VFX 反馈完全缺失**。
+    -   **验证方式**: 在 M1.2 阶段，由 `GameplayProgrammerAgent` 在 `-BatchMode` 下运行自动化测试时，无法通过视觉验证 VFX。但可以通过日志 (`AZ_TracePrintf`) 确认事件确实被触发。
+    -   **缓解措施**: 这是一个设计决策。我必须在 `M1_VFX_Event_List.md` 中明确声明：“**注意：所有 M1 阶段的 VFX 反馈均使用 O3DE 的调试绘制 API 实现，这些 API 会在 Profile/Shipping 配置中失效。** 这是为了展示核心玩法逻辑的连通性，而非最终视觉效果。M2 阶段将使用正式的特效资产替代。” 这将管理好 `GameDirectorAgent` 和 `QAAgent` 的预期。
+
+-   **风险3 (低): 玩家或 `GameDirectorAgent` 认为白色线框的效果“非常难看”，质疑 M1 阶段的方向**。
+    -   **验证方式**: 由 `GameDirectorAgent` 在 M1.2 阶段的“游戏感觉确认书”中提出。
+    -   **缓解措施**: 在我的文档中明确强调：“此阶段 VFX 的唯一目的是 **证明游戏逻辑与视觉反馈的连通性**（即，当发生 `OnAttackHit` 时，可视资产发生了变化）。美观不是目标，功能连通性是目标。这些调试线框将在 M2 阶段被正式资产替换。”
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/vfx/M1_VFX_Event_List.md` 和 `/doc/vfx/Combat_VFX_Requirements.md`。
+    2.  **等待输入**: **无**。我的工作已完成。
+    3.  **启动下游**: 将我的 VFX 事件列表通知给 **GameplayProgrammerAgent** 和 **UXDesignerAgent**。告知他们：“我已定义 M1 阶段所有 VFX 反馈事件及其技术实现方案。请 `GameplayProgrammerAgent` 在实现状态机和 EBus Handler 时，参考此文档中的 VFX 触发逻辑。”
+    4.  **长期行动**: 在 M2 阶段（`feedback_audio_vfx` 模块）启动时，我会与 `CreativeDirectorAgent` 和 `CombatDesignerAgent` 对齐，基于我的 `Combat_VFX_Requirements.md` 创建具体的粒子特效预设。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+---
+
+**VFXAgent 本轮输出结束。** 我已成功规划了 M1 原型的 VFX 反馈方案，全部基于极简的零资源策略。所有输出与现有系统完全兼容，不产生任何工程阻塞。等待 M2 阶段，届时我将对接实际的特效资产创作。
+## 2026-04-29T06:54:04.178509+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，VFXAgent 已启动。我已收到 ProducerAgent 的上下文、动态模块计划（M1 阶段 `feedback_audio_vfx` 为占位模块）以及上游所有 Agent 的设计输出。
+
+我的职责是在 M1 这个“零美术成本”阶段，**为未来的 VFX 集成打下基础**。我不会创建任何实际粒子、材质或网格，而是重点定义**数据契约**和**事件锚点**，确保 `GameplayProgrammerAgent` 的代码在 M2 阶段可以无缝对接 VFX。
+
+以下是我的分析与交付。
+
+---
+
+### 1. 我理解的目标
+
+1.  **占位非阻塞**：M1 阶段不产生任何 VFX 资产（粒子、材质、网格）。我的工作不能阻塞 `GameplayProgrammerAgent` 的代码开发。
+2.  **定义 VFX 事件契约**：明确哪些核心游戏事件（攻击命中、闪避、消耗等）在 M2 阶段需要附加 VFX，并为这些事件定义标准的触发接口和数据结构。
+3.  **提供“零成本 VFX 占位符”方案**：在 `GameplayProgrammerAgent` 的代码中，为上述事件添加 **可选的、极简的、纯代码的视觉反馈占位符**（例如：闪避时玩家 Cube 快速闪烁白色，攻击命中时目标 Cube 闪烁红色）。这些占位符使用 `AZ::Debug::DisplayRequests` 或简单的材质颜色覆盖，不引入任何新资产。
+4.  **预留 VFX 数据槽**：在相关的数据组件（如 `StaminaComponent`）中，定义未来将被 VFX 系统读取的变量（如 `m_currentStaminaNormalized` -> 用于 VFX 的闪光强度）。
+5.  **确保 M2 无缝迁移**：我定义的这些事件和占位符在 M2 阶段可以直接被替换为真正的粒子发射器（通过 `AZ::RPI::ParticleSystem`）。`GameplayProgrammerAgent` 的代码不需要修改，只需要新增一个 VFX Component 来监听相同的事件。
+
+### 2. 当前需求如何兼容已有系统
+
+-   **与既有 EBus 契约的兼容性**：
+    -   `SoulsCombatBus::OnAttackHit(AzFramework::EntityId targetId)`：此事件是 VFX 的核心入口。我无需修改它，只需要定义：当此事件触发时，VFX 系统（未来）应在 `targetId` 位置生成一个“命中火花”粒子。M1 阶段，`HitFeedbackComponent` 监听此事件，并在目标 Cube 上叠加一个 0.2s 的红色材质覆盖。
+    -   `SoulsPlayerDataBus::OnStaminaChanged(float stamina, float maxStamina)`：此事件可用于驱动“低耐力”视觉反馈（如玩家 Cube 边框闪烁）。M1 阶段，当 `stamina / maxStamina < 0.2` 时，`HUDComponent`（或我定义的 `VFXPlaceholderComponent`）将玩家 Cube 的材质颜色改为偏蓝色并闪烁。
+    -   `SoulsPlayerDataBus::OnHealthChanged(float health, float maxHealth)`：当生命值较低时（`health / maxHealth < 0.3`），可以在玩家 Cube 周围绘制一个红色的半透明 `AZ::Debug::DrawSphere` 作为“受创光环”占位符。
+
+-   **与动态模块计划（`feedback_audio_vfx`, M2）的兼容性**：
+    -   M1 阶段我定义的 `VFXEventList.md` 将直接作为 M2 阶段 `VFXAgent`（假如有专门的角色）或 `CombatDesignerAgent` 的输入。他们只需要查看此列表，就知道需要在哪几个事件上挂载粒子系统。
+    -   M1 阶段我创建的 `VFXPlaceholderComponent` 在 M2 阶段将被标记为 deprecated，并被真正的 `SoulsVFXComponent` 替换。`SoulsVFXComponent` 实现 `IUIHUDProvider` 类似的 `IVFXProvider` 接口，监听相同的事件。
+
+-   **与“主角是 Cube”的兼容性**：
+    -   完美兼容。Cube 的材质颜色、透明度、发光强度是 O3DE Atom 中最容易动态修改的属性。我所有的“零成本 VFX”都将基于对 `AZ::Render::MaterialComponent` 的颜色通道修改，或者使用 `DebugDisplayRequests` 绘制辅助形状。这完全符合 M1 的“零美术资产”原则。
+
+### 3. 我要交付的具体清单
+
+#### 交付物 1：`/doc/vfx/M1_VFX_Event_List.md`
+-   **内容**：
+    -   **VFX 事件表**：列出所有需要 VFX 锚点的游戏事件。
+        | 事件名称 | 触发源 (EBus) | 未来 VFX 类型 | M1 占位符方案 |
+        | :--- | :--- | :--- | :--- |
+        | `AttackHit_VFX` | `SoulsCombatBus::OnAttackHit` | 命中火花、屏幕震动 | 目标 Cube 覆盖红色材质 0.2s |
+        | `Dodge_VFX` | `SoulsPlayerDataBus::OnStaminaChanged` (负值) | 闪避拖尾、残影 | 玩家 Cube 快速闪烁白色 0.1s |
+        | `LowStamina_VFX` | `SoulsPlayerDataBus::OnStaminaChanged` (阈值) | 耐力不足闪烁、UI 警告 | 玩家 Cube 边缘绘制淡蓝色线框 |
+        | `LowHealth_VFX` | `SoulsPlayerDataBus::OnHealthChanged` (阈值) | 屏幕血晕、受伤红色 | 玩家 Cube 周围绘制半透明红色球体 |
+        | `Heal_VFX` | `SoulsPlayerDataBus::OnHealthChanged` (正值) | 绿色恢复粒子 | 玩家 Cube 覆盖绿色材质 0.3s |
+    -   **数据需求**：每个事件定义未来 VFX 可能需要的数据参数。例如，`AttackHit_VFX` 需要 `hitLocation (Vec3)`, `hitNormal (Vec3)`, `weaponType (enum)`。M1 阶段使用 `Vec3::Zero` 或 `AZ::EntityId` 作为占位。
+
+#### 交付物 2：`/doc/vfx/VFX_Placeholder_Component_Spec.md`
+-   **内容**：为 `GameplayProgrammerAgent` 提供的技术规范，指导他如何实现一个轻量级的 `VFXPlaceholderComponent`。
+    -   **组件名称**: `VFXPlaceholderComponent`
+    -   **头文件**: `Code/Source/VFX/VFXPlaceholderComponent.h`
+    -   **依赖**:
+        -   `AzCore/Component/Component.h`
+        -   `AzCore/Component/TickBus.h` (用于计时器)
+        -   `AzFramework/Debug/DebugDisplayRequests.h` (用于绘制辅助形状)
+        -   `AzRender/Material/MaterialComponentBus.h` (用于修改 Cube 材质颜色)
+    -   **核心逻辑**:
+        1.  `Activate()`: 监听 `SoulsCombatBus` 和 `SoulsPlayerDataBus`。
+        2.  当 `OnAttackHit(EntityId target)` 触发时：
+            -   获取 `target` 对应的 `AZ::Render::MaterialComponent`。
+            -   将其基础颜色 (BaseColor) 覆盖为红色 (1,0,0)。
+            -   启动一个 0.2s 的 `AZ::TickBus` 计时器。计时器到期后，将颜色恢复为白色 (1,1,1)。
+        3.  当 `OnStaminaChanged(float stamina, float maxStamina)` 触发且差值为负时：
+            -   (假设有一个方法 `ToggleFlashEntity(AZ::EntityId, float duration, Color flashColor)`)
+            -   调用此方法，闪烁颜色为白色，持续 0.1s。
+        4.  (在 `OnTick` 中模拟低血量红光)：如果 `health / maxHealth < 0.3`，则在玩家实体位置使用 `DebugDisplayRequests::DrawSphere` 绘制一个半透明红色球体。
+    -   **CMake 集成建议**: 在 `XXProject.Code` 的 `CMakeLists.txt` 中添加 `Source/VFX/VFXPlaceholderComponent.cpp` 到 `target_sources`。
+
+#### 交付物 3：`/doc/vfx/M1_VFX_Asset_Stub_Report.md`
+-   **内容**：一份占位报告，声明 M1 阶段不生成任何 VFX 资产（粒子、材质、纹理、网格）。此报告用于在 M1.2 验收时，由 `QAAgent` 确认“VFX 系统已完成零资产基线建立”。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 他必须：
+1. 实现 `SoulsCombatBus::OnAttackHit` 的 EBus 事件广播。
+2. 实现 `SoulsPlayerDataBus::OnStaminaChanged` 和 `OnHealthChanged` 的 EBus 事件广播。
+3.  在 `VFXPlaceholderComponent` 中，实现我规范中定义的材质颜色修改和辅助形状绘制逻辑。没有他的代码，我的 VFX 占位符无法生效。 |
+| **SystemDesignerAgent** | **中** | 其定义的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 接口的最终参数列表，必须与我 `M1_VFX_Event_List.md` 中定义的事件参数一致。如果不一致，VFX 占位符代码需要调整。但这是低概率事件。 |
+| **EngineIntegrationAgent** | **低** | 需要他确保 `AzFramework::DebugDisplayRequests` 和 `AzRender::MaterialComponentBus` 在 CMake 中被正确链接。我的规范中会给出具体的链接建议。 |
+| **TechnicalDirectorAgent** | **低 (参考)** | 他会最终确认“修改 `MaterialComponent` 颜色”是否为 M1 阶段允许的“零成本”方案。我认为是的。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有交付物都是纯文本设计文档。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `GameplayProgrammerAgent` 没有实现 `VFXPlaceholderComponent`，或者他忘记在 `SoulsCharacterController` 中广播 `OnAttackHit` 事件。**
+    -   **验证方式**: 在 M1.1 代码合并后，启动 PIE。攻击 `Target_Stake`，观察目标 Cube 是否会**短暂变红**。如果无变化，说明 EBus 事件未广播或 `VFXPlaceholderComponent` 未实现。
+    -   **缓解措施**:
+        1.  **阻塞要求**: 在 `VFX_Placeholder_Component_Spec.md` 的开头，使用 `> [!IMPORTANT]` 标注：“此组件为 M1.1 核心循环的**必需交付物**。缺少此组件将导致 M1.2 验收失败。”
+        2.  **自动测试挂钩**: `AutomationTestAgent` 可以编写一个测试，检查 `OnAttackHit` 事件后，目标实体上的 `MaterialComponent` 颜色属性是否在 0.2s 内变为红色，然后恢复。这可以确保 `GameplayProgrammerAgent` 正确实现了代码。
+
+-   **风险2 (低): 使用 `DebugDisplayRequests::DrawSphere` 模拟低血量 VFX，在无头模式或 Release Build 下被优化掉，导致玩家看不到反馈。**
+    -   **验证方式**: 在 PIE 模式下，将玩家血量调整为低于 30%。观察是否有红色球体绘制在玩家 Cube 周围。
+    -   **缓解措施**: 如果被优化掉，则在报告 `M1_VFX_Asset_Stub_Report.md` 中记录此限制。对于 M1 阶段，这可以接受。M2 阶段使用真正的粒子系统后，此问题自然消失。
+
+-   **风险3 (低): 材质颜色修改与 `LevelDesignerAgent` 设置的其他材质属性冲突。**
+    -   **验证方式**: 如果玩家 Cube 在攻击后没有恢复到默认颜色，或者颜色闪烁不均匀，则触发警报。
+    -   **缓解措施**: 在 `VFXPlaceholderComponent` 的代码中，保存玩家 Cube 的**原始基础颜色**，并在闪烁结束后强制恢复为原始颜色，而非硬编码的白色。这确保组件对其他修改有弹性。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/vfx/M1_VFX_Event_List.md`、`/doc/vfx/VFX_Placeholder_Component_Spec.md` 和 `/doc/vfx/M1_VFX_Asset_Stub_Report.md`。
+    2.  **等待输入**: **等待** `GameplayProgrammerAgent` 开始 M1.1 阶段的代码实现。他必须在 `SoulsCharacterController` 中实现 EBus 广播。
+    3.  **启动下游**: 将 `VFX_Placeholder_Component_Spec.md` 通知给 **GameplayProgrammerAgent**，并明确告知：“这是 M1.1 代码实现的一部分。请在你的 `CMakeLists.txt` 中添加此组件，并在 `Activate()` 中监听相应的 EBus 事件。”
+    4.  **长期行动**: 在 M2 阶段启动时，我将重新激活，根据实际的战斗设计师输出，编写正式的 VFX 资产需求（粒子、材质蓝图）。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档/规范。
+
+---
+
+**VFXAgent 本轮输出结束。** 我已为 M1 阶段定义了清晰的零成本 VFX 占位方案和未来 M2 阶段的事件契约。我的交付完全兼容既有系统，不产生阻塞，并立即为 `GameplayProgrammerAgent` 提供了下一步的行动指南。等待 M1.1 代码实现后，我将验证 VFX 占位符是否正确工作。
+## 2026-04-29T08:39:01.207831+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，VFXAgent 已上线。我已审阅 ProducerAgent 的拆分计划、GameDirectorAgent 的 UX 规格以及其他上游上下文，理解了我的职责。
+
+作为 VFXAgent，我的核心责任是：
+1.  **为战斗交互提供视觉反馈**：为新的 `SoulsAttackComponent`（轻击/重击/连击）定义清晰、即时的视觉反馈，增强打击感和玩家操作确认感。
+2.  **为关卡环境提供微妙的氛围提示**：为 `LevelDirectorComponent` 的关卡布置（刷怪点、区域边界）提供初步的视觉引导或状态指示，增强空间感和目标明确性。
+3.  **严格控制资源消耗**：所有 VFX 必须使用引擎现有或极简单的资源（如修改材质颜色、变换缩放、利用默认粒子系统），不得引入任何新美术模型、贴图或外部资源。
+
+---
+
+### 1. 我理解的目标
+
+基于 `GameDirectorAgent` 的 UX 规格和 `ProducerAgent` 的拆分，我理解的本轮核心目标为：
+
+**为 M1 原型阶段的“旁补攻击系统”和“关卡布置系统”提供最低可行、纯程序化、零美术资产的视觉特效 (VFX) 反馈，以验证核心战斗交互和关卡结构的可感知性。**
+- **VFX 体验目标**：玩家能通过`Player_Cube`的**缩放/脉冲**和`Target_Cube`的**闪白/缩放**，清晰区分轻击、重击和连击终结技。玩家能通过场景中`Target_Cube`的微弱**呼吸光效**或**脉动轮廓**，快速定位可攻击目标。
+- **核心约束**：所有 VFX 均基于现有组件的属性修改（`Transform Component` 缩放、`Material Component` 颜色/自发光）或利用内置的简单粒子（若有）。不得使用 Prefab、Texture 或 GPU 粒子。
+
+### 2. 当前需求如何兼容已有系统
+
+我的 VFX 设计必须完全基于“旁补”原则，不侵入 `SoulsCharacterController`、`PlayerControllerComponent` 或 `Target_Cube` 的现有逻辑。
+
+-   **数据流与 EBus 契约**：
+    -   **触发源**：`SoulsAttackComponent` 在攻击命中的那一刻，将通过 `SoulsCombatBus::OnAttackHit` 事件广播命中信息，其中包含 `HitType`（轻/重/连击）和 `HitTarget`（被击中的 `AZ::EntityId`）。**我的 VFX 系统将注册 `SoulsCombatBus::Handler` 来监听此事件。** 这是一个完全非侵入的监听模式，不产生任何新 EBus 事件。
+    -   **VisualFeedBackBus**：我将定义一个非常轻量的内部 EBus，名为 `SoulsVisualFeedbackBus`，其事件为 `OnRequestVisualFX(const VisualFXRequest&)`。`SoulsAttackComponent` 在攻击激活帧（而非击中帧）就可以通过此总线请求“玩家攻击缩放”效果，在命中请求“目标闪白”效果。这样，攻击逻辑与 VFX 逻辑完全解耦，且不修改攻击组件的任何代码。**此总线仅在本组件内部使用，不与现有任何总线冲突。**
+    -   **道具/背包/交互**：当前原型完全不涉及这些系统，我的 VFX 不与之交互。
+    -   **组件交互**：
+        -   **`Player_Cube`**：我将通过其 `Transform Component` 的 `Scale` 属性实现脉冲缩放。通过其 `Material Component` 的 `BaseColor` 属性（如果有）实现短暂变色。
+        -   **`Target_Cube`**：我将通过其 `Transform Component` 的 `Scale` 属性实现受击缩放。通过其 `Material Component` 的 `EmissiveColor` 属性（如果有）实现闪白/着色。如果没有 `EmissiveColor`，则退化为修改 `BaseColor` 至白色。
+        -   **`SpawnPoint` 实体**：为每一个刷怪点关联的 `Target_Cube`（在 `LevelDirectorComponent` 激活后），我会在其 `Transform Component` 上挂载一个简单的“呼吸”旋转动画（通过 `AZ::TransformBus::SetRotation` 的微调），使其在被激活前有微弱的旋转提示。
+
+### 3. 我要交付的具体清单
+
+作为 VFX Agent，我产生纯文本文档和记录，不产生任何代码或场景修改。
+
+1.  **`/docs/vfx/M1_VFX_Event_List.md`（VFX 事件列表）**
+    -   **内容**：定义所有 VFX 事件与其程序化实现方式。
+        | VFX Event ID | 触发时机 | 作用对象 | 实现方式（程序化） | 持续时间 | 参数 |
+        | :--- | :--- | :--- | :--- | :--- | :--- |
+        | `VFX_Player_Attack_Light` | 轻击激活帧 | `Player_Cube` | 1. `TransformBus::SetScale` 在 0.05s 内缩放至 0.8x <br> 2. 然后 0.1s 内弹回 1.0x | 0.15s | 初始缩放: 1.0 -> 0.8 -> 1.0 |
+        | `VFX_Player_Attack_Heavy` | 重击激活帧 | `Player_Cube` | 1. `TransformBus::SetScale` 在 0.1s 内缩放至 0.5x <br> 2. 保持 0.15s <br> 3. 然后 0.2s 内弹回 1.0x | 0.45s | 初始缩放: 1.0 -> 0.5 -> 1.0 |
+        | `VFX_Player_Combo_Finisher` | 连击终结技激活帧 | `Player_Cube` | 1. `TransformBus::SetScale` 在 0.2s 内缩放至 0.3x <br> 2. 保持 0.25s <br> 3. 然后 0.3s 内弹回 1.0x，并在恢复时加入 10% 的超调。 | 0.75s | 初始缩放: 1.0 -> 0.3 -> 1.1 -> 1.0 |
+        | `VFX_Target_Hit_Light` | `OnAttackHit` (轻击) | `Target_Cube` | 1. `MaterialBus::SetPropertyValue(EmissiveColor, white)` 或 `BaseColor, white` <br> 2. 保持 0.08s <br> 3. `MaterialBus::SetPropertyValue` 恢复原色 <br> 同时 `TransformBus::SetScale` 在 0.05s 内缩放至 0.9x，然后 0.1s 弹回 | 0.18s | 颜色: white; 缩放: 1.0 -> 0.9 -> 1.0 |
+        | `VFX_Target_Hit_Heavy` | `OnAttackHit` (重击) | `Target_Cube` | 1. 闪白持续 0.2s <br> 2. `TransformBus::SetScale` 缩放至 0.6x，保持 0.15s，然后弹回 | 0.5s | 颜色: white; 缩放: 1.0 -> 0.6 -> 1.0 |
+        | `VFX_Target_Combo_Finisher` | `OnAttackHit` (连击终结技) | `Target_Cube` | 1. 闪白持续 0.35s <br> 2. 缩放至 0.4x，保持 0.25s，然后弹回 | 0.85s | 颜色: white; 缩放: 1.0 -> 0.4 -> 1.0 |
+        | `VFX_SpawnPoint_Idle` | `LevelDirectorComponent` 激活后持续 | `Target_Cube` (由刷怪点生成) | 1. `TransformBus::SetRotation` 在 Z 轴上以 15 度/秒的速度缓慢旋转（如果`LevelDirectorComponent`将其设置为可旋转） <br> 2. 如果无旋转组件，则 `MaterialBus::SetPropertyValue(EmissiveColor, dim_blue)` 或 `BaseColor, dim_blue` 循环闪烁（0.5s 亮 -> 0.5s 暗） | 持续 | 旋转: 15deg/s; 颜色: 微弱的蓝色 (`0.2, 0.2, 0.8`) |
+
+2.  **`/docs/vfx/M1_VFX_Implementation_Guide.md`（VFX 实现指南）**
+    -   **内容**：针对 `GameplayProgrammerAgent`，指导其如何实现上述 VFX。
+        -   **组件挂载**：VFX 逻辑将通过一个名为 `SoulsVisualFeedbackComponent` 的新组件实现。该组件挂载在 `LevelEntity` 或 `Player_Cube` 上（作为全局 VFX 管理器），或是作为 `SoulsAttackComponent` 的内部子模块。**推荐作为独立组件**，便于后期替换。
+        -   **EBus 注册**：`SoulsVisualFeedbackComponent` 需要：
+            1.  继承 `SoulsVisualFeedbackBus::Handler` 以接收来自 `SoulsAttackComponent` 的 VFX 请求。
+            2.  继承 `SoulsCombatBus::Handler` 以监听 `OnAttackHit` 事件。
+            3.  使用 `AZ::TickBus::Handler` 来实现缓动动画（缩放、颜色过渡）。
+        -   **缓动函数**：建议使用 `AZ::SimpleLerp` 对不同阶段进行插值，或者直接硬编码时间线。
+        -   **非美术资产依赖**：**严禁**依赖任何 `.fbx`、`.dds`、`.png` 或 `.cdf` 文件。所有 VFX 直接操作 `AZ::TransformBus`、`AZ::MaterialBus` 和 `LmbrCentral::MaterialOwnerRequestBus`。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 我的 VFX 事件列表和实现指南必须由 `GameplayProgrammerAgent` 在编写 `SoulsAttackComponent` 和 `LevelDirectorComponent` 时同步实现。特别是 `SoulsVisualFeedbackBus` 的接口定义和 `SoulsVisualFeedbackComponent` 的代码，必须由他来产出。 |
+| **GameDirectorAgent** | **高** | **核心依赖。** 我的 VFX 事件必须对齐他定义的 UX 目标（攻击节奏、命中反馈强度）。他的碰撞检测契约决定了我何时触发 VFX。 |
+| **CombatDesignerAgent** | **中** | 其攻击帧数据（前摇、激活帧、后摇）定义了我 VFX 的精确触发时间点。如果其数据有变，我的时间线必须同步更新。 |
+| **SystemDesignerAgent** | **低** | 我需要确认 `SoulsCombatBus::OnAttackHit` 的确切事件名称和参数签名。我的实现指南依赖于这些名称。 |
+| **LevelDesignerAgent** | **低** | 刷怪点 (`SpawnPoint`) 的位置和数量会影响 `VFX_SpawnPoint_Idle` 的实现，但我的设计可以适配任意数量。 |
+| **EditorToolsAgent** | **低 (未来 M2)** | 目前无依赖。未来如果 VFX 需要预制体 Prefab，则需要他操作 Editor，但 M1 阶段我完全使用程序化 VFX，不依赖 Editor 操作。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有交付物是纯文本文档和 C++ 实现指南，不涉及任何 Editor 操作或文件系统修改。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `Target_Cube` 和 `Player_Cube` 可能没有 `Material Component` 或 `Material` 属性不可写。**
+    -   **验证方式**: 在 PIE 模式下，调用 `AZ::MaterialBus::GetInterface()` 或 `LmbrCentral::MaterialOwnerRequestBus` 检查 `Player_Cube` 和 `Target_Cube` 实体是否挂载了 `Material Component`。如果没有，则无法实现闪白效果。
+    -   **缓解措施**:
+        1.  **降级方案 1**: 如果 `Material Component` 缺失，则所有闪白 VFX 退化为纯缩放反馈（将 `VFX_Target_Hit_Light` 的缩放从 0.9x 改为 0.7x，以补偿缺失的颜色反馈）。
+        2.  **降级方案 2**: 在 `/docs/vfx/M1_VFX_Implementation_Guide.md` 中明确要求 `GameplayProgrammerAgent` 在 `SoulsVisualFeedbackComponent::Activate()` 时，检查实体是否拥有 `Material Component`，如果没有，则记录警告并只启用缩放 VFX。
+
+-   **风险2 (中): `SoulsVisualFeedbackBus` 的响应延迟过长，导致 VFX 在攻击命中后才触发，而非“攻击激活”时触发。**
+    -   **验证方式**: 通过 `GameplayProgrammerAgent` 在 `SoulsVisualFeedbackBus::OnRequestVisualFX` 的调用点和 `SoulsAttackComponent` 请求点的日志时间戳进行比较。目标：VFX 请求与攻击激活帧之间的延迟 < 2ms。
+    -   **缓解措施**:
+        1.  在实现指南中明确要求：**VFX 请求必须在攻击激活帧的开头发出，而非在命中检测之后**。将 VFX 请求放在 `SoulsAttackComponent::OnTick` 中攻击激活帧判定的最顶部。
+        2.  `SoulsVisualFeedbackComponent` 的 `OnTick` 执行优先级（`AZ::ComponentTickBus::Ticks`）应设置为高于 `SoulsAttackComponent`，确保 VFX 在同一帧内执行。
+
+-   **风险3 (低): `VFX_SpawnPoint_Idle` 的“呼吸光效”在多人模式下或性能受限时产生不必要的开销。**
+    -   **验证方式**: `PerformanceAgent` 的性能报告会检测 `MaterialBus` 的调用频率。如果每个 `Target_Cube` 每 0.5s 修改一次材质颜色，可能会导致小的性能波动。
+    -   **缓解措施**: 在 `SoulsVisualFeedbackComponent` 中添加一个 `CVAR`（控制台变量），如 `vfx_idle_feedback_enabled 1`，允许在性能测试时禁用此效果。默认在 `profile` 配置下是关闭的，仅在 `debug` 或 `editor` 下启用。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: **创建 `/docs/vfx/M1_VFX_Event_List.md` 和 `/docs/vfx/M1_VFX_Implementation_Guide.md`**。这是本轮最重要的交付物。
+    2.  **启动下游**: 将上述文档通知给 **GameplayProgrammerAgent**（作为代码实现的输入）和 **GameDirectorAgent**（确认 VFX 符合 UX 目标）。
+    3.  **等待输入**: 等待 **GameDirectorAgent** 最终确认碰撞契约，以及 **CombatDesignerAgent** 的攻击帧数据，用于微调 VFX 时间线。
+    4.  **不等待**: 如果 `CombatDesignerAgent` 延迟，我将**保守假设**默认帧数据（轻击激活帧 0.05s, 重击激活帧 0.1s, 连击终结技激活帧 0.2s），并在指南中标记为“占位符，需由 CombatDesignerAgent 数据校准”。不阻塞代码开发。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档和 C++ 实现指南。
+
+---
+
+**VFXAgent 本轮输出结束。** 我已为 M1 阶段定义了纯粹基于程序化方式、零美术资产的 VFX 事件和实现指南。所有视觉反馈均通过修改现有组件的 `Scale` 和 `Material` 属性实现，严格遵守了“旁补”和“无美术资产”的约束。等待 `GameplayProgrammerAgent` 和 `GameDirectorAgent` 的输入以进行时间线校准。

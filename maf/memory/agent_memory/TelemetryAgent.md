@@ -1030,3 +1030,431 @@ m1_5_perf_budgets:
 
 
 **TelemetryAgent 本轮输出结束。** 我已为 M1.x 原型定义了清晰的遥测框架和性能预算。我依赖于 `GameplayProgrammerAgent` 的代码级埋点。一旦代码就绪，我将立即启动数据采集和验证流程。
+## 2026-04-29T05:43:53.905695+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，TelemetryAgent 已启动。我已收到 ProducerAgent 的初始计划、GameDirectorAgent 的体验目标以及上下文中的项目长期记忆，正在根据 MAF 工作流执行我的职责。
+
+---
+
+### **TelemetryAgent 交付物输出**
+
+#### **1. 我理解的目标**
+
+作为 TelemetryAgent，我的核心职责是**定义并监督 M1 原型阶段（`core_loop`, `stats_balance`, `level_world` 模块）的遥测采集框架**，确保所有关键性能指标和运行时信号可被量化、记录和分析。
+
+根据 ProducerAgent 拆解的 M1 阶段计划，我的具体目标是：
+
+*   **定义日志格式契约**：为 `GameplayProgrammerAgent` 提供明确的 `[TELEMETRY]` 日志格式规范，确保所有关键代码路径（输入延迟、状态转换、资源变化）都被统一记录。
+*   **建立性能预算基线**：定义 M1 阶段的性能预算阈值（如 `InputToStartMovingLatency < 50ms`），并在 `/telemetry/perf_budget_config_m1.yaml` 中形成可被 `DevOpsAgent` CI 流水线引用的配置文件。
+*   **提供基线报告模板**：创建 `/report/PerformanceBaseline_M1.md` 的占位模板，用于在 M1.2 阶段填充实际的性能数据。
+*   **不阻塞开发**：我的所有交付物均为纯文本文件，不依赖任何代码或关卡产出，是 `GameplayProgrammerAgent` 和 `PerformanceAgent` 的输入，而非他们的阻塞项。
+
+---
+
+#### **2. 当前需求如何兼容已有系统**
+
+我的工作与现有系统完全兼容，且主动利用现有设计避免冲突：
+
+*   **兼容状态机与 EBus 契约**：我定义的 `[TELEMETRY]` 日志点将直接关联到关键 EBus 事件（如 `SoulsPlayerDataBus::OnStaminaChanged`）和状态机转换（如 `EnterDodgingState`），确保日志与代码行为一致。
+*   **兼容道具、背包、交互系统**：M1 阶段不涉及道具和背包系统。我的遥测框架为这些系统预留了模块 ID（如 `[PACK]`, `[ITEM]`），但不会在 M1 阶段激活它们，避免产生虚假日志。
+*   **兼容数据模型**：我定义的性能预算指标（如 `stamina_compute_ms`）直接对应 `StaminaComponent::OnTick` 的执行耗时，与 `BalanceAgent` 的耐力恢复速度设计无关。
+*   **兼容极简美术策略**：我的所有指标聚焦于**帧时间**、**事件延迟**和**资源计算开销**，完全不涉及任何图形或渲染相关的 profiling（如 GPU 帧时间），与 M1 阶段使用默认 Cube 的视觉极简策略一致。
+
+**兼容性总结**：我的框架不引入新的数据契约或 EBus 接口。我仅要求 `GameplayProgrammerAgent` 在现有代码路径中插入格式统一的日志宏。
+
+---
+
+#### **3. 我要交付的具体清单**
+
+我将输出以下文档，确保遥测框架清晰、可复用、与现有系统兼容。
+
+**交付物 1：`/telemetry/telemetry_framework_m1.md`**
+
+*   **内容结构**：
+    1.  **日志格式契约**：
+        *   通用格式：`[TELEMETRY] [<模块缩写>] <事件名> <数据名>=<数据值> ...`
+        *   模块缩写表：
+            | 模块 | 缩写 | 关联系统 |
+            | :--- | :--- | :--- |
+            | 输入到状态 | `[I2S]` | `SoulsCharacterController` 的 `InputToState` 延迟 |
+            | 输入到动作 | `[I2A]` | `InputToAttack`, `InputToDodge` 延迟 |
+            | 耐力 | `[STAM]` | `StaminaComponent` 的消耗/恢复/溢出事件 |
+            | 生命 | `[HP]` | `DamageComponent` 和应用伤害事件 |
+            | 状态机 | `[FSM]` | 状态转换事件（Enter/Exit 特定状态） |
+            | 战斗 | `[CBT]` | `OnAttackHit` 事件及命中坐标 |
+    2.  **必须添加的日志点清单**：
+        *   **输入到移动**：`[TELEMETRY] [I2S] MoveStart InputToMoveLatency=35ms`
+        *   **闪避开始**：`[TELEMETRY] [I2A] DodgeStart InputToDodgeLatency=28ms`
+        *   **闪避结束（无敌帧区间）**：`[TELEMETRY] [I2A] DodgeInvincibilityEnd TotalDodgeDuration=405ms`
+        *   **攻击命中**：`[TELEMETRY] [CBT] AttackHit TargetEntity=<EntityId> HitDistance=1.2m`
+        *   **耐力变化**：`[TELEMETRY] [STAM] StaminaChanged Delta=-15 CurrentStamina=85`
+        *   **状态转换**：`[TELEMETRY] [FSM] EnterState State=Dodging`
+    3.  **性能分析宏指南**：
+        *   指导 `GameplayProgrammerAgent` 在 `SoulsCharacterController::OnTick` 主体中插入 `AZ_PROFILE_SCOPE("SoulsCharacterController::OnTick")`。
+        *   在 `StaminaComponent::RegenerateStamina` 函数中插入 `AZ_PROFILE_SCOPE("StaminaComponent::RegenerateStamina")`。
+
+**交付物 2：`/telemetry/perf_budget_config_m1.yaml`**
+
+*   **内容**：
+    ```yaml
+    # M1 性能预算配置文件
+    # 由 TelemetryAgent 定义，供 DevOpsAgent CI 引用
+    version: "1.0"
+    module: "m1_prototype"
+    budgets:
+      # CPU 帧时间预算 (Editor PIE, 空场景)
+      cpu_controller_tick_ms:
+        target: 2.0
+        tolerance: 0.5
+        component: "SoulsCharacterController"
+      stamina_compute_ms:
+        target: 0.5
+        tolerance: 0.2
+        component: "StaminaComponent"
+      # 输入延迟预算
+      input_to_move_latency_ms:
+        target: 50
+        tolerance: 15
+      input_to_dodge_latency_ms:
+        target: 30
+        tolerance: 10
+      # 闪避无敌帧窗口预算
+      dodge_invincibility_duration_ms:
+        target: 200
+        tolerance: 20
+    ```
+
+**交付物 3：`/report/PerformanceBaseline_M1.md`（占位模板）**
+
+*   **内容**：一个包含 M1.2 阶段所需数据的报告模板，供 `PerformanceAgent` 和 `QAAgent` 使用。
+    ```markdown
+    # M1.0 性能基线报告
+
+    **测试日期**: [待填写]
+    **测试场景**: `M1_TrainingGround` (仅包含 Player_Cube 和 Target_Stake)
+    **测试模式**: Editor PIE (1920x1080, VSync Off)
+
+    ## 1. 帧时间分析 (使用 AZ Profiler)
+
+    | 指标 | 目标值 (ms) | 实际值 (ms) | 状态 |
+    | :--- | :--- | :--- | :--- |
+    | 平均帧时间 | < 16.67 (> 60 FPS) | [待填写] | |
+    | 最低帧时间 (1% Low) | < 33.33 (> 30 FPS) | [待填写] | |
+    | `SoulsCharacterController::OnTick` | < 2.0 | [待填写] | |
+    | `StaminaComponent::OnTick` | < 0.5 | [待填写] | |
+
+    ## 2. 输入延迟分析 (基于 `[TELEMETRY]` 日志)
+
+    | 指标 | 目标值 (ms) | 实际值 (ms) | 样本数 |
+    | :--- | :--- | :--- | :--- |
+    | InputToMoveLatency | < 50 | [待填写] | [待填写] |
+    | InputToDodgeLatency | < 30 | [待填写] | [待填写] |
+    | InputToAttackLatency | < 50 | [待填写] | [待填写] |
+
+    ## 3. 资源系统性能
+
+    | 指标 | 目标值 (ms) | 实际值 (ms) | 样本数 |
+    | :--- | :--- | :--- | :--- |
+    | StaminaComponent 每次 Tick 耗时 | < 0.5 | [待填写] | [待填写] |
+    | OnStaminaChanged 事件响应延迟 | < 1.0 | [待填写] | [待填写] |
+    ```
+
+---
+
+#### **4. 依赖哪些其他 Agent 或 O3DE/MCP 能力**
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高（阻塞）** | **核心阻塞依赖。** 必须其在 `SoulsCharacterController`, `StaminaComponent`, `DamageComponent` 中，严格按照我在 `telemetry_framework_m1.md` 中定义的格式添加 `[TELEMETRY]` 日志和 `AZ_PROFILE_SCOPE` 宏。没有这些代码级埋点，我的框架无法采集任何关键数据。 |
+| **PerformanceAgent** | **中** | 其最终的 `PerformanceBaseline_M1.md` 报告需要依赖我提供的日志解析规则和 `perf_budget_config_m1.yaml` 作为输入。我需要与其协作，确保报告的格式与我的预算配置一致。 |
+| **DevOpsAgent** | **中** | 我的 `perf_budget_config_m1.yaml` 需要被整合到其 CI 流水线的性能检查步骤中。我需要确保 YAML 文件格式符合其解析器的规范，并告知其新的配置文件路径。 |
+| **SystemDesignerAgent** | **低** | 其定义的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的最终接口名称（如 `OnStaminaChanged`），将用于完善我的日志事件名称。但我不需要等待其输出就能完成我的文档主体。 |
+| **BuildMasterAgent** | **低** | 其确保的编译成功，是我能够运行任何 Profiler 或 Telemetry 工具的前提。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有交付物都是纯文本文件。我不需要操作 Editor 或文件系统。 |
+
+---
+
+#### **5. 风险、验证方式、下一步执行建议**
+
+*   **风险1（高）：`GameplayProgrammerAgent` 忘记或错误地添加 `[TELEMETRY]` 日志，导致无法量化关键延迟（如 `InputToDodgeLatency`）**。
+    *   **验证方式**：在 M1.1 代码提交后，由 `BuildMasterAgent` 编译。我将在集成后手动运行一次 PIE 模式，并检查 `user/log/XXProject.log` 文件，确认是否存在格式正确的 `[TELEMETRY] [I2A]`、`[TELEMETRY] [I2S]` 和 `[TELEMETRY] [STAM]` 日志行。如果缺失，我立即报告此阻塞风险。
+    *   **缓解措施**：在 `telemetry_framework_m1.md` 中明确、详细地列出每一个必须添加的日志点，并与 `GameplayProgrammerAgent` 进行代码评审。将此文档作为其代码开发的前置条件。
+
+*   **风险2（中）：`perf_budget_config_m1.yaml` 中的预算值与 `GameplayProgrammerAgent` 的实际实现严重不符（例如 `cpu_controller_tick_ms` 目标为 2ms，但实际实现需要 4ms）**。
+    *   **验证方式**：在 M1.1 集成后，通过 Profiler 观察 `SoulsCharacterController::OnTick` 的实际耗时。如果超出 2ms 超过 50%（即达到 3ms），则触发告警。
+    *   **缓解措施**：这是一个**调整**而非**重构**。如果预算太紧，我将与 `GameplayProgrammerAgent` 协商，通过优化状态检查逻辑（例如，使用位掩码替代多个布尔标志位判断）来降低耗时，或者在一个小幅度内调整预算值（例如将目标从 2ms 调整到 2.5ms），并在报告中记录此调整。
+
+*   **风险3（低）：在 M1.2 阶段，`PerfromanceBaseline_M1.md` 报告可能因为数据采集不完整而导致基线无效**。
+    *   **验证方式**：在 M1.2 基线建立前，由我手动运行一次完整的日志采集和 Profiler 会话，确保所有报告模板中的指标均有数据填充。
+    *   **缓解措施**：在 `PerfromanceBaseline_M1.md` 的注释块中，明确标注“此报告中所有指标必须都有数据。若无数据，说明对应的日志点或 Profiler 范围缺失，应立即修复。”
+
+*   **下一步执行建议**：
+    1.  **立即行动**：输出 `/telemetry/telemetry_framework_m1.md` 和 `/telemetry/perf_budget_config_m1.yaml`。
+    2.  **等待输入**：**等待** `GameplayProgrammerAgent` 开始编写 M1.1 的 C++ 代码，并确保其严格遵循我的日志规范。
+    3.  **启动下游**：将我的遥测框架文档通知给 **GameplayProgrammerAgent**、**DevOpsAgent** 和 **PerformanceAgent**。告知他们我已在 `perf_budget_config_m1.yaml` 中定义了新的性能预算，并将在日志有效后提供解析方法。
+    4.  **初始执行**：在 M1.1 代码提交并编译通过后，我将进行首次日志完整性检查。如果所有日志点都存在，我将标记我的“遥测框架”为“就绪”。如果缺失，我将阻塞 `GameplayProgrammerAgent` 的代码合并请求。
+
+---
+
+#### **6. 是否需要 MCP 操作及对应权限**
+
+**本轮不需要 MCP 操作**。所有交付物均为纯文本文件，可在文件系统中直接创建。
+
+--- 
+
+**TelemetryAgent 本轮输出结束。** 我已为 M1.x 原型定义了清晰的遥测框架和性能预算。我依赖于 `GameplayProgrammerAgent` 的代码级埋点。一旦代码就绪，我将立即启动数据采集和验证流程。
+## 2026-04-29T06:54:04.181293+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，TelemetryAgent 收到。
+
+我已理解 ProducerAgent 的初始拆分和动态模块计划。M1 阶段的核心模块是 `core_loop`, `stats_balance`, 和 `level_world`。我的职责是为整个 M1 原型定义遥测框架和性能预算，以便在 M1.2 阶段能够建立性能基线并发现回归。
+
+---
+
+### TelemetryAgent 工作流执行
+
+#### 1. 理解的目标
+
+根据 ProducerAgent 定义的 M1 目标和动态模块计划，我的核心目标是：
+
+1.  **定义 M1 遥测框架**: 创建一套简洁、可复用的日志和 Profiler 规范，明确 `GameplayProgrammerAgent` 需要在哪些关键路径（输入、移动、攻击、闪避、体力变化、生命值变化）上插入 `[TELEMETRY]` 日志和 `AZ_PROFILE_SCOPE` 宏。
+2.  **定义 M1 性能预算**: 基于 GameDirectorAgent 的体验目标和 GameplayDesignerAgent 的设计，为 M1 的核心循环（帧率、输入延迟、技能响应）定义可量化的性能预算（Performance Budgets）。
+3.  **准备 M1 基线报告模板**: 创建一个 `PerformanceBaseline_M1.md` 的占位模板，包含所有需要采集的指标（FrameTime, InputToDodgeLatency, StaminaComponentTick, HealthChangedEventLatency 等），以便在 M1.2 阶段由 PerformanceAgent 填充。
+
+#### 2. 与已有系统的兼容性分析
+
+我的工作与 XXProject 的既有记忆和 ProducerAgent 的计划**完全兼容，无任何架构冲突**。
+
+*   **与 EBus 契约的兼容性**:
+    *   `SoulsPlayerDataBus`: 我定义的遥测点将直接监听此 Bus 上的 `OnHealthChanged` 和 `OnStaminaChanged` 事件。我的框架将要求 `GameplayProgrammerAgent` 在这些事件被触发时，额外输出 `[TELEMETRY] [EVT]` 格式的日志，记录事件延迟。
+    *   `SoulsCombatBus`: 我定义的遥测点将监听 `OnAttackHit` 事件。我的框架将要求 `GameplayProgrammerAgent` 在攻击判定成功的瞬间，输出 `[TELEMETRY] [I2A]` 格式的日志，用于计算输入到攻击命中的延迟。
+
+*   **与数据模型的兼容性**:
+    *   我的性能预算 `perf_budget_config_m1.yaml` 将直接引用 `BalanceAgent` 定义的 `maxHealth` 和 `maxStamina` 作为配置上下文。例如，我可以定义“在 `stamina` 从 100 降低到 80 时，`OnStaminaChanged` 事件的响应延迟应小于 1ms”。
+
+*   **与动态模块计划兼容性**:
+    *   `core_loop` 模块: 我的框架重点覆盖此模块的性能，即 `SoulsCharacterController::OnTick` 的耗时，以及从输入到移动/闪避的延迟。
+    *   `stats_balance` 模块: 我的框架将覆盖 `StaminaComponent` 和 `DamageComponent` 的 Tick 耗时以及事件响应延迟。
+    *   我的工作不属于任何模块，而是提供横切整个项目的性能基础设施。
+
+#### 3. 交付清单
+
+我将在本轮产出以下文件，内容基于既有记忆和 ProducerAgent 的计划，并做保留假设。
+
+1.  **`/telemetry/telemetry_framework_m1.md`**: M1 阶段的遥测框架规范。
+    *   **内容:**
+        *   **日志格式规范**: 定义 `[TELEMETRY] [CATEGORY] [ACTION] [DETAILS]` 的统一日志格式。
+        *   **关键日志点定义**:
+            *   `[TELEMETRY] [INPUT] [DODGE]`: 玩家按下闪避键时打印。
+            *   `[TELEMETRY] [INPUT] [ATTACK]`: 玩家按下攻击键时打印。
+            *   `[TELEMETRY] [ACTION] [DODGE_START]`: 闪避状态机实际进入 `Dodging` 状态时打印。
+            *   `[TELEMETRY] [ACTION] [ATTACK_HIT]`: 攻击碰撞检测成功的帧打印。
+            *   `[TELEMETRY] [EVT] [ON_HEALTH_CHANGED]`: `OnHealthChanged` 事件被广播时打印，包含 `health` 和 `maxHealth` 值。
+            *   `[TELEMETRY] [EVT] [ON_STAMINA_CHANGED]`: `OnStaminaChanged` 事件被广播时打印，包含 `stamina` 和 `maxStamina` 值。
+        *   **Profiler 宏规范**: 要求 `GameplayProgrammerAgent` 在 `SoulsCharacterController::OnTick`、`StaminaComponent::OnTick`、`HealthComponent::OnTick` 等关键函数入口处插入 `AZ_PROFILE_SCOPE("SoulsCharacterController_OnTick")` 等宏。
+
+2.  **`/telemetry/perf_budget_config_m1.yaml`**: M1 阶段的性能预算配置文件。
+    *   **内容:**
+        ```yaml
+        budget_m1:
+          description: "Performance budgets for M1 core loop prototype"
+          version: "1.0"
+          metrics:
+            - name: "frame_time_ms"
+              target_value: 16.67  # 目标 60 FPS
+              warning_threshold: 20.0 # 超过此值，发出警告
+              critical_threshold: 33.33 # 超过此值，标记为严重
+            - name: "input_to_dodge_latency_ms"
+              target_value: < 50
+              description: "Time from dodge button press to animation state change"
+            - name: "input_to_attack_latency_ms"
+              target_value: < 50
+              description: "Time from attack button press to OnAttackHit event"
+            - name: "stamina_tick_ms"
+              target_value: < 0.5
+              description: "Execution time of StaminaComponent::OnTick"
+        ```
+
+3.  **`/report/PerformanceBaseline_M1.md`** (占位模板): M1 阶段性能基线报告。
+    *   **内容:**
+        ```markdown
+        # M1 Performance Baseline Report
+
+        **Date:** [待填写]
+        **Test Environment:** [待填写 - 例如: Windows 10, RTX 2060, 16GB RAM, PIE mode]
+        **Build:** [待填写]
+
+        ## 1. Frame Performance
+
+        | Metric | Target (ms) | Actual (ms) | Sample Count |
+        | :--- | :--- | :--- | :--- |
+        | Average Frame Time | < 16.67 | [待填写] | [待填写] |
+        | P99 Frame Time | < 33.33 | [待填写] | [待填写] |
+
+        ## 2. Input Latency
+
+        | Metric | Target (ms) | Actual (ms) | Sample Count |
+        | :--- | :--- | :--- | :--- |
+        | InputToDodgeLatency | < 50 | [待填写] | [待填写] |
+        | InputToAttackLatency | < 50 | [待填写] | [待填写]
+
+        ## 3. Resource System Performance
+
+        | Metric | Target (ms) | Actual (ms) | Sample Count |
+        | :--- | :--- | :--- | :--- |
+        | StaminaComponent Tick | < 0.5 | [待填写] | [待填写] |
+        | OnStaminaChanged Response | < 1.0 | [待填写] | [待填写] |
+        ```
+
+#### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 必须其在 `SoulsCharacterController`, `StaminaComponent` 中，严格按照我在 `telemetry_framework_m1.md` 中定义的格式添加 `[TELEMETRY]` 日志和 `AZ_PROFILE_SCOPE` 宏。没有这些代码级埋点，我的框架无法采集任何关键数据。 |
+| **PerformanceAgent** | **中** | 其最终的 `PerformanceBaseline_M1.md` 报告需要依赖我提供的日志解析规则和 `perf_budget_config_m1.yaml` 作为输入。我需要与其协作，确保报告的格式与我的预算配置一致。 |
+| **DevOpsAgent** | **中** | 我的 `perf_budget_config_m1.yaml` 需要被整合到其 CI 流水线的性能检查步骤中。我需要确保 YAML 文件格式符合其解析器的规范，并告知其新的配置文件路径。 |
+| **SystemDesignerAgent** | **低** | 其定义的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 的最终接口名称（如 `OnStaminaChanged`），将用于完善我的日志事件名称。但我不需要等待其输出就能完成我的文档主体。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有交付物都是纯文本文件。我不需要操作 Editor 或文件系统。 |
+
+#### 5. 风险、验证方式、下一步执行建议
+
+*   **风险1 (高): `GameplayProgrammerAgent` 忘记或错误地添加 `[TELEMETRY]` 日志，导致无法量化关键延迟（如 `InputToDodgeLatency`）。**
+    *   **验证方式**: 在 M1.1 代码提交后，由 `BuildMasterAgent` 编译。我将在集成后手动运行一次 PIE 模式，并检查 `user/log/XXProject.log` 文件，确认是否存在格式正确的 `[TELEMETRY] [I2D]`、`[TELEMETRY] [I2A]` 和 `[TELEMETRY] [STAM]` 日志行。如果缺失，我立即报告此阻塞风险。
+    *   **缓解措施**: 在 `telemetry_framework_m1.md` 中明确、详细地列出每一个必须添加的日志点，并与 `GameplayProgrammerAgent` 进行代码评审。将此文档作为其代码开发的前置条件。
+
+*   **风险2 (中): `perf_budget_config_m1.yaml` 中的预算值与 `GameplayProgrammerAgent` 的实际实现严重不符（例如 `cpu_controller_tick_ms` 目标为 2ms，但实际实现需要 4ms）。**
+    *   **验证方式**: 在 M1.1 集成后，通过 Profiler 观察 `SoulsCharacterController::OnTick` 的实际耗时。如果超出 2ms 超过 50%（即达到 3ms），则触发告警。
+    *   **缓解措施**: 这是一个**调整**而非**重构**。如果预算太紧，我将与 `GameplayProgrammerAgent` 协商，通过优化状态检查逻辑（例如，使用位掩码替代多个布尔标志位判断）来降低耗时，或者在一个小幅度内调整预算值（例如将目标从 2ms 调整到 2.5ms），并在报告中记录此调整。
+
+*   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/telemetry/telemetry_framework_m1.md` 和 `/telemetry/perf_budget_config_m1.yaml`。
+    2.  **等待输入**: **等待** `GameplayProgrammerAgent` 开始编写 M1.1 的 C++ 代码，并确保其严格遵循我的日志规范。
+    3.  **启动下游**: 将我的遥测框架文档通知给 **GameplayProgrammerAgent**、**DevOpsAgent** 和 **PerformanceAgent**。告知他们我已在 `perf_budget_config_m1.yaml` 中定义了新的性能预算，并将在日志有效后提供解析方法。
+    4.  **初始执行**: 在 M1.1 代码提交并编译通过后，我将进行首次日志完整性检查。如果所有日志点都存在，我将标记我的“遥测框架”为“就绪”。如果缺失，我将阻塞 `GameplayProgrammerAgent` 的代码合并请求。
+
+#### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物均为纯文本文件，可在文件系统中直接创建。
+
+---
+
+**TelemetryAgent 本轮输出结束。** 我已为 M1.x 原型定义了清晰的遥测框架和性能预算。我依赖于 `GameplayProgrammerAgent` 的代码级埋点。一旦代码就绪，我将立即启动数据采集和验证流程。
+## 2026-04-29T08:39:01.213092+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，TelemetryAgent 已上线。我已审阅 ProducerAgent 的拆分计划、GameDirectorAgent 的 UX 规格，以及现有项目的遥测与性能框架记忆。
+
+作为 TelemetryAgent，我的核心职责是：
+1.  **定义数据采集点**：为新的 `SoulsAttackComponent` 和 `LevelDirectorComponent` 定义精准的运行时日志和性能埋点，确保新增功能的关键性能指标（KPI）可测量。
+2.  **建立性能预算**：将新增功能的性能开销纳入现有的 `perf_budget_config_m1.yaml`，防止新功能导致系统性能退步。
+3.  **检测并发风险**：确保新的遥测点与现有 `SoulsCharacterController` 和 `StaminaComponent` 的埋点不冲突，共存于同一日志流中。
+
+---
+
+### 1. 我理解的目标
+
+基于 ProducerAgent 的拆分，我理解的本轮核心目标为：
+
+**为新增的 `SoulsAttackComponent` 和 `LevelDirectorComponent` 建立可量化的性能与行为基线，确保其开发过程不引入性能退步，并为未来调试提供数据支撑。**
+
+-   **性能范围**：攻击连击逻辑的 CPU 耗时（`SoulsAttackComponent::OnTick`）、关卡部署逻辑的启动耗时（`LevelDirectorComponent::Activate`）、以及输入到攻击命中的延迟（`InputToAttackLatency`）。
+-   **数据兼容性**：所有新埋点必须遵循已定义的 `[TELEMETRY]` 日志格式，并与现有 `[I2A]`、`[STAM]` 等日志标记在同一个文件中共存，不发生命名冲突。
+
+### 2. 当前需求如何兼容已有系统
+
+新系统必须无缝融入现有的遥测框架，不引入任何解析冲突或日志格式混乱。
+
+-   **日志格式一致性**：
+    -   所有新遥测日志行采用统一前缀：`[TELEMETRY] [ATTK]`（Attack System）和 `[TELEMETRY] [LDIR]`（Level Director），后接时间戳和关键数据。
+    -   示例行：`[TELEMETRY] [ATTK] [COMBO] ComboCount=2, WindowStart=1234.56ms, InputReceived=1234.78ms`。
+    -   示例行：`[TELEMETRY] [LDIR] [SPAWN] RegionId='TrainingGround', SpawnedCount=3, Duration=1.23ms`。
+    -   **兼容性检查**：上述标记 `[ATTK]` 和 `[LDIR]` 在现有代码库中未被使用，因此无冲突风险。
+
+-   **性能预算文件名与路径**：
+    -   将新增组件的预算条目添加到现有文件：`/telemetry/perf_budget_config_m1.yaml`。
+    -   新增条目示例（YAML 结构）：
+        ```yaml
+        cpu_attack_component_tick_ms:
+          target: 0.5
+          description: "单次 SoulsAttackComponent::OnTick 的最大耗时。连击状态机的状态检查、临时碰撞体生成不应超过此界限。"
+          anomaly_threshold: 1.0
+        cpu_level_director_activate_ms:
+          target: 5.0
+          description: "LevelDirectorComponent::Activate 的总启动耗时。包括实体查找、Prefab 实例化和区域边界定义。仅在关卡加载时触发一次。"
+          anomaly_threshold: 10.0
+        ```
+    -   **兼容性检查**：现有 YAML 文件中没有 `cpu_attack_component_tick_ms` 或 `cpu_level_director_activate_ms` 键，因此直接新增不会导致冲突。
+
+-   **EBus 事件与遥测**：
+    -   `SoulsAttackComponent` 触发 `SoulsCombatBus::OnAttackHit` 时，遥测埋点应跟随事件触发，而不是监听老系统的 `StaminaComponent` 事件。
+    -   新系统内部定义一个 `AttackTelemetryBus`（如果用 EBus 比较复杂，保守做法是在 `SoulsAttackComponent` 内部直接调用静态日志函数），用于记录攻击事件的时间戳。**我保守假设 `SoulsAttackComponent` 内部会有一个 `LogAttackTelemetry()` 私有方法，不会在帧循环中通过 EBus 广播遥测，以避免性能开销。** 这与 `GameDirectorAgent` 的“避免输入系统冲突”策略一致。
+
+### 3. 我要交付的具体清单（TelemetryAgent 的产出物）
+
+作为 TelemetryAgent，我不产生代码或场景，而是产生遥测规约和性能基线文档。
+
+1.  **`/telemetry/telemetry_framework_m1_attack_level.md`**（攻击与关卡遥测框架文档）
+    -   **内容**：定义新系统的精确埋点位置和格式。
+        -   **CPU 性能埋点**：在 `SoulsAttackComponent::OnTick` 和 `LevelDirectorComponent::Activate` 方法中添加 `AZ_PROFILE_SCOPE_DYNAMIC("SoulsAttackComponent::OnTick")` 和 `AZ_PROFILE_SCOPE_DYNAMIC("LevelDirectorComponent::Activate")`。**注意**：`Activate` 只执行一次，但性能影响巨大，必须记录。
+        -   **输入延迟埋点**：在攻击输入被接收时和攻击命中物理碰撞体（`OnCollisionEvent`）时，分别记录时间戳日志。
+            -   `[TELEMETRY] [ATTK] [INPUT_RECEIVED] TimeMs=1234.56, AttackType='Light'`
+            -   `[TELEMETRY] [ATTK] [HIT] TimeMs=1235.01, TargetId='Target_Cube_1'`
+            -   `InputToAttackLatency` 可通过解析上述两个日志行的时间戳差值计算得出。
+        -   **连击窗口埋点**：记录连击窗口的开始、输入接收和结束。
+            -   `[TELEMETRY] [ATTK] [COMBO_WINDOW_START] ComboId=123, WindowDuration=800.0ms`
+            -   `[TELEMETRY] [ATTK] [COMBO_INPUT] ComboId=123, CurrentHit=2`
+            -   `[TELEMETRY] [ATTK] [COMBO_END] ComboId=123, FinalHit=3`
+        -   **关卡部署埋点**：记录每个区域的实体实例化数量和时间。
+            -   `[TELEMETRY] [LDIR] [REGION_ACTIVATE] RegionName='Spawn_Zone_1', EntityCount=3, Duration=1.23ms`
+
+2.  **`/telemetry/perf_budget_config_m1.yaml`**（性能预算配置文件更新）
+    -   **内容**：在现有 YAML 文件中追加新组件的预算条目（如上文 YAML 示例所示）。这将自动被 `DevOpsAgent` 的 CI 流水线解析。
+
+3.  **`/telemetry/anomaly_detection_rules_m1_attack_level.md`**（异常检测规则文档）
+    -   **内容**：定义当遥测数据超出预算时，如何触发告警。
+        -   **规则 1**: If `InputToAttackLatency` > 50ms for 3 consecutive attacks (or >100ms for any single attack), report anomaly.
+        -   **规则 2**: If `cpu_attack_component_tick_ms` > 1.0ms for more than 5% of frames in a 10-second window, report anomaly.
+        -   **规则 3**: If `LevelDirectorComponent::Activate` duration > 10ms, warn of potential slow loading.
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 必须其在 `SoulsAttackComponent` 和 `LevelDirectorComponent` 中，严格按照我在 `/telemetry/telemetry_framework_m1_attack_level.md` 中定义的格式添加 `[TELEMETRY]` 日志和 `AZ_PROFILE_SCOPE` 宏。没有这些代码级埋点，我的框架无法采集任何数据。这是我文档的核心输入方。 |
+| **CombatDesignerAgent** | **中** | 其定义的攻击帧数据（前摇、激活帧时长）将直接决定 `InputToAttackLatency` 的目标值。若其设计延迟较高，我的遥测预算 50ms 需要相应调整。但我不需要阻塞等待，可使用占位值。 |
+| **DevOpsAgent** | **低** | 我的 `perf_budget_config_m1.yaml` 需要被整合到其 CI 流水线的性能检查步骤中。我不需要等待他，但需要确保 YAML 文件格式符合其解析器规范。 |
+| **PerformanceAgent** | **低** | 其最终的 `PerformanceBaseline_M1.md` 报告将使用我提供的日志解析规则作为输入。我与它在数据上是上下游关系。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 所有交付物都是纯文本文件。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `GameplayProgrammerAgent` 忘记或错误地添加 `[TELEMETRY]` 日志，导致无法量化关键延迟（如 `InputToAttackLatency`）。**
+    -   **验证方式**: 在 M1.1 代码提交后，由 `BuildMasterAgent` 编译。我将在集成后手动运行一次 PIE 模式，并检查 `user/log/XXProject.log` 文件，确认是否存在格式正确的 `[TELEMETRY] [ATTK] [INPUT_RECEIVED]`、`[TELEMETRY] [ATTK] [HIT]` 和 `[TELEMETRY] [LDIR] [REGION_ACTIVATE]` 日志行。如果缺失，我立即报告此阻塞风险。
+    -   **缓解措施**: 在 `/telemetry/telemetry_framework_m1_attack_level.md` 中明确、详细地列出每一个必须添加的日志点，并与 `GameplayProgrammerAgent` 进行代码评审。将此文档作为其代码开发的前置条件。
+
+-   **风险2 (中): `perf_budget_config_m1.yaml` 中的预算值与 `GameplayProgrammerAgent` 的实际实现严重不符（例如 `cpu_attack_component_tick_ms` 目标为 0.5ms，但实际实现需要 1.5ms）。**
+    -   **验证方式**: 在 M1.1 集成后，通过 Profiler 观察 `SoulsAttackComponent::OnTick` 的实际耗时。如果超出 0.5ms 超过 100%（即达到 1.0ms），则触发告警。
+    -   **缓解措施**: 这是一个**调整**而非**重构**。如果预算太紧，我将与 `GameplayProgrammerAgent` 协商，通过优化状态检查逻辑（例如，使用位掩码替代多个布尔标志位判断）来降低耗时，或者在一个小幅度内调整预算值（例如将目标从 0.5ms 调整到 0.8ms），并在报告中记录此调整。
+
+-   **风险3 (低): `LevelDirectorComponent::Activate` 的遥测只执行一次，难以在 CI 中稳定复现。**
+    -   **验证方式**: 手动运行一次场景加载，确保日志中存在 `[TELEMETRY] [LDIR] [REGION_ACTIVATE]` 行。在 CI 中，`AutomationTestAgent` 的测试脚本应加载场景并等待此日志出现。
+    -   **缓解措施**: 在 `/telemetry/telemetry_framework_m1_attack_level.md` 中明确标注此日志点只打印一次，解析器（`PerformanceAgent` 或 `DevOpsAgent`）应将其作为启动耗时指标，而非帧率指标。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: **创建 `/telemetry/telemetry_framework_m1_attack_level.md`**、**更新 `/telemetry/perf_budget_config_m1.yaml`**、**创建 `/telemetry/anomaly_detection_rules_m1_attack_level.md`**。
+    2.  **启动下游**: 将上述文档通知给 **GameplayProgrammerAgent**（作为代码埋点的前置条件）、**DevOpsAgent**（作为 CI 性能检查配置）和 **PerformanceAgent**（作为基线报告输入）。
+    3.  **等待输入**: **等待** `GameplayProgrammerAgent` 开始编写 M1.1 的 C++ 代码，并确保其严格遵循我的日志规范。同时等待 `CombatDesignerAgent` 定义攻击帧数据，以微调 `InputToAttackLatency` 预算。
+    4.  **降级计划**: 如果 `GameplayProgrammerAgent` 反馈埋点过于复杂，我同意将其精简为**仅保留 `AZ_PROFILE_SCOPE` 宏**（性能 Profiler 数据），而省略详细的 `[TELEMETRY]` 日志行。这样可以保证性能基线生成，但会丧失攻击延迟的精度。这是一个可接受的降级。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物均为纯文本文件，可通过文件系统直接创建。我将担任数据定义的“守门人”，确保所有新代码产出时都已植入了可测量的性能指标。
+
+---
+
+**TelemetryAgent 本轮输出结束。** 我已为 `SoulsAttackComponent` 和 `LevelDirectorComponent` 定义了清晰的遥测框架、性能预算和异常检测规则。所有交付物均严格兼容现有项目记忆和既有系统。我的工作不会阻塞任何 Editor 或代码操作；相反，它为所有代码操作提供了“必须满足”的测控前置条件。

@@ -547,3 +547,338 @@ void CombatComponent::OnAttackHit(const AZ::EntityId &targetId) {
 ---
 
 **AudioAgent 本轮输出结束。** 我已为 M1.2 反馈阶段准备了清晰、低依赖的音频资产计划和集成指南。所有交付物都严格兼容既有设计，并识别了关键风险。等待 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的输出后，我将通过低风险的 MCP 操作交付实际音频文件。
+## 2026-04-29T05:43:53.903297+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，AudioAgent 已启动。我已收到 ProducerAgent 的计划和上游上下文，正在根据 MAF 工作流执行我的职责。
+
+---
+
+### 1. 我理解的目标
+
+作为 AudioAgent，我的核心职责是定义“零音效”原型阶段的声音反馈方案，并确保未来音效集成有明确的前置条件。
+
+根据 ProducerAgent 拆解的 M1 阶段计划，我的目标是：
+
+**核心目标：为 M1 原型阶段（`core_loop`, `stats_balance`, `level_world` 模块）定义“零音效策略”，并为 M2 阶段的 `feedback_audio_vfx` 模块建立明确的音效事件表框架。**
+
+这意味着：
+-   **明确“无音效即为有意设计”**: 在 M1 阶段，我们不导入或触发任何音效文件。这是一个明确的设计决策，而非拖延。所有游戏内反馈（攻击命中、闪避、受伤、耐力耗尽）将通过**纯视觉**（HUD 数值/颜色变化、Cube 材质颜色变化）或**遥测日志**（`[TELEMETRY]` 输出）传递。
+-   **建立音效事件表框架 (Audio Event Table)**: 产出详尽的、与现有 EBus 事件（`SoulsCombatBus`, `SoulsPlayerDataBus`, `SoulsCharacterController` 状态机）一一对应的音效触发事件定义。这将作为 M2 阶段音效师和程序员的“必做清单”。
+-   **不阻塞开发**: 我的交付物是纯设计文档和接口定义框架，不依赖任何代码或关卡产出，不会成为 M1 阶段任何 engineering agent 的阻塞项。
+-   **为未来集成铺路**: 我的音效事件表框架将定义事件名称、触发条件、预期的音效类型（`SFX`, `Ambience`, `Music_Stinger`），以及需要传递的参数（如 `float intensity`）。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作（定义音效策略和事件表框架）**完全兼容**且**主动利用**了现有项目记忆中的系统、数据和 EBus 契约。
+
+-   **兼容状态机与 EBus 契约**: 我的音效触发事件直接映射到已定义的 EBus 事件和状态转换。例如：
+    -   `SoulsCharacterController` 状态机 `Idle -> Attacking` -> 触发 `[AUDIO] OnAttackWindUp`
+    -   `SoulsCombatBus::OnAttackHit` -> 触发 `[AUDIO] OnAttackHit`
+    -   `SoulsPlayerDataBus::OnStaminaChanged` (当新值 = 0) -> 触发 `[AUDIO] OnStaminaEmpty`
+    -   `SoulsPlayerDataBus::OnHealthChanged` (当新值 < 旧值) -> 触发 `[AUDIO] OnPlayerDamaged`
+-   **兼容极简美术策略**: 我的“零音效策略”完全符合 M1 阶段“使用默认 Cube”的视觉极简策略。我们不会为简单的 Cube 模型匹配任何音效文件。玩家在 M1 阶段获得的反馈纯粹是视觉和数值的。
+-   **兼容资源管理系统**: 我不引入新的数据管理系统。我的音效事件表只定义**触发条件**和**参数**，不定义音效文件的加载或混音策略。
+-   **兼容叙事与关卡**: 我的事件表框架为未来“校准穹顶”下的纯净环境提供了音效触发点（如 `[AMBIENCE] TrainingGround_Ambience`），但在 M1 阶段，这些事件不会被激活。我们可以通过一个全局的 `bAudioEnabled = false` 标志来确保 M1 阶段无音效。
+
+**总结：** 我定义的音效事件表是现有游戏系统的“观察者”（Observer），它监听现有的事件，并计划在未来驱动音效系统。这与现有系统无冲突。
+
+### 3. 我要交付的具体清单
+
+我将输出以下文档，确保音效策略清晰、可扩展。
+
+**交付物 1：`/doc/audio/M1_Zero_Audio_Strategy.md`**
+
+-   **内容**:
+    -   **明确声明**: “M1 原型阶段（`core_loop`, `stats_balance`, `level_world` 模块）**不引入任何音效文件或触发逻辑**。所有游戏反馈将通过 `HUD`（数值条、文字）和 `[TELEMETRY]` 日志传递。”
+    -   **技术实现**: 建议 `GameplayProgrammerAgent` 在 `SoulsCharacterController` 的初始化阶段添加一个 `m_bAudioEnabled` 布尔标志，初始化为 `false`。所有未来音效触发点将检查此标志，在 M1 阶段直接跳过。这避免了代码层面的 `#ifdef` 脏代码。
+    -   **未来开关**: 文档中说明，在 M2 阶段启动时，将此标志设置为 `true` 即可激活所有预定义的音效事件。
+
+**交付物 2：`/doc/audio/Audio_Event_Table_M1_Framework.md`**
+
+-   **内容**: 一份完整的音效触发事件表，定义了所有与 `SoulsCombatBus`, `SoulsPlayerDataBus`, 和 `SoulsCharacterController` 状态机相关的事件。**此表仅在 M2 阶段激活时生效。**
+
+| 事件 ID | 源系统/EBus | 触发条件 | 参数 | 预期的音效类型 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `[SFX] Player_Attack_WindUp` | `SoulsCharacterController` 状态机 | 状态从 `Idle` 切换到 `Attacking` 的瞬间 | `EntityId`, `AttackType` (默认1) | SFX (One-shot) | 武器挥舞的前摇音效。 |
+| `[SFX] Player_Attack_Hit` | `SoulsCombatBus` | `OnAttackHit` 事件触发 | `EntityId source`, `EntityId target`, `float damage` | SFX (One-shot) | 命中敌人或 `Target_Stake` 的音效。 |
+| `[SFX] Player_Attack_Miss` | `SoulsCombatBus` / 动画事件 | 攻击活跃帧结束时，未触发 `OnAttackHit` | `EntityId` | SFX (One-shot) | 挥空音效。 |
+| `[SFX] Player_Dodge_Start` | `SoulsCharacterController` 状态机 | 状态从 `Idle`/`Running` 切换到 `Dodging` | `EntityId` | SFX (One-shot) | 闪避开始的“嗖”一声。 |
+| `[SFX] Player_Dodge_End` | `SoulsCharacterController` 状态机 | 状态从 `Dodging` 切换到 `Idle` | `EntityId` | SFX (One-shot) | 闪避结束的细微落地声。 |
+| `[SFX] Player_Stamina_Empty` | `SoulsPlayerDataBus` | `OnStaminaChanged` 事件触发，且新值为 0 | `EntityId` | SFX (One-shot, 警报) | 耐力耗尽的“噗”或警告音。 |
+| `[SFX] Player_Damaged` | `SoulsPlayerDataBus` | `OnHealthChanged` 事件触发，且新值 < 旧值 | `EntityId`, `float damage_taken` | SFX (One-shot) | 受伤音效。 |
+| `[SFX] Player_Death` | `SoulsPlayerDataBus` | `OnHealthChanged` 事件触发，且新值 <= 0 | `EntityId` | SFX (One-shot) | 死亡音效。 |
+| `[AMB] TrainingGround_Ambience` | `LevelDesignerAgent` 预制体 | 场景加载完成 | `LevelName` | Ambience (Looped) | 训练场的背景环境音。M1 阶段静音。 |
+| `[STG] Player_Attack_Hit` | `SoulsCombatBus` | `OnAttackHit` 事件触发，且伤害值 > 20 | `float intensity` (基于伤害值) | Music Stinger | 重击时的音乐强调音。M1 阶段静音。 |
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **中 (参考)** | 我需要其最终的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 接口定义，以确保我的事件 ID 与 EBus 事件名称一致。但在 M1 阶段，我只需要知道其接口名称即可，不需要其最终实现。我可以在其输出后才最终定稿我的事件表。 |
+| **GameplayProgrammerAgent** | **中 (参考)** | 我需要其在代码中添加 `m_bAudioEnabled` 标志和音效触发点骨架（空函数）。但其 C++ 实现不依赖我的文档。我的文档是其实现的前置条件之一。 |
+| **GameDirectorAgent** | **低** | 其体验目标（如“攻击应有沉重感”）为我未来音效设计（如选择低沉的金属撞击声 vs 轻快的打击声）提供了方向。但我 M1 阶段不需要。 |
+| **LevelDesignerAgent** | **低 (未来)** | 其训练的命名（`M1_TrainingGround`）将作为我 `[AMB]` 事件的参数。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有交付物都是纯文本文件。未来 M2 阶段，当我需要设置音效 Gem 或配置音效资产导入时，我才会申请 `dry-run / needs approval` 的 MCP 操作。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): M1 阶段开发人员忽略 `m_bAudioEnabled` 标志，直接引入了音效文件，导致“零音效”设计被破坏**。
+    -   **验证方式**: 在 M1.1 代码评审中，检查 `SoulsCharacterController` 中是否包含了 `#include <AudioGem/AudioComponentBus.h>` 之类的音效相关头文件。如果有，说明音效被意外启用。
+    -   **缓解措施**: 在 `M1_Zero_Audio_Strategy.md` 中明确声明“M1 阶段不允许引入任何音效 Gem 或音效文件”。将此文档发送给 `GameplayProgrammerAgent` 作为约束。如果发现违规，`ProducerAgent` 需要介入纠正。
+
+-   **风险2 (低): 未来 M2 阶段音效师认为我的事件表过于具体，限制了其创作自由**。
+    -   **验证方式**: 在 M2 阶段启动时，与 `CreativeDirectorAgent` 和 `GameplayDesignerAgent` 对齐事件表。
+    -   **缓解措施**: 在 `Audio_Event_Table_M1_Framework.md` 的备注栏中，使用“预期音效类型”而非具体文件名（如 `SFX (One-shot)` 而非 `player_swing_01.wav`）。为音效师留下创作空间。
+
+-   **风险3 (低): `GameplayProgrammerAgent` 忘记在 `OnStaminaChanged` 处理函数中检查 `m_bAudioEnabled`**。
+    -   **验证方式**: 在 M1.1 集成后，手动运行游戏，耐力为 0 时观察日志，不应有 `[AUDIO]` 开头的输出。
+    -   **缓解措施**: 在 `Audio_Event_Table_M1_Framework.md` 中，为每个事件标注其 C++ 触发源函数位置（如 `StaminaComponent::OnStaminaEmpty()`）。确保开发者在对应函数中都能找到我的事件定义。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/audio/M1_Zero_Audio_Strategy.md` 和 `/doc/audio/Audio_Event_Table_M1_Framework.md`。
+    2.  **等待输入**: **无**。我的工作已完成。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent** 和 **SystemDesignerAgent**：“我已定义 M1 阶段的零音效策略和未来音效事件框架。请关注 `M1_Zero_Audio_Strategy.md` 中关于 `m_bAudioEnabled` 标志的约束，以及 `Audio_Event_Table_M1_Framework.md` 中定义的事件 ID，确保未来代码中的音效触发点与我的一致。”
+    4.  **长期行动**: 在 M2 阶段启动时，主动与 `CreativeDirectorAgent` 和 `GameplayDesignerAgent` 对齐，确认音效类型和参数，然后提交带有具体音效文件名和混音参数的 `Audio_Event_Table_M2.md`。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+---
+
+**AudioAgent 本轮输出结束。** 我已成功为 M1 原型阶段定义了清晰的“零音效策略”，并建立了一份详尽的、面向未来的音频事件表框架。所有内容与现有系统完全兼容，且不产生任何工程阻塞。等待 M2 阶段启动后，我将基于此框架提供具体的音效资产计划。
+## 2026-04-29T06:54:04.178862+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，AudioAgent 已启动。我将根据 ProducerAgent 的初始拆分、项目长期记忆以及上游上下文，开始执行我的工作。
+
+---
+
+### 1. 我理解的目标
+
+作为 AudioAgent，我的目标是**为 M1 原型阶段定义清晰、可执行的音频设计初步规范**，具体包括：
+
+1.  **确认 M1 的音频边界**：明确 M1 阶段“零美术资产”的原则同样适用于音频——即不引入任何外部音频文件（WAV/OGG/MP3），不构建任何正式的音频触发器（ATL/Trigger），不使用 O3DE 的 Audio Translation Layer (ATL) 系统。
+2.  **定义 M1 程序化音频尝试**：为 M1 阶段定义一个或多个**可选的、纯代码实现的“程序化音频”**尝试。这些尝试旨在通过代码生成简单的音调或噪声，以验证音频架构的可行性，但并不强制要求实现。
+3.  **架构预留**：确保 M1 阶段的代码架构（特别是 `SoulsCharacterController` 和 `SoulsCombatBus`）为 M2 及以后的正式音频集成预留了清晰的事件接口（例如，`OnAttackHit`、`OnAttack`、`OnDodge` 的 `SoundEffects` 扩展点）。
+4.  **为 M2 做准备**：产出 M2 阶段（`feedback_audio_vfx` 模块）音频系统集成的前期设计文档，包括事件映射、触发器和混音概览的草案。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作与现有项目记忆高度兼容，无需修改任何核心契约。
+
+*   **数据与 EBus 契约兼容**：
+    *   `SoulsCombatBus::OnAttackHit(AzFramework::EntityId)` 和 `SoulsPlayerDataBus::OnStaminaChanged(float, float)` 等事件将直接作为我音频触发器的潜在输入源。M1 阶段我会记录这些事件，但 M2 才会真正基于它们播放音频。
+    *   我需要确认 `SoulsCombatBus` 是否有一个 `OnAttackStart` 或 `OnAttackSwing` 事件，用于触发“挥刀”音效。如果没有，我需要请求在 M1.1 阶段添加。这是一个低优先级确认，不阻塞我的文档输出。
+
+*   **与“零美术资产”原则兼容**：
+    *   M1 阶段的音频工作严格遵循“零外部资产”原则。我不会要求引入任何 `.wav` 文件或构建 ATL 控件。
+    *   我将提出一个“程序化音频”的可选方案，通过 C++ 代码直接调用 `AudioSystemRequestBus` 或 `AzAudio::IAudioSystem` 来播放简单的正弦波或方波，作为未来集成流程的验证。
+
+*   **与动态模块计划兼容**：
+    *   我的工作直接服务于`feedback_audio_vfx`模块（M2）。M1 阶段的架构预留是该模块的先决条件。我将在 M1 阶段定义接口，在 M2 阶段实现接口。
+
+*   **与叙事框架兼容**：
+    *   `NarrativeDesignerAgent` 的“熵域 / 意志共振”世界观为我提供了叙事指导。例如，“意志共振”可以作为我 M2 阶段“命中音效”的声学设计方向的灵感（例如，清脆、空旷、带有混响的冲击声）。M1 阶段我不需要落地，只需在 M1 的文档草案中记录此关联。
+
+### 3. 我要交付的具体清单
+
+**交付物 1：`/doc/audio/M1_Audio_Boundary_and_Plan.md`**
+
+*   **内容**：
+    *   **M1 音频边界声明**：明确声明“M1 原型阶段不包含任何外部音频资产、ATL 控件或正式的 SoundCue 实现。所有音频相关工作仅限架构预留和可选的纯代码程序化测试。”
+    *   **程序化音频尝试 (可选)**：提供一个 C++ 编写思路大纲，用于在 `OnAttackHit` 事件触发时播放一个简单的正弦波（频率 440Hz，持续时间 0.1s）。关键代码片段如下（伪代码）：
+        ```cpp
+        // 在 HitFeedbackComponent 中
+        void OnAttackHit(AzFramework::EntityId targetId) override
+        {
+            // [可选] 播放程序化音调
+            #ifdef M1_ENABLE_PROGRAMMATIC_AUDIO
+                AZ::Audio::IAudioSystem* audioSystem = AZ::Interface<AZ::Audio::IAudioSystem>::Get();
+                if (audioSystem) {
+                    // 创建一个简单的音频样本源（此处仅为概念验证，具体 API 需查 O3DE 源码）
+                    // audioSystem->PlayTone(440.0f, 0.1f, 0.5f);
+                }
+            #endif
+            // 显示"Hit!"文本
+        }
+        ```
+    *   **M2 音频事件映射表 (草案)**：定义核心游戏事件如何映射到未来的音频触发器（Trigger）。
+        | M1 代码事件 | M2 音频触发器名称 (草案) | 音效类型 (草案) | 触发时机 |
+        | :--- | :--- | :--- | :--- |
+        | `OnAttackHit` | `Play_SFX_Weapon_Hit` | 打击感 (Impact) | 攻击碰撞检测时 |
+        | `OnDamageReceived` | `Play_SFX_Player_Hurt` | 受击 (Hurt) | 玩家受到伤害时 |
+        | `OnDodge` | `Play_SFX_Player_Dodge` | 闪避 (Movement) | 闪避开始时 |
+        | `OnStaminaEmpty` | `Play_SFX_UI_StaminaEmpty` | UI 反馈 (UI) | 耐力耗尽时 |
+        | `OnStaminaChanged (>0)` | `Play_SFX_UI_StaminaRegen` | UI 反馈 (UI) | 耐力恢复时 |
+    *   **M2 混音概览 (草案)**：提供 M2 阶段混音总线的层级草案。
+        ```
+        Master Audio Bus
+        ├── Music Bus (M2 之后)
+        ├── SFX Bus
+        │   ├── Weapons
+        │   ├── Player
+        │   ├── Environment
+        │   └── UI
+        └── Ambience Bus (M2 之后)
+        ```
+    *   **架构预留检查点**：列出为了 M2 正常集成，M1 代码必须满足的条件。
+        *   [必须] `SoulsCombatBus` 中包含 `OnAttackStart` 事件。
+        *   [必须] `SoulsPlayerDataBus` 中包含 `OnDamageReceived` 事件（继承记忆 `OnHealthChanged`，但需要一个明确的 `OnDamageReceived` 或通过参数判断）。
+        *   [必须] 核心 `SoulsCharacterController` 能标识出“闪避”动画/状态的开始（例如，`OnDodgeStart` 事件或状态切换的回调）。
+        *   [建议] `StaminaComponent` 在耐力为 0 和开始恢复时触发 `OnStaminaEmpty` 和 `OnStaminaRegenStart` 事件。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **中 (确认)** | 我需要其确认 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 最终接口中是否包含 `OnAttackStart` 和明确的 `OnDamageReceived` 事件。如果缺少，我的 M2 映射表需要调整。这不阻塞我的 M1 文档输出。 |
+| **GameplayProgrammerAgent** | **高 (检查)** | M1 代码实现后，我需要检查其是否在关键位置实现了 `OnAttackStart` 等事件。如果缺失，我将在 M1 阶段结束时提出，作为 M2 集成的阻塞风险。 |
+| **CreativeDirectorAgent** | **中 (未来)** | 未来（M2 阶段）需要其与我对齐 M2 音频体验的“调性”和“情感目标”。M1 阶段我只需标记此依赖。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有交付物都是纯文本文档。我不需要操作 O3DE Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (低): M1 代码中 `OnAttackStart` 事件缺失，导致 M2 阶段无法准确触发“挥刀”音效。**
+    -   **验证方式**: 在 M1.1 代码集成后，检查 `SoulsCharacterController.h` 和 `SoulsCombatBus.h` 中是否包含 `OnAttackStart` 事件。我会手动审查代码或询问 `GameplayProgrammerAgent`。
+    -   **缓解措施**: 如果缺失，这是一个**设计决策**。我需要判定“挥刀”音效是否可以在无具体动画状态下播放（即，在播放攻击动画的同一帧触发，但动画尚未有明确的动效）。最佳做法是**要求添加**。在 M1 阶段的《音频边界文档》中，我会将此标记为一个**M2 阻塞风险**，并建议 `GameplayProgrammerAgent` 在 M1.1 中预留 `OnAttackStart` 事件。
+
+-   **风险2 (低): M1 阶段的程序化音频尝试（播放正弦波）可能导致 O3DE 的 AudioSystem 初始化失败或崩溃。**
+    -   **验证方式**: 如果 `GameplayProgrammerAgent` 选择实现此功能，我将在其提交代码后，通过 PIE 模式手动测试。如果崩溃，则在 `SoulsHUDComponent::Activate()` 中将其注释掉。
+    -   **缓解措施**: 在文档中明确将此功能标记为**可选、实验性**。如果出现问题，可安全删除。**此功能不会阻塞 M1 阶段的任何交付物**。
+
+-   **风险3 (极低): CreativeDirectorAgent 对 M2 音频的预期与我的草案不符。**
+    -   **验证方式**: 在 M2 阶段启动时的对齐会议上，与 `CreativeDirectorAgent` 一起审查此草案。
+    -   **缓解措施**: 我的草案仅作为讨论起点，最终由 `CreativeDirectorAgent` 决定。任何调整都可在 M2 版本 1 中快速完成。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/audio/M1_Audio_Boundary_and_Plan.md`。
+    2.  **等待输入**: **无**。我的工作已完成，不阻塞 M1 开发。
+    3.  **启动下游**: 通知 **GameplayProgrammerAgent**：“我已产出 M1 音频边界和 M2 预留计划。请在 `SoulsCombatBus` 中预留一个 `OnAttackStart` 事件。它是一个 M2 阻塞风险，但 M1 阶段不需要实现。”
+    4.  **长期行动**: 在 M2 阶段启动前，与 **CreativeDirectorAgent** 对齐，确认音频体验的情感目标，并更新我的 M2 音频事件映射表。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+---
+
+**AudioAgent 本轮输出结束。** 我已成功为 M1 原型阶段定义了音频边界，并为 M2 阶段制定了清晰的架构前瞻性规划。我的工作与现有系统完全兼容，无阻塞风险。等待 M2 模块启动后，我将基于此计划开始正式的音频系统集成工作。
+## 2026-04-29T08:39:01.208153+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，AudioAgent 已上线。
+
+我已审阅 ProducerAgent 的拆分计划和 GameDirectorAgent 的游戏设计规格。我的核心职责是为新增的 `SoulsAttackComponent`（攻击系统）和 `LevelDirectorComponent`（关卡布置系统）定义音频相关的需求、触发事件和潜在资产路径。
+
+---
+
+### 1. 我理解的目标
+
+本轮目标是为 M1.1/M1.2 阶段的攻击系统和关卡布置系统提供**音频设计规划**，确保未来音频资产的顺利集成。
+
+**核心目标：**
+-   定义攻击系统（轻击、重击、连击）所需的 **SFX 事件（音效触发器）**。
+-   定义关卡布置系统所需的 **Ambience 和 SFX 事件（环境音效和环境音效触发器）**。
+-   确保所有音频事件与现有 `SoulsCombatBus`、`SoulsPlayerDataBus` 以及 `SoulsAttackComponent` 的内部逻辑**强关联**。
+-   由于 M1 阶段是“零美术”原型，**所有音频在 M1 阶段不做实现**，仅在文档中定义。目的是为 M2 阶段的 `CreativeDirectorAgent` 和 `ScriptingAgent` 提供清晰、可执行的输入。
+
+### 2. 当前需求如何兼容已有系统，特别是道具、背包、交互、数据和 EBus 契约
+
+新音频系统完全通过事件驱动工作，与现有系统无直接耦合，只通过 EBus 或组件事件进行间接关联。
+
+-   **攻击系统 (`SoulsAttackComponent`)**：
+    -   **SFX 触发**：`SoulsAttackComponent` 在攻击成功命中（触发 `SoulsCombatBus::OnAttackHit`）或连击窗口结束（内部状态变化）时，将**发射一个新的音频事件**（如 `PLAY_ATTACK_HIT`）。
+    -   **不依赖现有音频系统**：假设 M1 阶段项目没有全局音频管理组件。因此，`SoulsAttackComponent` 将**直接监听 `AzFramework::GameplayAudioNotificationBus`**（假设存在，或由未来 `SoundManagerComponent` 绑定）并广播事件。如果该 Bus 不存在，则作为**内部回调事件**，在 M2 阶段由 `ScriptingAgent` 绑定到实际的音频系统。
+    -   **无冲突**：不修改 `PlayerControllerComponent` 或 `SoulsCharacterController`。完全的旁路设计。
+
+-   **关卡布置系统 (`LevelDirectorComponent`)**：
+    -   **Ambience 触发**：`LevelDirectorComponent` 在 `Activate()` 时，可以广播一个 `PLAY_LEVEL_AMBIENCE` 事件。该事件不依赖任何具体实体，由未来负责音频的 `ScriptingAgent` 监听并播放。
+    -   **空间音频**：对于训练场，定义 3D 空间音效的事件（例如，`Target_Cube` 被击飞时的撞击声），这些事件将挂载到 `Target_Cube` 实体上，通过 `AzFramework::SpatialAudioNotificationBus`（假设存在）发出。
+    -   **无竞争**：不修改现有场景实体的组件。只是定义了未来音频资产的挂载点（例如，为 `Target_Cube` 添加一个空的 `AudioComponent` 作为占位符）。
+
+-   **与现有 EBus 的契约**：
+    -   **`SoulsCombatBus`**：我<u>不会</u>修改此 Bus，但我会<u>依赖</u>它。当 `SoulsAttackComponent` 通过此 Bus 发出 `OnAttackHit` 事件时，我的音频组件需要监听这个事件来触发 `PLAY_ATTACK_HIT_SFX`。这需要 `SystemDesignerAgent` 在 Bus 定义中保留这个事件。
+    -   **`AzFramework::(Gameplay/Spatial)AudioNotificationBus`**：**需要确认是否存在**。如果不存在，我的音频事件将作为组件内部的 `AZ::Event` 广播。
+
+### 3. 我要交付的具体清单
+
+作为 AudioAgent，我的交付物是纯文本文档，不涉及任何代码或 Editor 操作。
+
+**交付物：`/docs/audio/M1_Audio_Event_Table.md`**
+
+**内容**：定义所有未来需要在 M2 阶段实现的音频事件。
+
+#### 3.1 音效事件表 (SFX Event Table)
+
+| 事件名称 | 触发时机 | 绑定模块 | 音频类型 | 预期资产建议 (M2) | 约束 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `PLAY_ATTACK_LIGHT_HIT` | 轻击命中目标 (`SoulsCombatBus::OnAttackHit` 被触发) | `SoulsAttackComponent` | SFX (击中) | 短促、清脆的金属/硬质物体碰撞声 (0.2s) | 必须与1.5m范围的碰撞框同时播放 |
+| `PLAY_ATTACK_HEAVY_HIT` | 重击命中目标 (`SoulsCombatBus::OnAttackHit` 被触发，且参数为重击) | `SoulsAttackComponent` | SFX (重击) | 低沉、厚重、带有回音的金属撞击声 (0.5s) | 必须与击退冲量发送同时播放 |
+| `PLAY_COMBO_FINISHER_HIT` | 第三段连击终结技命中目标 (`SoulsCombatBus::OnAttackHit` 且连击计数 == 3) | `SoulsAttackComponent` | SFX (终结技) | 强力的、带有混响的爆炸性音效 (0.6s) | 必须与最后一段攻击的逻辑绑定 |
+| `PLAY_ATTACK_MISS` | 攻击激活帧内未命中任何 `Target` | `SoulsAttackComponent` | SFX (挥空) | 锋利的切割空气声 (0.3s) | 用于提供负反馈 |
+| `PLAY_TARGET_DESTROYED` | `Target_Cube` 被摧毁或重置 (通过 `SoulsCombatBus::OnTargetDestroyed`) | `Target_Cube` | SFX (目标死亡) | 硬质物体破碎或消散声 (0.4s) | 可选，用于增强目标被击破的反馈 |
+| `PLAY_PLAYER_STAMINA_LOW` | 体力低于30% (通过 `SoulsPlayerDataBus::OnStaminaChanged`) | `Player_Cube` | SFX (状态警告) | 低沉、持续的呼吸声或心跳声 (0.5s) | 用于资源管理的听觉提示 |
+
+#### 3.2 环境/氛围音效事件表 (Ambience Event Table)
+
+| 事件名称 | 触发时机 | 绑定模块 | 音频类型 | 预期资产建议 (M2) | 约束 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `PLAY_TRAINING_GROUND_AMBIENCE` | `LevelDirectorComponent` 的 `Activate()` 函数被调用 | `LevelDirectorComponent` | Ambience | 轻微的风声、远处的训练声音、空旷回响 (循环) | 必须是一个非常轻柔、不分散注意力的背景声 |
+| `STOP_TRAINING_GROUND_AMBIENCE` | `LevelDirectorComponent` 的 `Deactivate()` 函数被调用 | `LevelDirectorComponent` | Ambience | 淡出处理 | 可选，用于场景切换或结束 |
+
+#### 3.3 混音要求 (Mixing Requirements)
+
+| 总线名称 | 音频类型 | 优先级 | 音量 (相对主总线/linear) | 备注 |
+| :--- | :--- | :--- | :--- | :--- |
+| `Bus_SFX` | SFX (击中、挥空) | 高 | 1.0 | 必须占据最清晰的声场，不得被其他声音掩盖 |
+| `Bus_Ambience` | Ambience (环境) | 低 | 0.2-0.3 | 必须非常轻柔，只作为背景填充，不干扰核心反馈 |
+| `Bus_UI` | 暂不定义 | N/A | N/A | 未来用于HUD音效 |
+
+#### 3.4 原型阶段集成规则
+
+-   **M1.x 阶段**：**不做任何音频实现**。上述表格中的“事件名称”将作为 `SoulsAttackComponent` 和 `LevelDirectorComponent` 内部的**待定注释**（如在cpp中写 `// TODO: Broadcast PLAY_ATTACK_LIGHT_HIT via audio system`）。
+-   **M2 阶段**：`CreativeDirectorAgent` 和 `ScriptingAgent` 将根据此表格，创建实际的音频组件和资产，并将事件绑定到相应的游戏逻辑上。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **SystemDesignerAgent** | **高 (阻塞)** | **核心依赖。** 我需要确认 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 上的具体事件名称和参数（如 `OnAttackHit` 中是否包含 `HitType` 枚举），才能精确地定义触发哪个 SFX。如果 Bus 接口与我的表格不匹配，我的设计将无效。 |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心依赖。** `SoulsAttackComponent` 和 `LevelDirectorComponent` 必须在我定义的音频事件点**预留触发接口**（例如，在代码中添加 `AZ::Event` 或 `EBus` 广播的注释和骨架）。如果他不预留，M2 的集成将需要大规模重构。 |
+| **GameDirectorAgent** | **中** | 我依赖其 `M1_Attack_Level_UX_Spec.md` 中的体验描述（如“轻击快速”、“重击具备击退”）来推测合适的音频反馈类型（如“清脆” vs “沉重”）。 |
+| **CombatDesignerAgent** | **中** | 我依赖其提供的攻击帧数据（前摇/后摇时长），来决定 SFX 的触发时机和持续时长（如一个 0.2s 的轻击 SFX 必须匹配原本的前摇+后摇持续时间）。 |
+| **EngineIntegrationAgent** | **低** | 如果 M2 阶段需要添加 `AudioComponent` 到实体上，我需要确保 `AudioComponent` 能被正确集成。但在 M1 阶段不需要。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有交付物都是纯文本文件。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): 音频事件命名与 `SystemDesignerAgent` 的 EBus 事件名称不兼容。**
+    -   **验证方式**: 在 `SystemDesignerAgent` 输出后，手动交叉对比 `/docs/audio/M1_Audio_Event_Table.md` 中的事件和 `SoulsCombatBus.h` 中的函数名和参数。例如，如果总线使用 `OnLightAttackHit` 而不是通用的 `OnAttackHit`，我的表格需要立即更新。
+    -   **缓解措施**: 在 `SystemDesignerAgent` 开始工作前，立即通知他我定义的音频事件名称和预期绑定的 Bus 事件，请求他确保接口保持一致。如果无法保持一致，我将文档中的事件名称设为**占位符**，并标记为“等待 `SystemDesignerAgent` 最终接口”。
+
+-   **风险2 (中): `GameplayProgrammerAgent` 没有在代码中预留音频触发点，导致 M2 阶段集成困难。**
+    -   **验证方式**: 在 M1.1 代码审查时，检查 `SoulsAttackComponent.cpp` 中是否包含类似 `AZ::Event<...> m_onAttackHitEvent;` 或 `EBus::Broadcast(...)` 的调用（即使是在注释中）。如果缺失，则标记为阻塞。
+    -   **缓解措施**: 在 M1.1 代码开始前，将 `/docs/audio/M1_Audio_Event_Table.md` 直接发送给 `GameplayProgrammerAgent`，并明确要求其在 `OnAttackHit`、`OnStaminaChanged` 等关键逻辑点添加**临时的、可被 M2 解析的事件广播**。我可以在文档中添加一个“代码示例”节，展示他应该添加的代码骨架。
+
+-   **风险3 (低): 未来 M2 阶段使用的 `AzFramework::AudioNotificationBus` 不存在或不可用。**
+    -   **验证方式**: 在 M2 阶段启动时，由 `EngineIntegrationAgent` 检查该 Bus 或原子引擎模块是否存在。
+    -   **缓解措施**: 在我的文档中声明：“所有音频事件在 M1 阶段仅作为‘设计蓝图’。实际音频系统的具体 API（无论是 O3DE 原生还是使用 Wwise 等中间件）将在 M2 阶段用占位符替换。M1 代码只负责广播自定义的 `AZ::Event`。”
+
+-   **下一步执行建议**:
+    1.  **立即行动**: **输出 `/docs/audio/M1_Audio_Event_Table.md`**（核心交付物，内容见第3节）。
+    2.  **启动下游**: 将音频事件表通知给 **SystemDesignerAgent**（请求接口对齐）和 **GameplayProgrammerAgent**（请求代码预留）。
+    3.  **等待输入**: 等待 **SystemDesignerAgent** 和 **GameplayProgrammerAgent** 的确认，确保我的音频事件与他们的接口和代码设计兼容。
+    4.  **未来执行**: 在 M2 阶段启动时，我将重新激活，审查 `SoulsAttackComponent` 中的 `AZ::Event` 预留点，并输出详细的音频资产集成指南给 `CreativeDirectorAgent`。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物均为纯文本设计文档。我的职责是在代码和场景创建之前定义好“未来音频需要什么”。
+
+---
+
+**AudioAgent 本轮输出结束。** 我已为 M1 阶段的攻击系统和关卡布置系统定义了清晰的音频事件蓝图和混音要求。所有输出均为纯文本，无任何工程或 Editor 风险。等待 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的响应以确认接口兼容性。

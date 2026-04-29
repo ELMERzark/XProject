@@ -1052,3 +1052,312 @@
 ---
 
 **GameDirectorAgent 本轮输出结束。** 我已为 M1.x 阶段定义了基于项目记忆和上游拆分的体验目标、验收标准和风险。我的工作不阻塞任何现有 Agent，且完全在纯文本领域内。等待 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的交付物就绪后，我将产出具体的体验验收文档。
+## 2026-04-29T05:43:53.897686+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，GameDirectorAgent 已启动。我已收到 ProducerAgent 的计划和下游 Agent 的上下文，正在根据 MAF 工作流执行我的职责。
+
+---
+
+### 1. 我理解的目标
+
+作为 GameDirectorAgent，我的核心职责是定义并守护玩家体验。根据 ProducerAgent 拆解的 M1 阶段计划，我的目标是：
+
+**核心目标：为 M1 原型阶段（`core_loop`, `stats_balance`, `level_world` 模块）定义并输出清晰的“玩家体验目标”，并制定未来的“游戏感觉确认”标准。**
+
+这意味着：
+-   **定义“玩起来感觉如何”**: 为 M1 阶段的核心循环（移动、攻击、闪避、资源管理）设定明确的、可衡量的体验目标。这些目标将指导 `GameplayDesignerAgent` 和 `GameplayProgrammerAgent` 的设计与实现。
+-   **制定验收标准（Acceptance Criteria）**: 建立一套标准，用于在 M1.2 阶段验证核心玩法的“感觉”是否正确。
+-   **不阻塞开发**: 我的交付物是纯设计文档，不依赖任何代码或关卡产出，不会成为 M1 阶段任何 engineering agent 的阻塞项。
+-   **为未来阶段对齐**: 我的体验目标将为 `CombatDesignerAgent`（M2）、`NarrativeDesignerAgent`（M4）等后续 agent 提供设计方向参考。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作（定义体验目标）**完全兼容**且**主动利用**了现有项目记忆中的系统、数据和理念。
+
+-   **兼容状态机与 EBus 契约**: 我定义的体验目标，如“闪避无敌帧应持续 0.25s”，直接对应到 `SoulsCharacterController` 状态机中的 `Dodging` 状态，以及 `SoulsCombatBus` 上可能存在的 `OnInvincibilityFramesChanged`（或更简单的 `OnDodgeStart/End`）事件。我的目标不会定义新的接口，而是为现有接口设定“应该达到的体验效果”。
+-   **兼容极简美术策略**: 我定义的“游戏感觉”将聚焦于**数值、节奏和反馈的即时性**，而不是视觉表现。例如，我的目标是“攻击命中时，`OnAttackHit` 事件响应延迟 < 50ms”，而不是“攻击命中时播放华丽的粒子特效”。这完全符合 M1 阶段“使用默认 Cube”的视觉极简策略。
+-   **兼容资源管理系统**: 我定义的耐力值体验目标（“耐力消耗速度应让玩家感觉危急而非琐碎”）将为 `BalanceAgent` 提供数值调整的体验依据。我的目标不会定义新的资源类型，而是对已有的 `HP` 和 `SP` 提出体验层面的要求。
+-   **兼容叙事与关卡**: 我的体验目标（“训练场应让玩家专注于测试核心动词”）支持 `NarrativeDesignerAgent` 的“校准穹顶”概念和 `LevelDesignerAgent` 的纯净场景设计。
+
+**总结：** 我定义的体验目标为所有游戏设计子系统提供了“北极星”，确保它们的设计方向一致，而不会与任何现有系统产生冲突。
+
+### 3. 我要交付的具体清单
+
+我将输出以下文档，确保体验目标清晰、可验证。
+
+**交付物 1：`/doc/game_design/M1_Experience_Goals.md`**
+
+-   **内容结构**:
+    1.  **总体体验目标 (M1 阶段)**:
+        -   “玩家在 `M1_TrainingGround` 场景中，通过控制自己的 `Player_Cube`，能够**清晰、流畅、可预判**地执行移动、攻击和闪避这三个核心动作，并**直观地**感受到行动带来的资源（生命、耐力、状态）变化。”
+        -   **关键感受词**: 清晰（Clear）、流畅（Smooth）、可预判（Predictable）、直观（Intuitive）。
+    2.  **具体体验目标与验收标准**:
+
+        | 游戏方面 | 体验目标 | 验收标准 (如何量化/验证) | 关联系统 |
+        | :--- | :--- | :--- | :--- |
+        | **移动 (第三人称)** | 玩家移动到目标点的操作延迟应极低，反馈即时。 | 1. `InputToStartMovingLatency` < 50ms (通过 `[TELEMETRY]` 日志验证)。<br>2. 玩家停止输入后，Cube 应在 100ms 内停止移动，无漂移。 | `SoulsCharacterController`; 状态机 (`Idle`, `Running`)。 |
+        | **攻击** | 攻击动作应有明确的 **前摇 (wind-up)** 和 **后摇 (recovery)** 帧，让玩家感到“重”而不是“飘”。 | 1. 攻击动画/状态持续时间：前摇 150ms，活跃帧 100ms，后摇 200ms (共计 450ms 总时长)。<br>2. 攻击命中判定应发生在活跃帧期间。<br>3. 攻击后摇期间不可闪避（体现 commitment）。 | `SoulsCharacterController`; `SoulsCombatBus::OnAttackHit`; 状态机 (`Attacking`)。 |
+        | **闪避 (带无敌帧)** | 闪避动作应让玩家感到“有风险，有回报”。无敌帧提供重要的躲避窗口，但持续过短可能挫败玩家。 | 1. 闪避持续时间：总计 400ms。<br>2. **无敌帧窗口**: 从闪避开始后 80ms 到 280ms (持续 200ms)。这是一个权衡值。<br>3. 闪避消耗耐力：`DodgeCost = 15` (满耐力 100 可闪避 6-7 次)。<br>4. 闪避后摇期间（最后 120ms）无敌帧结束，若此时被命中，应受伤。 | `SoulsCharacterController`; `SoulsPlayerDataBus::OnStaminaChanged`; 状态机 (`Dodging`)。 |
+        | **耐力管理** | 耐力应成为战斗资源管理的核心。玩家应通过闪避节奏和耐力条颜色变化感知其重要性。 | 1. 耐力恢复延迟：消耗后 1.5s 开始恢复。<br>2. 耐力恢复速度：每秒 20 点 (5s 从 0 回满)。<br>3. 玩家应**无法**在耐力为 0 时闪避。<br>4. (未来 M2 阶段) UI 上耐力条应在低耐力时闪烁。 | `StaminaComponent`; `SoulsPlayerDataBus::OnStaminaChanged`。 |
+        | **生命/伤害反馈** | 玩家应能清晰感知“何时受伤”。 | 1. 当玩家 Cube 被攻击（未来 M2 阶段由敌人攻击）时，HUD 上的生命条应**立即**减少。<br>2. (未来 M2 阶段) 受伤时，玩家 Cube 应短暂变为红色（通过材质的 Diffuse color 参数控制，纯代码实现，无美术资源）。 | `DamageComponent`; `SoulsPlayerDataBus::OnHealthChanged`。 |
+
+    3.  **未来展望 (M2+)**:
+        -   M2 阶段需要明确的技能视觉反馈（如“意志铭刻”的浅蓝色辉光）。
+        -   M3 阶段需要敌人攻击前摇的视觉/音效预告。
+
+**交付物 2：`/doc/game_design/M1_Game_Feel_Checklist.md`**
+
+-   **内容**: 这是一个更偏重“主观感觉但可操作”的检查清单，用于 M1.2 阶段 `QAAgent` 和 `GameDirectorAgent` 自己进行验收。
+    -   **移动**: WASD 移动是否立刻响应？Cube 是否在停止后无漂移？转向是否平滑？
+    -   **攻击**: 按下左键到看到攻击事件触发（HUD 上出现“Hit！”字样/声音未来），是否有恰当的等待？是否感到“延迟”或“太快”？
+    -   **闪避**: 按下空格到 Cube 开始移动是否立刻？无敌感是否明显（例如故意在攻击判定时闪避，是否能有效躲过）？耐力消耗是否让你感到“不能随便闪”？
+    -   **资源**: HP 和 SP 条是否在变化时感觉平滑？SP 恢复时是否感觉是“可控”的？
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayDesignerAgent** | **中 (参考)** | 我的体验目标是其设计文档的输入。我需要其后续输出的 `Core_Gameplay_Design.md` 能够引用并细化我的数值目标（如前摇/后摇时长、无敌帧窗口）。我不依赖其输出就能完成我的工作。 |
+| **BalanceAgent** | **中 (参考)** | 我设定了耐力消耗和恢复的体验目标。`BalanceAgent` 需要根据我的目标来细化 `Balance_Table_M1.xlsx` 中的具体数值。我不依赖其输出。 |
+| **QAAgent** | **低 (未来)** | 我的验收清单（`M1_Game_Feel_Checklist.md`）将作为其手动测试的指导。但不是阻塞依赖。 |
+| **GameplayProgrammerAgent** | **极低** | 我的目标定义了代码的具体行为（如精确的 `DodgeStart -> InvincibilityStart` 时间）。虽然我设定了方向，但我不需要看到其代码才能完成我的文档。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有交付物都是纯文本文件。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (极低): 我设定的数值目标（如前摇 150ms）与 `GameplayDesignerAgent` 或 `BalanceAgent` 的最终设计不一致**。
+    -   **验证方式**: 在 M1.1 实现结束后，通过 Profiler 测量实际值，并与我的文档对比。
+    -   **缓解措施**: 我的文档中的数值是**目标（Target）**，而非**硬性规定（Constraint）**。我将在文档中声明：“所有数值目标为 M1 体验方向提供参考。实际实现以 `GameplayDesignerAgent` 和 `BalanceAgent` 的最终设计为准，但实现值必须在此目标的 ±20% 范围内，以维持体验感觉。” 这为非阻塞提供了缓冲。
+
+-   **风险2 (低): 在 M1.2 阶段，`GameDirectorAgent` 的“感觉确认书”无法生成，因为没有明确的标准**。
+    -   **验证方式**: 我将产出的 `M1_Game_Feel_Checklist.md` 本身就是标准。M1.2 阶段，我会根据检查清单逐项测试，并给出“通过”或“未通过”的结论。
+    -   **缓解措施**: 我的检查清单是可操作的，而非模糊的。如果某个项不通过（例如“闪避无敌感不明显”），我会给出明确的调整方向（“将无敌帧窗口从 200ms 增加到 250ms”），而不是简单的“感觉不对”。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/game_design/M1_Experience_Goals.md` 和 `/doc/game_design/M1_Game_Feel_Checklist.md`。
+    2.  **等待输入**: **无**。我的工作已完成。
+    3.  **启动下游**: 通知 **GameplayDesignerAgent** 和 **BalanceAgent**：“我已产出 M1 阶段的体验目标和感觉检查清单。请在设计你的系统时，将 `M1_Experience_Goals.md` 中的数值目标作为参考基准。”
+    4.  **长期行动**: 在 M1.2 阶段，与 `QAAgent` 协调，使用我的 `M1_Game_Feel_Checklist.md` 进行一次正式的“游戏感觉”验收测试。如果有问题，我会提出具体的调整建议（属于 `GameplayProgrammerAgent` 的工作范畴）。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+---
+
+**GameDirectorAgent 本轮输出结束。** 我已成功定义了 M1 原型的核心体验目标和验收标准，所有内容与现有系统完全兼容，且不产生任何工程阻塞。等待 M1.2 阶段，我将使用我的检查清单进行体验验收。
+## 2026-04-29T06:54:04.173422+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### control-routing
+
+好的，GameDirectorAgent 已收到 ProducerAgent 的输入和上游上下文。我将基于 MAF 工作流和 XXProject 项目记忆，定义 M1 原型的玩家体验目标，并输出具体的设计指导。我的所有输出都将严格兼容已有系统，不引入新风险。
+
+---
+
+### 本文档作为 GameDirectorAgent 的输出
+
+**任务身份**：GameDirectorAgent
+**上游上下文**：ProducerAgent 的《M1 原型目标与非目标》、《Agent 分工路由表》、《动态模块计划》，以及 XXProject 项目记忆。
+**输出范围**：为 M1 原型定义玩家体验目标、核心玩法原则、体验验收标准，并识别对下游 Agent 的指导性约束。
+
+---
+
+### 1. 我理解的目标
+
+基于 ProducerAgent 的输入，M1 原型的核心目标是 **“在一个纯粹由默认几何体构成的 3D 空间中，让玩家体验到第三人称 SoulLike 的核心战斗循环：定位→攻击→闪避→体力管理→反馈”**。
+
+-   **体验目标 1 (清晰性)**：玩家能够在没有任何 UI 提示的情况下，理解 `Player_Cube` 和 `Target_Stake` 是游戏中的敌我双方。
+-   **体验目标 2 (即时反馈)**：玩家的每个操作（移动、攻击、闪避）都必须产生可感知的、即时的视觉反馈。
+-   **体验目标 3 (核心循环)**：玩家必须意识到体力（Stamina）是有限资源，并因一次错误的闪避或连续攻击而受到惩罚（体力耗尽）。
+-   **体验目标 4 (沉浸感而非插件)**：所有 M1 的临时性（Cube 形状、纯代码 HUD）都应被体验为 **“有意的精简”** 而非 **“未完成的 Bug”**。玩家应感到“系统核心已就绪，只是缺少皮肤”。
+
+### 2. 当前需求如何兼容已有系统
+
+我的体验目标设计必须严格遵循并细化已有的系统、数据和契约。
+
+| 现有元素 | 我的体验目标如何兼容 | 指导/约束 |
+| :--- | :--- | :--- |
+| **`SoulsPlayerDataBus`** (`OnHealthChanged`, `OnStaminaChanged`) | 玩家的生命值和体力值变化必须由此 Bus 广播。这是所有反馈（HUD 更新、低体力视觉效果）的单一事实来源。 | 所有反馈逻辑必须监听此 Bus，而不是轮询组件。 |
+| **`SoulsCombatBus`** (`OnAttackHit`) | 攻击判定命中 `Target_Stake` 时必须触发此事件。这是“Hit!”反馈和未来 VFX 的触发点。 | 攻击反馈必须与 `OnAttackHit` 绑定，而非硬编码在攻击逻辑中。 |
+| **`StaminaComponent`** (消耗逻辑) | 闪避必须调用 `SoulsPlayerDataBus::RequestStaminaChange(-20.0f)`。攻击不应消耗体力（M1 简化）。 | 消耗逻辑必须通过 Bus 请求，以确保所有监听方（如 HUD、性能agent）都能同步。 |
+| **`BalanceAgent` 配置 (`maxHealth=100`, `maxStamina=100`)** | HUD 的最大值以此为准。体力耗尽时 `Stamina` 为 0。生命值归零时触发 `OnDeath`（M1 标记为占位不做处理）。 | HUD 显示的标尺和数值必须与这些配置值对齐。 |
+| **`LevelDesignerAgent` 的场景 (`M1_TrainingGround`)** | 体验目标要求场景布局支持“清晰可见的敌我辨识”。 `Player_Cube` 和 `Target_Stake` 必须在视觉上区分（例如通过不同颜色或位置）。 | 默认几何体需要最低限度的区分，而不需要纹理。建议：`Player_Cube` 为 **亮红色**，`Target_Stake` 为 **浅灰色**。 |
+| **程序化 HUD (通过 `AzFramework::DebugDisplayRequest`)** | HUD 显示 **数值**（HP: 100, Stam: 80）和 **数值变化**（攻击命中时显示 +Hit!），而不是图形条。 | 文本是唯一的 HUD 形式。必须显示：`HP: [当前值]/[最大值]`，`Stam: [当前值]/[最大值]`。 |
+| **叙事框架 (NarrativeDesignerAgent)** | 体验目标要求“Cube”被感知为“有意的精简”。可以直接利用叙事解释：“这是'执行体'的初始、未具现化的形态。” | M1 阶段不实现任何叙事逻辑。但游戏体验应让玩家“接受”这种美学。 |
+
+### 3. 我要交付的具体清单
+
+作为 GameDirectorAgent，我产出的是**体验目标和验收标准**，而非代码、场景或配置。我的交付物是其他 Agent（特别是 GameplayDesignerAgent、CreativeDirectorAgent、QAAgent）的输入。
+
+**交付物 1：`/doc/target/M1_Experience_Goals.md`**
+
+-   **内容**：
+    1.  **体验目标定义** (如上所述 4 个)。
+    2.  **核心玩法原则**:
+        -   **原则 1 (运动清晰度)**: 移动速度应与 SoulLike 预期一致（慢速、有重量感），不能像 FPS 那样快速平移。`Player_Cube` 的移动动画（实际上是位移）必须有加速/减速曲线。
+        -   **原则 2 (攻击节奏)**: 攻击必须有前摇（如 0.3 秒）和后摇（如 0.5 秒），期间不能移动/闪避。让玩家明显感受到动作的 “承诺” 和 “风险”。
+        -   **原则 3 (闪避优先级)**: 闪避可以中断攻击后摇（取消后摇），但不能中断前摇。体力耗尽时，闪避无效，玩家无法做出动作。这直接体现了体力管理的惩罚。
+        -   **原则 4 (反馈立即性)**: 从按下按键（`Input`）到产生效果（`Move`, `Attack`, `Dodge`）的延迟不得超过 1 帧（16.67ms 在 60fps 下）。这是性能基线的基础。
+
+**交付物 2：`/doc/target/M1_Acceptance_Criteria.md`**
+
+-   **内容**：
+    1.  **功能验收标准**:
+        -   [AC1.0] 玩家可以通过 WASD 控制 `Player_Cube` 在 `M1_TrainingGround` 场景中移动。
+        -   [AC1.1] 玩家可以通过鼠标控制视角，`Player_Cube` 始终面向摄像机方向（或以其他符合 SoulLike 的锁定方式）。
+        -   [AC1.2] 玩家按下 `Left Mouse Button` 时，`Player_Cube` 执行一次攻击动画（模型可能无变化，但代码状态机正确流转），并在前摇结束后在前方生成一个短暂的攻击判定体。
+        -   [AC1.3] 判定体与 `Target_Stake` 碰撞时，触发 `SoulsCombatBus::OnAttackHit`，且屏幕显示 `"Hit!"` 文本 1 秒。
+        -   [AC1.4] 玩家按下 `Space` 键时，`Player_Cube` 执行一次闪避（短距离快速平移/翻滚，可在 0.2s 内完成）并消耗 `Stamina` 20 点。
+        -   [AC1.5] 当 `Stamina` 归零时，玩家无法执行闪避动作。
+        -   [AC1.6] 屏幕左上角始终显示 `HP: 100/100` 和 `Stam: 80/100` 等实时数据。
+        -   [AC1.7] 生命值归零时（M1 占位，比如按 `H` 键减血），游戏状态变为“死亡”，不再响应操作（可简化处理，如冻结 3 秒后重置场景）。
+    2.  **非功能验收标准**:
+        -   [AC-NF1.0] 程序化 HUD 的帧率消耗不得超过 `0.1ms` (通过 `PerformanceAgent` 的 `DebugDisplayRequest` 性能基线验证)。
+        -   [AC-NF1.1] 从 `Input` 到 `Dodge` 的实际生效延迟必须小于 `50ms` (通过 `TelemetryAgent` 的 `[TELEMETRY] [I2D]` 日志验证)。
+        -   [AC-NF1.2] 游戏在 Editor PIE 模式下（80x50 地面，单个 Target_Stake），帧率稳定在 `60fps` 以上。
+
+**交付物 3：`/doc/target/M1_Scope_Corrections.md`** (初始为空白，但已定义格式)
+
+-   **内容**：本文件用于记录 M1 开发过程中发现的任何范围偏差。我将根据下游反馈动态更新此文件。例如：
+    -   “如果 `GameplayProgrammerAgent` 报告无法实现 `1 帧` 延迟，我将接受 `<=2 帧`，但必须在报告中声明。”
+    -   “如果 `LevelDesignerAgent` 报告无法区分 Player/Target 的颜色，我将允许使用不同材质（如金属/非金属）来区分。”
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayDesignerAgent** | **高 (参考)** | 我的体验目标和验收标准（如 `攻击节奏`、`闪避消耗`）需要其转化为具体的 `AttackStateMachine` 和 `DodgeStateMachine` 状态图。我依赖其设计来确保我的目标可被程序化实现。 |
+| **CreativeDirectorAgent** | **低 (参考)** | 我提出的“`Player_Cube`为亮红色，`Target_Stake`为浅灰色”是一个美学指导性约束，需要其作为 Creative Director 来最终确认或替代（如使用不同的大小或形状）。 |
+| **GameplayProgrammerAgent** | **高 (未来验证)** | 我的所有验收标准（AC1.0-AC-NF1.2）最终都需要通过其实现的代码和场景来验证。我依赖其正确实现 `SoulsPlayerDataBus`、`StaminaComponent`、`HitFeedbackComponent`。 |
+| **QAAgent** | **中 (验证)** | 我定义的 `Acceptance_Criteria.md` 将直接输入给 `QAAgent`，用于其手动和自动化测试计划的制定。我需要确保我的标准是可测试的（如具体数值限制）。 |
+| **TelemetryAgent / PerformanceAgent** | **中 (验证)** | 我的 `非功能验收标准` 直接指定了 `TelemetryAgent` 和 `PerformanceAgent` 需要验证的指标（延迟、帧率）。我依赖其提供数据来证明 M1.2 基线满足我的目标。 |
+| **O3DE/MCP 能力** | **不依赖** | 我产出的所有文档都是 `.md` 纯文本文件，不涉及任何 Editor 操作或构建系统修改。我属于 **纯设计** 角色。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (中): 体验目标 (如“有意的精简”) 无法被 Quantified，导致验收模糊**。
+    -   **验证方式**: 当 `QAAgent` 在 M1.2 阶段进行验收时，我要求其提供 **两个** 版本的测试：功能测试（基于 AC）和 **感知测试**（找一位不熟悉项目的人玩 2 分钟，问“你觉得这个 Cube 是故意的还是没做完？”）。如果后者是负面，则范围调整（`Scope_Corrections.md` 增加备注）。
+    -   **缓解措施**: 在 M1.0 阶段，我就会将 `Target_Stake` 的材质强调为“浅灰色、坚固”与 `Player_Cube` 的“亮红色、动态”区分开。这通过 `CreativeDirectorAgent` 或 `LevelDesignerAgent` 实现。
+
+-   **风险2 (低): `GameplayDesignerAgent` 设计的攻击状态机过于复杂，无法在 M1.1 时间窗口内实现**。
+    -   **验证方式**: 在 M1.0 阶段结束后，`GameplayDesignerAgent` 应交付 `AttackStateMachine.md`。我作为 GameDirector，必须评审其状态复杂度。如果有超过 3 个状态（`Idle`、`WindUp`、`Hit`、`Recovery`），我应要求其简化至最少（如 2 个：`Active`、`Recovery`）。
+    -   **缓解措施**: 在 `M1_Experience_Goals.md` 中已明确定义 `攻击节奏` 为 3 个阶段（前摇、命中帧、后摇）。这为 `GameplayDesignerAgent` 设定了清晰的边界。
+
+-   **风险3 (高): `GameplayProgrammerAgent` 无法在 `BatchMode` 下实现输入模拟，导致自动化测试 (AC1.0-AC1.4) 无法自动化**。
+    -   **验证方式**: `AutomationTestAgent` 在 M1.1 阶段会报告此风险。如果 `BatchMode` 没有输入，自动化测试将降级为单元测试（单独测试状态机逻辑）和编译测试。
+    -   **缓解措施**: 我的验收标准不强制要求所有测试都是自动化。AC1.2 的“按下左键”可以在 PIE 模式下由 `QAAgent` 手动验证。我不将此列为阻塞项，但会要求 `GameplayProgrammerAgent` 和 `AutomationTestAgent` 提供可测试性的评估。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/target/M1_Experience_Goals.md`， `/doc/target/M1_Acceptance_Criteria.md`， `/doc/target/M1_Scope_Corrections.md` (占位)。
+    2.  **等待输入**: **无**。我的目标是给下游的。
+    3.  **启动下游**: 将 `M1_Experience_Goals.md` 路由给 **GameplayDesignerAgent** 和 **CreativeDirectorAgent**。将 `M1_Acceptance_Criteria.md` 路由给 **QAAgent** 和 **AutomationTestAgent**。将 `M1_Scope_Corrections.md` 路由给 **所有相关 Agent** 作为范围变更的共识文件。
+    4.  **等待反馈**: 等待 `GameplayDesignerAgent` 和 `CreativeDirectorAgent` 的输出，特别是他们在 `M1_Experience_Goals.md` 的基础上产出的设计文档，以确认我定义的游戏循环被正确理解和分解。如果他们发现我的目标与 O3DE 的实现约束冲突，我会启动 `Scope_Corrections.md` 的更新流程。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物是纯文本 Markdown 文件。我无权限也无需操作 O3DE Editor 或构建系统。
+
+---
+
+**GameDirectorAgent 本轮输出结束。** 我已成功根据 MAF 工作流和项目记忆，为 M1 原型定义了清晰的体验目标、可量化的验收标准，并识别了关键风险。所有输出与既有系统和 EBus 契约高度兼容，不引入任何架构冲突。等待下游 Agent 的首次输出后，我将进行第一轮范围审查。
+## 2026-04-29T08:39:01.205088+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### control-routing
+
+好的，GameDirectorAgent 已上线。我已审阅 ProducerAgent 的拆分计划，并理解我的角色职责。
+
+作为 GameDirectorAgent，我的核心责任是：
+1.  **定义玩家体验目标**：确保新增的 `SoulsAttackComponent` 和 `LevelDirectorComponent` 带来的体验是连贯且符合“Soulslike”核心乐趣的。
+2.  **设定验收标准**：明确什么样的实现才算“完成了”攻击和关卡布置任务。
+3.  **对齐 Gameplay 和 UX 契约**：确保新系统与现有框架（特别是 EBus 和战斗数据）的交互是干净、不产生冲突的。
+
+---
+
+### 1. 我理解的目标
+
+基于 `ProducerAgent` 的拆分，我理解的本轮核心目标为：
+
+**为达到“可玩的战斗循环”原型，通过旁补方式，建立玩家攻击能力的骨架和关卡布置的初始系统。**
+- **玩家体验目标 (PEG)**: 玩家能**直观地**使用攻击键发起攻击，并**清晰地**感知到轻击、重击和三次连击的节奏差异。玩家能进入一个预先设计好的、包含多个可攻击目标的训练场。
+- **核心体验支柱**: 节奏、反馈、空间挑战。
+
+### 2. 当前需求如何兼容已有系统
+
+新系统必须在现有架构的“缝隙”中生存，不得破坏任何已运行的游戏机制。
+
+-   **避免与 `SoulsCharacterController` 直接冲突**：`SoulsAttackComponent` 将通过独立的组件挂载点（与 `Player_Cube` 上的 `PlayerControllerComponent` 同级）运行，不修改 `SoulsCharacterController.cpp` 的任何代码。
+-   **数据流与 EBus 契约**：
+    -   **输入源**：`SoulsAttackComponent` 不会修改 `PlayerControllerComponent` 的输入处理。它将**新注册一个 `AzFramework::InputChannelEventListener`** 来监听“轻击”和“重击”的输入事件。这完全避免了对老输入系统的侵入。
+    -   **战斗事件**：当攻击命中目标时，`SoulsAttackComponent` 将通过现有的 `SoulsCombatBus::OnAttackHit` 事件发射命中信息。**假设 `Target_Cube` 已通过 `SoulsCombatBus` 注册为可受击目标。** 无冲突。
+    -   **体力消耗**：假设轻击消耗少量体力，重击消耗更多体力。`SoulsAttackComponent` 会在发动攻击前，通过 `SoulsPlayerDataBus::RequestStamina` 检查体力，并在攻击命中后通过 `SoulsPlayerDataBus::ConsumeStamina` 消耗体力。**假设该接口已存在**。如果不存在，则 `SoulsAttackComponent` 将内部维护一个简单的体力检查逻辑，但未来必须迁移到 `StaminaComponent`。**我将保守假设该接口存在并可直接调用，否则标记为“需要 `StaminaComponent` 暴露接口” 的风险**。
+-   **场景实体**：`LevelDirectorComponent` 完全数据驱动。它将通过暴露 `AZStd::vector<AZ::EntityId>` 属性（代表刷怪点）和引用一个 `Target_Cube` 的 `Prefab` 来工作。`LevelDesignerAgent` 在场景中放置 `SpawnPoint` 实体，然后只需拖拽到 `LevelDirectorComponent` 的属性里即可。**与现有场景实体无耦合**。
+
+### 3. 我要交付的清单（GameDirectorAgent 的产出物）
+
+作为 Game Director，我不产生代码或场景，而是产生约束、契约和验收标准，指导其他 Agent 的工作。
+
+1.  **`/docs/game_design/M1_Attack_Level_UX_Spec.md`（玩家体验规格文档）**
+    -   **内容**：定义攻击与关卡布置的玩家体验目标。
+        -   **轻击**：快速、低硬直、高频率输出。冷却时间 (Cooldown) 0.4秒。直观视觉反馈：`Player_Cube` 缩放 0.8x。
+        -   **重击**：高伤害、长前摇、击退效果。冷却时间 1.2秒。直观视觉反馈：`Player_Cube` 缩放 0.5x 并持续 0.3秒。
+        -   **连击系统**：每次攻击触发后，有 0.8秒的“连击窗口”。窗口内再次按下攻击键则进入下一段攻击（最多三段）。窗口结束或输入新方向/闪避则连击中断。
+        -   **训练场布局**：一个 20x20 米的平坦区域。区域内对称放置 3-5 个 `Target_Cube`。玩家出生在区域中心。`Target_Cube` 被击中后的反馈：简单闪白（通过 `Material` 属性的颜色修改）或一次性缩放（从 1.0 缩放至 0.5 再恢复）。
+
+    -   **验收标准 (Acceptance Criteria)**：
+        -   **A1 (功能性)**: 在 PIE 模式下，`Player_Cube` 能对 `Target_Cube` 发起三种攻击（轻/重/连击），且攻击后 `Target_Cube` 有明确的视觉/逻辑响应。
+        -   **A2 (限制性)**: 攻击过程中，`Player_Cube` 不能同时执行闪避移动（攻击状态必须正确阻塞移动输入，或影响移动速度）。
+        -   **A3 (稳定性)**: 在 30 秒的连续操作中，不触发任何崩溃或未处理的断言。
+        -   **A4 (关卡布置)**: 进入 PIE 模式后，至少有 3 个 `Target_Cube` 出现在平面上，且位置与 `LevelDirectorComponent` 中的配置一致。
+        -   **A5 (无退步)**: 原有的移动、闪避、体力系统完全不受影响。
+
+2.  **`/docs/game_design/M1_Attack_Collision_Requirements.md`（碰撞与打击检测契约）**
+    -   **内容**：定义攻击判定如何绑定到现有碰撞系统。
+        -   **轻击判定**：`SoulsAttackComponent` 在攻击激活帧，在 `Player_Cube` 前方 1.5m 处生成一个临时 `Box Shape`（尺寸 1x0.5x0.5），触发 `PhysX Collider` 组件。该临时碰撞体只与标记为 `Target` 的 `CollisionLayer` 交互。
+        -   **重击判定**：攻击激活帧，生成一个更大的临时 `Box Shape`（尺寸 2x0.5x1），附带一个前向冲量（`Impulse`）值（-10~-20）。击退效果通过修改 `Target_Cube` 的 `EnablePhysics` 上的 `Impulse` 实现。
+        -   **连击判定**：每次攻击独立判定（即每段攻击都生成新的临时碰撞体）。第三段连击（终结技）的判定框尺寸扩大 50%。
+
+    -   **验收标准**：
+        -   **A6 (准确性)**: 在距离 `Target_Cube` 1.5m 处按下轻击，必须命中。
+        -   **A7 (唯一性)**: 单次攻击最多只能命中一个 `Target_Cube`（避免单一攻击命中多个目标，除非未来设计允许多目标）。
+        -   **A8 (安全性)**: 临时碰撞体在非攻击帧必须彻底移除，不留下任何残留碰撞物体。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **CombatDesignerAgent** | **高 (阻塞)** | **核心依赖。** 我需要其输出的轻击、重击、连击的**序列帧数据**（例如：每段攻击的前摇、激活帧、后摇时长），才能定义碰撞生成的精确时间点和碰撞体参数。没有这些设计，我的碰撞契约是不完整的。 |
+| **SystemDesignerAgent** | **高 (阻塞)** | **核心依赖。** 我需要确切的`SoulsCombatBus`和`SoulsPlayerDataBus`接口签名（函数名、参数类型），才能指导我们的`GameplayProgrammerAgent`正确调用。如果接口不存在，我需要标记需要他暴露。 |
+| **GameplayProgrammerAgent** | **中** | 我的验收标准依赖于他实现的组件和在测试中产生的行为。我在定义验收标准时，需要确保标准是可测量的，且他能够实现。我不是他的上游。 |
+| **EngineIntegrationAgent** | **低** | 我的规格文档不直接依赖他。只要`GameplayProgrammerAgent`能正常通过`EngineIntegrationAgent`的集成，我的规格就有效。 |
+| **LevelDesignerAgent** | **中** | 我的“训练场布局”验收标准依赖于他设计的场景布局。但我定义的验收标准是通用的（“至少有 3 个 Target_Cube 出现”），不绑定具体位置，因此不是完全阻塞。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 我的所有交付物都是纯文本文档。不涉及 Editor 操作。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `StaminaComponent` 未暴露请求/消耗体力的公共接口。**
+    -   **验证方式**: 在 `GameplayProgrammerAgent` 开始代码实现前，直接查询 `StaminaComponent.h` 的公共方法。如果缺少 `ConsumeStamina(float)` 或 `RequestStamina() -> bool` 方法，则报告阻塞。
+    -   **缓解措施**: 在 `/docs/game_design/M1_Attack_Level_UX_Spec.md` 中明确列出体力消耗需求，并通知 `SystemDesignerAgent` 在其 EBus 设计中包含这些接口。如果接口确实缺失，`SoulsAttackComponent` 将**暂时内联体力检查**（使用 `AZ::SimpleLcgRandom` 模拟体力消耗），并在 M2 阶段由 `SystemDesignerAgent` 提供真实接口后迁移。
+
+-   **风险2 (中): 攻击碰撞体与 `PhysX` 的 `CollisionLayer` 配置冲突。**
+    -   **验证方式**: 在 PIE 模式下，如果 `Player_Cube` 的攻击碰撞体击中了 `Ground_Plane` 或场景边界，则说明 `CollisionLayer` 配置不正确。通过 `AZ::Debug::Draw` 在 Editor 视口中绘制临时碰撞体，观察其是否与预期目标交互。
+    -   **缓解措施**: 在 `/docs/game_design/M1_Attack_Collision_Requirements.md` 中明确定义新的 `CollisionLayer`：`PlayerAttack` 和 `TargetOnly`，并指定它们只与 `Target` 层交互。要求 `LevelDesignerAgent` 和 `EditorToolsAgent` 在配置 `Target_Cube` 时，务必将其 `PhysXCollider` 的 `CollisionLayer` 设置为 `Target`。
+
+-   **风险3 (低): 连击窗口时间太短或太长，导致玩家体验不佳。**
+    -   **验证方式**: 通过 `AutomationTestAgent` 的测试脚本或“手动游戏测试”来评估。在 0.8s 的窗口内，按第二个攻击键的成功率是否合理？超过 0.8s 后，连击是否被正确中断？
+    -   **缓解措施**: 在 UX 规格中声明这个窗口期是**可调整的配置参数**（暴露在 `SoulsAttackComponent` 的 `EditContext` 中）。将来可以通过 `BalanceAgent` 进行微调。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: **创建 `/docs/game_design/M1_Attack_Level_UX_Spec.md` 和 `/docs/game_design/M1_Attack_Collision_Requirements.md`**。这是本轮最重要的交付物。
+    2.  **启动下游**: 将上述文档通知给 **CombatDesignerAgent**（请求攻击帧数据）、**SystemDesignerAgent**（确认 EBus 接口）、**GameplayProgrammerAgent**（作为代码实现的输入）和 **LevelDesignerAgent**（作为布局设计的约束）。
+    3.  **等待输入**: 等待 **CombatDesignerAgent** 和 **SystemDesignerAgent** 的输出，以更新我的碰撞检测契约。
+    4.  **不等待**: 如果 `CombatDesignerAgent` 延迟，我将**保守假设**一个默认的攻击帧数据（例如：轻击前摇 0.1s，激活帧 0.05s，后摇 0.3s），并标记为“占位符”。这样不阻塞 `GameplayProgrammerAgent` 的开发。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。我的职责是在代码和场景创建之前定义好“做什么”和“好是什么”。
+
+---
+
+**GameDirectorAgent 本轮输出结束。** 我已为 M1 阶段攻击系统与关卡布置定义了清晰的 UX 目标和碰撞契约。等待 `CombatDesignerAgent` 和 `SystemDesignerAgent` 的输入以更新规格。所有输出均为纯文本，无任何工程或 Editor 风险。

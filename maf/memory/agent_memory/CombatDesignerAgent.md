@@ -617,3 +617,413 @@
 ---
 
 **CombatDesignerAgent 本轮输出结束。** 我已为 M1.x 原型定义了清晰的战斗参数、最小化 Hit Reaction 规格和初始数值平衡目标。我的工作完全在纯文本领域内，不阻塞任何现有 Agent。等待 `SystemDesignerAgent` 和 `GameplayProgrammerAgent` 的交付物就绪后，我将产出具体的战斗设计文档。
+## 2026-04-29T05:43:53.902623+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，CombatDesignerAgent 已启动。我已收到 ProducerAgent 的总体计划、GameDirectorAgent 的体验目标，以及其他 Agent 的上下文，正在根据 MAF 工作流执行我的职责。
+
+---
+
+### 1. 我理解的目标
+
+作为 CombatDesignerAgent，我的核心职责是设计战斗系统的具体数值、规则和反馈目标，为 M1 原型阶段（`core_loop`, `stats_balance` 模块）和 M2 阶段（`combat_skills`, `weapons`, `feedback_audio_vfx` 模块）提供精确的设计输入。
+
+根据 ProducerAgent 的计划和 GameDirectorAgent 的体验目标，我的具体目标是：
+
+**核心目标：为 M1 阶段（`stats_balance` 模块）和 M2 阶段（`combat_skills`, `weapons` 模块）输出精确的战斗数值设计文档，特别是攻击、闪避的硬性数值和耐力消耗规则，作为 `BalanceAgent` 和 `GameplayProgrammerAgent` 的实现依据。**
+
+这意味着：
+*   **定义攻击的硬性数值**: 根据 GameDirectorAgent 的“攻击应感觉厚重”目标，定义攻击的前摇、活跃帧、后摇的确切时间（ms），以及攻击判定的距离和宽度。
+*   **定义闪避的精确规则**: 根据“无敌帧窗口”目标，定义闪避的总时长、无敌帧开始/结束时间、冷却/中断规则。
+*   **定义消耗/资源规则**: 明确闪避消耗的耐力值，以及攻击是否消耗耐力（M1 阶段攻击不消耗，但未来 M2 阶段可能消耗）。
+*   **为 `BalanceAgent` 提供输入**: 产出 `Combat_Data_Design.md`，作为 `BalanceAgent` 创建 `Balance_Table_M1.xlsx` 时战斗部分的核心数据来源。
+*   **不阻塞 M1.0 代码骨架**: 我的文档是纯设计文本，不依赖任何 C++ 代码或场景文件，可以在 M1.0 阶段立即输出。
+*   **为 M2 阶段定义依赖**: 定义未来 `weapons` 和 `combat_skills` 模块需要实现的数值接口，确保 `SystemDesignerAgent` 的设计能预留扩展点。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作（战斗数值设计）完全兼容且主动利用了现有项目记忆和上游输入中的系统、数据和理念。
+
+*   **兼容状态机与 EBus 契约**:
+    *   **SoulsCharacterController 状态机**: 我定义的攻击前摇（`WindUp`）、攻击活跃帧（`Active`）、攻击后摇（`Recovery`）以及闪避无敌帧（`Invincible`）将直接映射到 `SoulsCharacterController` 状态机中的 `Attacking` 和 `Dodging` 子状态。我的设计不会定义新的状态，而是为现有状态定义精确的时间窗口。
+    *   **SoulsCombatBus**: 我定义的攻击命中条件（射线检测的距离/宽度）将决定 `SoulsCombatBus::OnAttackHit` 事件何时触发。我的设计不会定义新的事件，而是明确了事件触发的数值条件。
+    *   **SoulsPlayerDataBus**: 我定义的闪避耐力消耗值（`DodgeCost = 15`）将直接作为 `SoulsPlayerDataBus::OnStaminaChanged` 事件的参数值来源。我假设 `OnStaminaChanged` 事件会携带一个 `float delta` 参数（消耗为负值）。
+
+*   **兼容 `Player_Cube` 和 `Target_Stake` 的极简视觉**:
+    *   我定义的攻击判定参数不依赖于任何美术模型。无论玩家是 Cube 还是未来的角色模型，射线检测的距离和宽度都是纯数值，与视觉效果无关。
+    *   “攻击命中”的反馈将由 HUD（HP/SP 变化）和可能的代码级颜色变化（如 Target_Stake 短暂变红）体现，不依赖粒子特效。
+
+*   **兼容 GameDirectorAgent 的体验目标**:
+    *   **“攻击应感觉厚重”**: 我通过精确的前摇（150ms）+ 活跃帧（100ms）+ 后摇（200ms）的时间配比来实现。这个配比确保了攻击的“commitment（承诺感）”。
+    *   **“闪避有风险有回报”**: 我通过无敌帧窗口（200ms）在闪避总时长（400ms）中的占比（50%）来实现，配合耐力消耗（15点），让玩家感到每次闪避都是一次有资源的战术决策。
+
+*   **兼容 `BalanceAgent` 的工作流**:
+    *   我的 `Combat_Data_Design.md` 将包含明确的战斗数值表，`BalanceAgent` 可以直接将其数值复制到 `Balance_Table_M1.xlsx` 中。我将声明我的数据是“Hard Design”（硬设计），意味着这是战斗体验的基石，不应大幅调整。
+
+**总结：** 我的战斗数值设计是连接 GameDirectorAgent 的体验目标和 GameplayProgrammerAgent 的代码实现之间的关键桥梁。所有设计都精确映射到现有系统，不产生任何冲突。
+
+### 3. 我要交付的具体清单
+
+我将输出以下文档，确保战斗系统设计清晰、可验证。
+
+**交付物 1：`/doc/combat/Combat_Data_Design.md`**
+
+*   **内容结构**:
+    1.  **攻击数据（M1 阶段）**:
+        *   攻击类型：轻攻击（Light Attack）。
+        *   攻击状态机时间窗口（硬性数值）：
+            *   `WindUp`: 150ms（从按下攻击键到进入活跃帧。此期间不可移动/闪避）。
+            *   `Active`: 100ms（进行命中判定的窗口。显示攻击动画的“砍出”部分）。
+            *   `Recovery`: 200ms（攻击后摇。此期间不可移动/闪避）。
+            *   `TotalDuration`: 450ms（从输入到允许下一个动作）。
+        *   攻击判定（射线检测）：
+            *   `HitDistance`: 2.5 米（从 `Player_Cube` 中心向前）。
+            *   `HitWidth`: 0.8 米（从射线原点向左右两侧扩展的射线锥体宽度，用于模拟武器的横向范围）。
+            *   `HitDetectionShape`: `AzPhysics::ShapeType::SphereCast` 或简单的 `RayCast`，优先使用 `SphereCast` 以模拟武器的实际打击范围。
+            *   `ActiveFrameCheckInterval`: 每 Tick 检查一次。
+        *   攻击伤害：`0`（M1 阶段 `Target_Stake` 不扣血，只触发 `OnAttackHit` 事件用于测试）。
+        *   攻击耐力消耗：`0`（M1 阶段攻击不消耗耐力）。
+
+    2.  **闪避数据（M1 阶段）**:
+        *   闪避类型：翻滚闪避（Roll Dodge）。
+        *   闪避状态机时间窗口（硬性数值）：
+            *   `DodgeDuration`: 400ms（总翻滚时间）。
+            *   `InvincibilityStart`: 80ms（从闪避开始后进入无敌帧）。
+            *   `InvincibilityEnd`: 280ms（无敌帧结束，进入脆弱期）。
+            *   `InvincibilityWindow`: 200ms（无敌持续总时长。此期间不受任何伤害）。
+            *   `Recovery`: 120ms（从无敌帧结束到闪避动作完全结束。此期间若被攻击，应受伤）。
+        *   闪避特性：
+            *   `CanCancelIntoAttack`: `false`（闪避中不可攻击）。
+            *   `CanCancelIntoDodge`: `false`（闪避中不可再次闪避，即无连续翻滚）。
+            *   `MovementDuringDodge`: 向前(默认) 2 米固定距离。
+        *   闪避耐力消耗：`15`（满耐力 100 可连续闪避 6 次）。
+        *   耐力锁死：耐力为 0 时，输入闪避无效。
+
+    3.  **耐力管理数据（M1 阶段）**:
+        *   `MaxStamina`: 100（与 `BalanceAgent` 对齐）。
+        *   `RecoveryDelay`: 1.5 秒（从最后一次消耗结束后开始计时）。
+        *   `RecoveryRate`: 20 / 秒（从 0 回满需要 5 秒）。
+        *   `StaminaLockoutThreshold`: 0（耐力归零后，闪避无法使用）。
+
+    4.  **战斗状态机转换规则（M1 阶段）**:
+        *   `Idle -> Running`: 移动输入。
+        *   `Running -> Idle`: 停止移动输入。
+        *   `Any -> Attacking`: `OnAttackInput` & `CharacterCanAct()`（不在攻击、闪避、死亡状态中）。
+        *   `Attacking -> Idle`: `AttackAnimComplete`（`Recovery` 阶段结束）。
+        *   `Any -> Dodging`: `OnDodgeInput` & `Stamina >= DodgeCost` & `CharacterCanAct()`。
+        *   `Dodging -> Idle`: `DodgeAnimComplete`（`DodgeDuration` 结束）。
+        *   `Any -> Dead`: `Health <= 0`（M1 阶段不会触发，用于 M2+）。
+
+**交付物 2：`/doc/combat/Combat_Data_Design.md` 中的 `## Future M2 Data (Stubs)` 部分**
+
+*   **内容**: 简要列出 M2 阶段 `weapons` 和 `combat_skills` 模块需要扩展的数据字段，确保 `SystemDesignerAgent` 和 `BalanceAgent` 知道未来的扩展方向。
+    *   `WeaponId` (int)：武器 ID。
+    *   `WeaponType` (enum)：例如 `SWORD`, `AXE`, `SPEAR`。
+    *   `WeaponDamage` (float)：武器基础伤害。
+    *   `WeaponRange` (float)：武器攻击距离（覆盖 HitDistance）。
+    *   `SkillId` (int)：技能 ID。
+    *   `SkillResourceCost` (float)：技能消耗（可能自定义，如意志值）。
+    *   `SkillCooldown` (float)：技能冷却时间。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **低** | 其产出的体验目标（攻击厚重感、闪避无敌帧）是我设计数值的直接输入。但我不需要等待其文档完成，我可以直接引用其已公开的数值目标（如前摇 150ms，无敌帧 200ms）。 |
+| **SystemDesignerAgent** | **低** | 其定义的 `SoulsCharacterController` 状态机蓝图和 `SoulsCombatBus` 的接口，将验证我的数值设计是否能在现有系统框架内实现。但我可以在不看到其文档的情况下，基于常见 Souls-like 架构做出合理假设。 |
+| **BalanceAgent** | **低** | 我的战斗数值将被其直接复制到平衡表中。但我不需要等待其输出。我的文档本身就是其输入。 |
+| **GameplayProgrammerAgent** | **极低** | 我的数值设计将指导其实现状态机的时间窗口和射线检测参数。但 M1.0 阶段其只需实现骨架，我的文档不阻塞其代码编写。 |
+| **O3DE/MCP 能力** | **不依赖** | 所有交付物为纯文本文件。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+*   **风险1 (低): 我定义的攻击前摇（150ms）和总时间（450ms）可能被 GameplayProgrammerAgent 误实现为不可变的硬编码常量，导致未来 M2 阶段武器系统无法调整攻击速度。**
+    *   **验证方式**: 在 M1.x 代码评审时，检查 `SoulsCharacterController` 中攻击时间窗口是否被实现为 `float` 类型变量（如 `m_WindUpTime`, `m_ActiveTime`, `m_RecoveryTime`），而非宏或立即数。
+    *   **缓解措施**: 在我的 `Combat_Data_Design.md` 中明确声明：“所有攻击/闪避时间窗口参数必须为 **Data-Driven**，即通过组件属性（`AZ_EDITABLE`）进行配置。禁止硬编码。这是 M2 阶段武器系统扩展的必要条件。” 此声明可作为代码审查的强制要求。
+
+*   **风险2 (低): 射线检测（`SphereCast`）的 `HitDistance` 和 `HitWidth` 可能导致攻击命中判定在特定情况下不准确（例如当 `Target_Stake` 部分位于范围内时）。**
+    *   **验证方式**: 在 M1.2 阶段，由 `QAAgent` 进行手动测试：让 `Player_Cube` 在 `Target_Stake` 的不同距离和角度进行攻击，确认 `OnAttackHit` 事件是否按预期触发或未触发。
+    *   **缓解措施**: 在文档中注明 `HitDistance` 和 `HitWidth` 为**粗略边界（Approximate Bounds）**，最终行为由 `GameplayProgrammerAgent` 的射线检测实现决定。如果存在明显误差（如 2.5 米距离但无法命中），我会在 QA 报告后建议微调参数。
+
+*   **风险3 (低): 闪避耐力消耗为 15 点，加上 1.5 秒恢复延迟，可能导致玩家在连续闪避 6 次后，在接下来的 5 秒内失去闪避能力，战斗体验变得“笨重”。**
+    *   **验证方式**: 在 M1.2 阶段，由 `GameDirectorAgent` 在 `M1_Game_Feel_Checklist.md` 中评估此消耗是否让玩家感到“焦虑但可管理”。
+    *   **缓解措施**: 我将在文档中声明此消耗值为 **Starting Tuning（初始调节值）**，并允许 `BalanceAgent` 在 M1.2 测试后将其调整为 12-18 范围内的值。这不是硬性规定。
+
+*   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/combat/Combat_Data_Design.md`。
+    2.  **等待输入**: **无**。我的工作已完成。
+    3.  **启动下游**: 通知 **BalanceAgent**：“我已产出 M1 阶段的战斗数值设计。请在我的数据基础上，创建 `Balance_Table_M1.xlsx`。我的文档中包含了 M2 阶段的扩展桩字段，供你参考。”
+    4.  **通知决策层**: 将 `Combat_Data_Design.md` 发送给 **TechnicalDirectorAgent** 和 **SystemDesignerAgent**，供其确认我的时间窗口定义是否符合他们在状态机蓝图中的设计假设。
+    5.  **长期行动**: 在 M2 阶段启动前，我将与 `GameplayDesignerAgent` 和 `SystemDesignerAgent` 对齐，细化武器和技能系统的数据模型。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。
+
+---
+
+**CombatDesignerAgent 本轮输出结束。** 我已成功定义了 M1 原型阶段的精确战斗数值，所有内容与现有系统和上游体验目标完全兼容。等待 `BalanceAgent` 和 `SystemDesignerAgent` 基于我的文档输出下一步设计。
+## 2026-04-29T06:54:04.176506+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，CombatDesignerAgent 已根据 ProducerAgent 的初始拆分和项目记忆启动。我将遵循 MAF + O3DE 工作流，专注于 Combat Design 在 M1 阶段的职责。
+
+---
+
+### 1. 理解的目标（以 Combat Design 视角）
+
+我的核心目标是在 **M1 原型阶段**（特别是 `core_loop` 和 `stats_balance` 模块），为游戏提供最基础、可运行的战斗动作和数值框架，确保“核心循环”中的“攻击”和“闪避”两个玩家动词拥有合理的设计依据和反馈预期。
+
+**具体拆解：**
+
+1.  **定义 M1 战斗动作原型**：明确玩家 Cube（`Player_Cube`）如何执行“攻击”和“闪避”两个基本动作，包括这些动作的触发方式（输入映射）、表现形式（Cube 的动画/位移）和判定逻辑（攻击范围、闪避无敌帧等）。
+2.  **设定基础数值框架**：与 `BalanceAgent` 协作，为 M1 阶段提供最简化的数值（如攻击力、闪避体力消耗、无敌帧时长），确保状态 HUD（HP/Stamina）能正确展示消耗与恢复。
+3.  **定义攻击反馈的 Combat 维度**：明确“攻击命中”在 Combat 层面意味着什么（伤害应用、击中判定成功），为 `HitFeedbackComponent` 提供设计输入。
+4.  **预留 M2 扩展接口**：确保 M1 的战斗逻辑（简单的、无状态机的单个攻击动作）在架构上能够被 M2 的复杂技能系统（`combat_skills`）所替换或扩展，且不导致大规模重构。
+
+---
+
+### 2. 当前需求如何兼容已有系统
+
+我的设计将建立在既有项目记忆的契约之上，确保完全兼容。
+
+-   **EBus 契约兼容**：我定义的攻击和闪避事件，将直接绑定到 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 上。
+    -   **输入 -> 动作**：当玩家按下“攻击键”，`GameplayProgrammerAgent` 会触发 `SoulsCombatBus::OnAttackStarted`。我的设计将定义这个事件发生后，`SoulsCharacterController` 应进入“攻击状态”，并在一帧后（或指定帧数后）触发 `SoulsCombatBus::OnAttackHit`。
+    -   **闪避消耗**：当玩家按下“闪避键”，我的设计规定闪避会消耗 Stamina。这直接对应于 `BalanceAgent` 提供的 `DodgeStaminaCost=20` 数值。`GameplayProgrammerAgent` 会在内部调用 `SoulsPlayerDataBus::OnStaminaChanged`，将 Stamina 减少 20。
+-   **数据模型兼容**：我的数值框架将直接引用 `BalanceAgent` 的配置（如 `maxHealth=100`, `maxStamina=100`, `DodgeStaminaCost=20`），不会引入新的、孤立的 Combat 数据表。
+-   **资产“零成本”兼容**：我的设计不会对美术资源提出任何要求。“攻击”的表现形式可以是 Cube 的快速缩放/拉伸，“闪避”可以是 Cube 的短暂消失或快速位移。这完全符合 M1 阶段的“零美术成本”原则。这已在 `GameplayDesignerAgent` 的保守假设中被接受。
+-   **程序化 HUD 兼容**：我定义的体力消耗和攻击命中事件，将直接驱动程序化 HUD 中 Stamina 的变化和“Hit!”文本的显示。这已通过 `IUIHUDProvider` 接口（来自 UIArtAgent 的记忆）实现了解耦。
+-   **Narrative 框架兼容**：我的战斗动作（攻击、闪避）可以被 `NarrativeDesignerAgent` 的“意志铭刻”框架解释，但这不影响 M1 阶段的工程实现，只是一个低优先级的参考。
+
+**潜在冲突/微调点：**
+-   **“攻击”的判定方式**：既有记忆假设是简单的射线检测或重叠检测。我的设计需要指定：是使用 `Physics::RayCast` 还是 `Physics::Overlap`？这将影响 `GameplayProgrammerAgent` 需要依赖哪些物理接口。为了避免过度设计，我将保守假设使用 `AzPhysics::SphereCast`，半径为 0.5m（即玩家 Cube 的半边长），方向为玩家面朝方向。
+
+**决策：** 我的设计将与所有既有核心契约完全对齐，不引入任何破坏性变更。
+
+---
+
+### 3. 交付物清单
+
+我将产出一份文件，既是 Combat Design 的 M1 规格，也是为 M2 预留的设计说明。
+
+**交付物 1：`/doc/combat/Combat_Design_M1_Spec.md`**
+
+-   **目录**：
+    -   **1. 玩家动作定义**：
+        -   **1.1 攻击 (Attack)**：
+            -   **触发**：鼠标左键（`InputMap: "Attack"`）。
+            -   **表现**：`Player_Cube` 通过 `TransformComponent` 在 Z 轴上快速拉伸 20%，持续 0.1s，然后恢复。这是一个简单的“攻击动画”的代码化表现。
+            -   **判定**：在攻击动画的 0.05s 时（爆发帧），执行一次 `AzPhysics::SphereCast`（半径 0.5m，长度 2m，方向为 `Entity::GetTransform()->GetWorldRotationQuaternion() * Az::Vector3::CreateAxisX(1.0f)`）。命中标签为 `Target_Stake` 的实体时，触发 `SoulsCombatBus::OnAttackHit`。
+            -   **硬直**：攻击后，`SoulsCharacterController` 有 0.2s 的“后摇”状态，期间不可移动（`SetMoveInput` 被忽略）。
+        -   **1.2 闪避 (Dodge)**：
+            -   **触发**：键盘空格（`InputMap: "Dodge"`）。
+            -   **表现**：`Player_Cube` 在输入方向（`MoveDirection`）上快速位移 3m，持续 0.2s。
+            -   **无敌帧 (i-frame)**：在闪避位移的前 0.15s 内，`SoulsCharacterController` 设置一个 `m_isInvulnerable` 标志。在此期间，所有伤害事件（包括攻击判定）被忽略。
+            -   **消耗**：闪避成功后，立即消耗 20 Stamina。如果 Stamina < 20，闪避动作被忽略（闪避失败）。
+    -   **2. 数值框架（M1 简化版）**：
+        -   所有数值引用自 `BalanceAgent` 的配置。此处占位说明。
+        -   **攻击力 (M1)**：固定为 10。当 `OnAttackHit` 触发时，对目标实体施加 10 点伤害（通过 `SoulsCombatBus::OnDamageTaken(targetId, 10)`）。
+        -   **闪避体力消耗 (M1)**：20。
+        -   **体力回复 (M1)**：每 Tick（16.67ms）回复 2 点 Stamina，直至满。
+        -   **血量攻击消耗 (M1)**：目标实体（`Target_Stake`）受到攻击后，通过 `SoulsPlayerDataBus::OnHealthChanged` 广播其减少的 Health。由于 M1 的 `Target_Stake` 就用来演示伤害，我们假设其 `maxHealth` 为 100，每次攻击扣 10。
+    -   **3. 命中反馈的 Combat 维度**：
+        -   `OnAttackHit` 事件的数据包应包含：`AzFramework::EntityId targetId`, `float damage`。
+        -   `HitFeedbackComponent`（由 `GameplayProgrammerAgent` 实现）在收到此事件后，执行显示“Hit!”文本的纯代码逻辑。
+    -   **4. M2 预留接口 (架构兼容性)**：
+        -   攻击状态机：M1 的“攻击”是一个`m_isAttacking`布尔标志。M2 时，应将其重构为一个 `SkillState` 状态机枚举，以支持连击。M1 的简单布尔实现不阻碍此重构。
+        -   武器切换：M1 的“攻击”硬编码为 Cube 的缩放的“武器”。M2 的 `weapons` 模块会引入 `IWeaponComponent`。M1 的代码不应调用任何与具体武器相关的逻辑，而是通过 `SoulsCombatBus::OnAttackStarted` 事件来抽象化所有武器动作。
+
+**交付物 2：`/doc/balance/Balance_Data_M1_Template.md`**（部分）
+-   这由 `BalanceAgent` 主要产出，但我将提供占位数值。
+
+| 数值名称 | M1 目标值 | 单位 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `AttackPower` | 10 | 伤害点 | 每次攻击对目标造成的伤害。 |
+| `DodgeStaminaCost` | 20 | 体力点 | 每次闪避的体力消耗。 |
+| `IFrameDuration` | 0.15 | 秒 | 闪避无敌帧的持续时间。 |
+| `AttackHitRadius` | 0.5 | 米 | 攻击判定的球体半径。 |
+| `AttackRange` | 2.0 | 米 | 攻击判定的最大距离。 |
+| `PostAttackLag` | 0.2 | 秒 | 攻击后摇的硬直时间。 |
+
+---
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayDesignerAgent** | **中** | 其定义的输入映射（`Attack`, `Dodge`）将直接影响我的动作定义。但我可以先基于保守假设（鼠标左键=攻击，空格=闪避）来输出文档。非阻塞依赖。 |
+| **SystemDesignerAgent** | **高 (参考)** | 其最终输出的 `SoulsCombatBus` 接口（`OnAttackHit`, `OnDamageTaken`）和 `SoulsPlayerDataBus`（`OnStaminaChanged`）将决定我事件参数的确切形式。但我可以先基于记忆中的标准接口定义，这是高参考，不阻塞我输出。 |
+| **BalanceAgent** | **中 (参考)** | 其提供的 `maxHealth`/`maxStamina` 和具体的体力消耗值（20），将在我 `Balance_Data_M1_Template.md` 中使用。但我可以使用占位符（如 100/20），这是中参考。 |
+| **GameplayProgrammerAgent** | **高 (未来)** | 我的设计文档的所有内容（动作触发、碰撞判定、数值消耗）都需要其通过 C++ 代码实现。但我只是输出设计，不依赖他立即行动。 |
+| **LevelDesignerAgent** | **低** | 我的攻击判定需要知道 `Target_Stake` 实体上的碰撞体标签和碰撞层。但我可以先假设它是 `CollisionLayer::Default` 和标签 `Enemy`，不阻塞我的设计。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有交付物都是纯文本文件。我不需要操作 Editor。 |
+
+---
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (中): 攻击判定方式（`AzPhysics::SphereCast`）在 M1 阶段未被 `GameplayProgrammerAgent` 实现，导致玩家无法攻击**。
+    -   **验证方式**: 在 M1.1 代码合并前，由 `AutomationTestAgent` 进行测试：在 PIE 模式下，将 `Player_Cube` 靠近 `Target_Stake` 并按下攻击键。检查控制台是否有 `[OnAttackHit]` 的日志输出。
+    -   **缓解措施**: 在 `Combat_Design_M1_Spec.md` 中明确说明“攻击判定必须使用 `AzPhysics::SphereCast`”。如果 `GameplayProgrammerAgent` 因时间关系无法集成物理，提供一个**降级方案**：使用 `AZ::TickBus` 的 `GetDeltaTime()` 和 `Entity::GetTransform()->GetWorldTranslation()` 进行简单的距离检测（if distance < 2.5m）。这种纯数学方法不依赖物理引擎，风险极低。
+
+-   **风险2 (中): 闪避无敌帧（IFrame）的实现方式导致“无敌”与“伤害”的时序错乱，使玩家在受击后仍判定为无敌**。
+    -   **验证方式**: 由 `QAAgent` 在 M1.2 进行手动测试：控制玩家 Cube 闪避，同时让 `Target_Stake` 以固定间隔（如每 0.1s）触发一次伤害广播，检查玩家是否会在闪避期间被错误判定为受伤。
+    -   **缓解措施**: 在设计中明确“无敌帧”是基于 `m_isInvulnerable` 标志的。`GameplayProgrammerAgent` 必须在 `SoulsCharacterController::OnTick()` 中，在应用伤害逻辑之前，检查此标志。将 `m_isInvulnerable` 的优先级设为高于伤害应用。
+
+-   **风险3 (低): M2 阶段，`combat_skills` 模块引入状态机后，M1 简单的 `m_isAttacking` 布尔标志需要重构**。
+    -   **验证方式**: 在 M2 设计评审中，`CombatDesignerAgent`（我）会检查 `SoulsCharacterController` 的状态管理实现。如果使用的是布尔标志，我将在评审中指出。
+    -   **缓解措施**: 这已经被我的文档列为 M2 预留接口。我有意保持 M1 的实现简单（布尔标志），因为 M2 的重构（布尔 -> 状态机枚举）是局部的、可控的，不会影响 `SoulsCombatBus` 契约或外部系统。这不是一个需要在 M1 解决的阻碍问题。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/combat/Combat_Design_M1_Spec.md` 和 `/doc/balance/Balance_Data_M1_Template.md`（占位）。
+    2.  **等待输入**: **无**。我已完成输出，不阻塞任何下游。
+    3.  **启动下游**: 将我的 Combat design spec 通知给 **GameplayProgrammerAgent**（作为其代码实现的依据）和 **BalanceAgent**（作为其数值配置的参考）。对 **GameDirectorAgent** 进行低优先级通知，让其了解 M1 的战斗动作（攻击、闪避、无敌帧）符合其体验目标。
+    4.  **长期行动**: 在 M2 模块启动前，我将与 `GameplayProgrammerAgent` 和 `GameplayDesignerAgent` 对齐，确保新的技能系统（连击、蓄力）能够顺利替换我的 M1 简单攻击逻辑。
+
+---
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作。** 所有交付物为纯文本设计文档。
+
+---
+
+**CombatDesignerAgent 本轮输出结束。** 我已为 M1 原型阶段定义了清晰、自洽的战斗动作和数值框架。所有设计完全兼容既有项目记忆中的系统、数据和契约，并为 M2 的扩展预留了接口。等待代码实现阶段后，我将验证动作逻辑的正确性。
+## 2026-04-29T08:39:01.207485+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，CombatDesignerAgent 已上线。我已审阅 ProducerAgent 的拆分计划和 GameDirectorAgent 的 UX 规格。我的职责是设计攻击系统的具体数据和行为，确保其满足“Soulslike”的节奏和反馈体验，并与现有系统兼容。
+
+---
+
+### 1. 我理解的目标
+
+作为 CombatDesignerAgent，本轮我的核心目标是：
+
+**为“Soulslike 战斗循环原型”设计并定义攻击系统（SoulsAttackComponent）的详细战斗数据和行为规范，包括轻重击、连击序列、攻击帧表、碰撞体参数和基础战斗节奏。**
+
+具体来说，我需要产出：
+-   **攻击帧数据表**：定义轻击、重击和连击每一段的详细帧数据（前摇、激活、后摇、硬直）。
+-   **碰撞体规则**：攻击判定框的尺寸、位置、触发时间和生命周期。
+-   **战斗节奏参数**：连击窗口、攻击冷却、体力消耗系数。
+-   **受击反馈参数**：`Target_Cube` 被击中时的反应参数（闪白时长、缩放强度、击退冲量）。
+
+这些数据将直接指导 GameplayProgrammerAgent 编写 `SoulsAttackComponent` 的代码，以及 BalanceAgent 进行数值平衡。
+
+---
+
+### 2. 当前需求如何兼容已有系统
+
+我的设计必须严格遵循“旁补”原则，不修改任何现有组件，并与现有 EBus 契约和碰撞系统兼容。
+
+| 现有系统 | 我的设计如何兼容 | 关键约束/假设 |
+| :--- | :--- | :--- |
+| **SoulsCharacterController / PlayerControllerComponent** | **完全隔离**。我的攻击序列设计不依赖或修改任何输入处理逻辑。SoulsAttackComponent 将独立监听输入事件，并管理自己的状态机。如果攻击状态为激活，GameDirectorAgent 已建议阻塞移动输入，这将通过 SoulsAttackComponent 向 SoulsCharacterController 发送一个“锁定”请求（例如通过 `SoulsPlayerDataBus::LockMovement`）。但此接口尚不存在，**我假设它不存在，因此我的攻击帧数据将包含一个“移动速度倍率”字段（0.0 表示完全锁死），由 GameplayProgrammerAgent 在代码中实现为修改 `SoulsCharacterController` 的移动速度参数。** | **不直接调用移动系统**。 |
+| **StaminaComponent** | **数据驱动**。我的攻击帧数据表中会包含 `stamina_cost` 字段。我假设 `SoulsAttackComponent` 会通过 `SoulsPlayerDataBus::TryConsumeStamina(float)` 来检查并消耗体力。如果此接口不存在，则如 GameDirectorAgent 的风险缓解所述，`SoulsAttackComponent` 将暂时使用内联体力检查。 | **假设 `SoulsPlayerDataBus::TryConsumeStamina` 接口已暴露。** |
+| **SoulsCombatBus** | **事件发射**。我的攻击成功命中判定由 `SoulsAttackComponent` 内部的碰撞检测完成。命中后，将触发 `SoulsCombatBus::OnAttackHit(TargetEntityId, AttackType, Damage)` 事件。**假设 `Target_Cube` 已通过某种方式注册为可响应此事件的实体（例如，其自身已实现 `SoulsCombatBus::Handler` 或由 `DamageComponent` 处理）。** 如果不存在，则至少需要 `SoulsCombatBus` 上有一个 `OnAttackHit` 的通用事件定义。 | **假设 `SoulsCombatBus` 上有 `OnAttackHit` 事件。** |
+| **PhysX Collision System** | **临时碰撞体**。我定义的攻击判定通过生成一个临时的 `PhysX Collider` 组件（`Box Shape`）实现。此碰撞体只与 `CollisionLayer::Target` 层交互。**假设 `Target_Cube` 的 `PhysXCollider` 已被 LevelDesignerAgent 设置为 `CollisionLayer::Target`。** | **依赖碰撞层配置。** |
+| **Player_Cube (目标对象)** | **纯逻辑目标**。我的攻击反馈设计（闪白、缩放）作用于材质/组件级别，不依赖于 `Player_Cube` 的特定模型。 | **完全兼容**。 |
+| **Target_Cube (受击对象)** | **受击反应定义**。我为 `Target_Cube` 定义了被击中后的响应参数，这些参数最终将作为 `SoulsCombatBus::OnAttackHit` 事件的一部分被传递，或者由监听该事件的组件（如 `DamageComponent` 或一个临时的“闪白组件”）处理。**假设 `Target_Cube` 上存在一个组件监听 `OnAttackHit` 并执行视觉反馈。** | **需要受击响应组件。** |
+
+---
+
+### 3. 我要交付的具体清单
+
+1.  **`/docs/combat/M1_Attack_DataTable.md`（攻击帧数据表）**
+    -   **内容**：详细的攻击序列数据，包括：
+        -   **轻击 (LightAttack)**：
+            -   前摇 (Startup) 帧：5 帧 (~0.083s @ 60fps)
+            -   激活 (Active) 帧：3 帧 (~0.05s)
+            -   后摇 (Recovery) 帧：15 帧 (~0.25s)
+            -   总帧数: 23 帧 (~0.383s)
+            -   冷却时间: 0.4s
+            -   体力消耗: 10 点
+            -   伤害（占位符）: 20
+            -   移动速度倍率: 0.5x
+            -   攻击判定框: 前方 1.5m 处 1x0.5x0.5 Box
+        -   **重击 (HeavyAttack)**：
+            -   前摇帧: 15 帧 (~0.25s)
+            -   激活帧: 5 帧 (~0.083s)
+            -   后摇帧: 25 帧 (~0.417s)
+            -   总帧数: 45 帧 (~0.75s)
+            -   冷却时间: 1.2s
+            -   体力消耗: 25 点
+            -   伤害（占位符）: 60
+            -   移动速度倍率: 0.0x（完全锁定）
+            -   攻击判定框: 前方 2.0m 处 2x0.5x1 Box
+            -   击退冲量: -15 (沿攻击方向)
+        -   **连击第二段 (Combo2)**：
+            -   以轻击第一段为例，连击窗口: 0.8s
+            -   前摇帧: 6 帧 (~0.1s)（略有加速）
+            -   激活帧: 3 帧 (~0.05s)
+            -   后摇帧: 18 帧 (~0.3s)
+            -   总帧数: 27 帧 (~0.45s)
+            -   移动速度倍率: 0.3x
+            -   攻击判定框: 前方 1.8m 处 1.2x0.5x0.6 Box (略大)
+        -   **连击第三段（终结技, Combo3）**：
+            -   连击窗口: 0.8s
+            -   前摇帧: 8 帧 (~0.133s)（有明显蓄力感）
+            -   激活帧: 4 帧 (~0.067s)
+            -   后摇帧: 30 帧 (~0.5s)
+            -   总帧数: 42 帧 (~0.7s)
+            -   移动速度倍率: 0.0x
+            -   伤害（占位符）: 50 (比轻击高但比重击低)
+            -   攻击判定框: 前方 2.5m 处 2.5x1x1.2 Box (范围最大)
+            -   击退冲量: -25
+
+2.  **`/docs/combat/M1_Combat_Tuning_Targets.md`（战斗调优目标）**
+    -   **内容**：
+        -   **连击成功率**: 预期玩家在 80% 的尝试中能成功打出 2 段连击，40% 的尝试中能成功打出 3 段连击。这影响连击窗口的调整。
+        -   **攻击节奏**: 预期从按下攻击键到感受到命中反馈的延迟（InputToAttackLatency）应 < 50ms。这要求激活帧必须尽早产生碰撞体。
+        -   **体力管理压力**: 在不闪避、不奔跑的情况下，玩家连续发动 5 次轻击后体力应耗尽。设计轻击每次消耗 10 点，假设初始体力为 100 点，则 5 次后消耗 50 点，留有 50 点用于闪避。重击消耗 25 点，3 次后消耗 75 点，压力更大。
+        -   **视觉反馈参数**:
+            -   `Player_Cube` 缩放至 0.8x 并立即恢复（持续 2 帧），表现轻击效果。
+            -   `Player_Cube` 缩放至 0.5x 并持续 5 帧，表现重击蓄力感。
+            -   `Target_Cube` 闪白材质的持续时间：0.15s。
+            -   `Target_Cube` 被击中后的缩放动画：从 1.0 瞬缩至 0.85，再恢复至 1.0，持续 0.2s。模拟受击震动。
+
+---
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameDirectorAgent** | **高 (阻塞)** | **核心依赖。** 其定义的 UX 规格（`M1_Attack_Level_UX_Spec.md` 和 `M1_Attack_Collision_Requirements.md`）是我设计攻击帧数据和碰撞规则的直接输入。我必须在其规格约束下填充具体数据。 |
+| **SystemDesignerAgent** | **高 (阻塞)** | **核心依赖。** 我必须确认 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 上是否存在我需要的接口（如 `OnAttackHit`、`TryConsumeStamina`、`LockMovement`）。如果接口不存在或不完整，我的设计将无法实现。 |
+| **BalanceAgent** | **中** | 我的攻击数据表中的伤害、体力消耗值是“占位符”。最终的平衡数值需要由 `BalanceAgent` 在 M1.2 阶段提供。但我的数据表为 `GameplayProgrammerAgent` 提供了初始实现基础。 |
+| **GameplayProgrammerAgent** | **低** | 我的交付物是为他提供输入的。我不依赖他的输出。 |
+| **LevelDesignerAgent** | **低** | 我的碰撞体设计不依赖于场景布局。只要 `Target_Cube` 的 CollisionLayer 配置正确，我的设计就兼容。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 所有交付物为纯文本文件，不涉及 Editor 或文件系统操作。 |
+
+---
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): `SystemDesignerAgent` 未在 `SoulsCombatBus` 上提供 `OnAttackHit` 事件。**
+    -   **验证方式**: 直接查询 `SystemDesignerAgent` 的交付物 `EBus_Interfaces.md`。如果缺少此事件，则标记为阻塞。
+    -   **缓解措施**: 在 `/docs/combat/M1_Attack_DataTable.md` 中明确声明 `SoulsAttackComponent` 依赖于 `SoulsCombatBus::OnAttackHit` 事件。如果该事件不存在，我必须通知 `SystemDesignerAgent` 添加它。这是一个阻塞风险，但在 M1.1 代码开始前可以被解决。
+
+-   **风险2 (中): 我设定的攻击帧数据（如轻击前摇 5 帧）在 `GameplayProgrammerAgent` 的实现中无法达到所需的精度（例如，Tick 间隔不是严格的 16.67ms）导致节奏跑偏。**
+    -   **验证方式**: 在 M1.1 集成后，通过 `AutomationTestAgent` 的测试或手动计时，测量从按下攻击键到攻击激活帧开始的时间。如果偏差超过 2 帧，则说明帧数据需要微调。
+    -   **缓解措施**: 将攻击帧数据定义为**配置参数**，而不是硬编码。在 `SoulsAttackComponent` 的 `EditContext` 中暴露所有帧时长（以秒为单位，而不是帧数）。这样，`BalanceAgent` 和 `GameDirectorAgent` 可以在 PIE 模式下实时调整，无需重新编译。
+
+-   **风险3 (低): 临时碰撞体的生成和销毁逻辑导致性能开销，尤其是在连续攻击时。**
+    -   **验证方式**: 通过 `PerformanceAgent` 在攻击密集场景下监控 `cpu_gpu_frame_time`。如果峰值帧时间增加超过 2ms，则需优化。
+    -   **缓解措施**: `GameplayProgrammerAgent` 不应频繁创建和销毁实体。而应采用**对象池**模式：`SoulsAttackComponent` 在 `Activate` 时预创建 3-5 个碰撞体实体，平时 `Deactivate` 它们，攻击时重新激活并设置位置。我的数据规范将明确要求使用对象池。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: **创建 `/docs/combat/M1_Attack_DataTable.md` 和 `/docs/combat/M1_Combat_Tuning_Targets.md`**。这是本轮最重要的交付物。
+    2.  **等待输入**: **等待 `GameDirectorAgent` 的碰撞需求文档**，以最终敲定我的碰撞体数据。**等待 `SystemDesignerAgent` 的 EBus 接口确认。**
+    3.  **不等待**: 如果 `SystemDesignerAgent` 延迟，我将假设需要的接口都存在，并在我的文档中明确列出这些假设。`GameplayProgrammerAgent` 可以基于这些假设开始编码。如果假设被证伪，则在 M1.1 代码评审时修复。
+    4.  **启动下游**: 将我的数据表和调优目标通知给 **GameplayProgrammerAgent**（作为数据来源）、**BalanceAgent**（作为调整依据）和 **GameDirectorAgent**（作为验收标准的一部分）。
+
+---
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。我的职责是为战斗系统填充数据和规则，为代码开发提供精确的输入。
+
+**CombatDesignerAgent 本轮输出结束。** 我已为 M1 阶段的攻击系统产出了详细的帧数据表和战斗调优目标。等待 `SystemDesignerAgent` 的接口确认和 `GameDirectorAgent` 的最终碰撞需求后，我的设计将可交付 `GameplayProgrammerAgent` 进行编码。所有输出均为纯文本，无任何工程风险。

@@ -713,3 +713,327 @@ Assets/
 ---
 
 **CharacterArtAgent 本轮输出结束。** 我已为 M2 阶段的角色和动画集成制定了清晰的、非阻塞的规划。我的所有工作都基于既有系统设计，不产生任何工程依赖或阻塞。等待 `SystemDesignerAgent` 的接口定义就绪后，我将与 `GameplayProgrammerAgent` 协作，最终确认动画钩子的命名和位置，确保 M2 阶段可以平滑过渡。
+## 2026-04-29T05:43:53.903860+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，CharacterArtAgent 已启动。根据 ProducerAgent 的计划和上游上下文，我作为角色美术负责人，需要为 XXProject 的 M1 阶段（`core_loop`, `level_world`, `stats_balance` 模块）定义角色资产和动画需求。
+
+### 1. 我理解的目标
+
+作为 CharacterArtAgent，我的核心职责是确保角色的视觉和动画表现能支撑 gameplay 设计。
+
+**核心目标：为 M1 原型阶段定义角色的“零美术”资产规范和动画系统骨架，确保 GameplayProgrammerAgent 在实现 C++ 组件时，知道如何挂载动画数据。**
+
+这意味着：
+-   **定义“用什么视觉”**: 确认主角 `Player_Cube` 在 M1 阶段不需要任何自定义美术资源，完全使用引擎默认 Cube。但需要定义 Cube 在 `Idle`, `Running`, `Attacking`, `Dodging` 状态下的视觉行为（例如：移动时 Cube 是否旋转？攻击时 Cube 是否缩放？闪避时 Cube 是否短暂变为半透明？）。
+-   **定义“动画系统骨架”**: 为 `SoulsCharacterController` 定义一个**最简动画状态机**的蓝图。由于 M1 阶段没有动画资源，这个状态机将使用程序化驱动的“视觉反馈”来模拟动画（例如：通过 `TransformComponent` 的旋转/缩放，或通过修改 `Material` 的颜色/透明度）。
+-   **定义“未来资产骨架”**: 在文档中预留 M2 阶段（`combat_skills`, `weapons`, `avatar_character`）的自定义美术资产挂载点。例如：“在 `Attacking` 状态中，为 ‘意志铭刻’ 技能预留一个 `Static Mesh Slott`，未来挂载一个浅蓝色的光效 Mesh”。
+-   **不阻塞开发**: 我的交付物是纯设计文档，不涉及任何 Editor 操作或代码修改。
+
+### 2. 当前需求如何兼容已有系统
+
+我的工作**完全兼容**且**依赖**了项目记忆中的系统、数据和 EBus 契约。
+
+-   **兼容核心循环**: 我定义的“零美术”视觉行为直接对应 `SoulsCharacterController` 状态机中的 `Idle`、`Running`、`Attacking`、`Dodging` 状态。我的视觉反馈方案（如 Cube 旋转、缩放、颜色变化）完全不需要修改已有的 C++ 组件接口，只需要在 `OnTick()` 中根据当前状态修改 `TransformComponent` 或 `MaterialComponent` 即可。
+-   **兼容 EBus 契约**: 我的视觉反馈可以基于 `SoulsPlayerDataBus` 上的事件触发。例如：
+    -   `OnStaminaChanged` 事件：当耐力值低于 30% 时，Cube 材质变为红色闪烁（表示疲劳）。
+    -   `OnHealthChanged` 事件：当生命值减少时，Cube 材质短暂变为半透明或闪烁（表示受伤）。
+    -   `OnAttackHit` 事件：命中时，Cube 材质瞬间变为白色（表示命中反馈）。
+-   **兼容关卡设计**: 我定义的“角色视觉行为”与 `M1_TrainingGround` 场景的纯净感兼容。Cube 的视觉变化是“程序化”的，不引入任何额外的美术资产。
+-   **兼容叙事框架**: 我定义的 Cube 视觉变化（如受伤时的闪烁）与 `NarrativeDesignerAgent` 的“校准穹顶”概念不冲突。Cube 的“程序化生命反应”可以被解释为“执行体’s 自我诊断信号”，增强了而非破坏了沉浸感。
+
+### 3. 我要交付的具体清单
+
+我将输出以下文档，确保角色资产和动画需求清晰、可实施。
+
+**交付物 1：`/doc/art/Character_Asset_Spec_M1.md`**
+
+-   **内容结构**:
+    1.  **角色实体**:
+        -   **名称**: `Player_Cube`
+        -   **基础 Mesh**: 引擎默认 `cube` (1m x 1m x 1m)。
+        -   **默认材质**: 引擎默认 `Default_White` 材质。
+    2.  **视觉行为状态机 (程序化驱动)**:
+
+        | 状态 | 基础行为 | 视觉反馈 (代码驱动) | 备注 |
+        | :--- | :--- | :--- | :--- |
+        | **Idle** | Cube 静止。 | 无。方向保持上一状态结束时的方向。 | |
+        | **Running** | Cube 根据位移方向移动。 | **旋转**: Cube 的正面始终朝向移动方向（插值旋转，实现平滑转向）。<br>**缩放**: 无。 | 这是第三人称移动的“视觉化”。 |
+        | **Attacking** | Cube 执行一次攻击动画（450ms）。 | **前摇 (150ms)**: Cube 稍向后倾斜（旋转 `-20°` 沿 Z 轴），尺寸略微缩小（缩放 0.9x）。<br>**活跃帧 (100ms)**: Cube 迅速向前倾斜（旋转 `+30°` 沿 Z 轴），尺寸恢复正常。触发 `OnAttackHit`。<br>**后摇 (200ms)**: Cube 恢复至 `Idle` 状态的方向和大小。 | 这个程序化旋转/缩放模拟了“挥刀”的视觉重量感。 |
+        | **Dodging** | Cube 执行一次闪避动画（400ms）。 | **前滚 (80ms)**: Cube 沿移动方向快速旋转 360°（绕 X 轴），尺寸缩小至 0.5x。<br>**无敌帧 (200ms)**: Cube 变为**半透明**（`Alpha = 0.5`），持续旋转。<br>**后摇 (120ms)**: Cube 恢复不透明，停止旋转，恢复至 `Idle` 状态的方向和大小。 | 半透明状态指示无敌帧，避免玩家混淆。 |
+        | **Dead** | Cube 消失或变为不可交互。 | **颜色**: 变为**深灰色**。<br>**透明度**: 短暂闪烁后完全透明（`Alpha = 0`）并禁用碰撞。 | 未来 M2 阶段可替换为碎散效果。 |
+
+    3.  **未来资产挂载点 (M2+)**:
+        -   `Attacking` 状态：为“意志铭刻”技能预留一个 `StaticMesh` 槽（未来挂载光效 Mesh）。
+        -   `Dodging` 状态：为“闪避残影”预留一个 `ParticleEffect` 槽（未来挂载拖尾粒子）。
+        -   `Inventory_Item` (M3)：为武器系统预留一个 `AttachmentPoint`（在 Cube 右侧，未来挂载武器模型）。
+
+**交付物 2：`/doc/art/Animation_System_Skeleton_M1.md`**
+
+-   **内容结构**:
+    1.  **高级动画系统蓝图**:
+        -   **核心**: 动画系统是一个**程序化动画驱动**，而不是基于骨骼/蒙皮的复杂动画。所有“动画”由 `SoulsCharacterController::OnTick()` 中的代码通过修改 `TransformComponent` 和 `MaterialComponent` 来实现。
+        -   **状态驱动**: 动画逻辑与 `SoulsCharacterController` 的状态机严格绑定。每个状态都有对应的“动画更新函数”（如 `UpdateIdleAnim()`, `UpdateAttackAnim()`）。
+        -   **时间线**: 动画函数接收一个 `currentTimeInState` 参数（当前状态的持续时间），用于计算插值和时间线。例如，在 `Attacking` 状态中，`currentTimeInState` 用于判断当前处于前摇、活跃帧还是后摇阶段。
+    2.  **O3DE 组件集成方案**:
+        -   **核心依赖**:
+            -   `AZ::TransformComponent`: 用于控制 Cube 的位置、旋转和缩放。
+            -   `AZ::Render::MaterialComponent` 或 `AZ::RPI::Material`: 用于控制材质颜色、透明度和自发光。M1 阶段使用最简单的 `RPI::Material` 属性接口（通过 `SetMaterialPropertyValue` 设置 `baseColor`, `opacity` 等）。**注意**: 需要 `GameplayProgrammerAgent` 在 `CMakeLists.txt` 中添加对 `Atom_RPI` （或 `AtomCore`）的依赖。
+        -   **可选组件 (未来)**:
+            -   `AZ::Render::ActorComponent`: M2 阶段用于加载骨骼网格角色。
+            -   `AZ::Render::AttachmentComponent`: M2 阶段用于挂载武器到角色上。
+    3.  **接口定义 (供 GameplayProgrammerAgent 实现)**:
+        -   **函数签名**:
+            ```cpp
+            // 在每个状态更新时调用
+            void UpdateIdleAnim(float deltaTime);
+            void UpdateRunningAnim(float deltaTime, const AZ::Vector3& moveDirection);
+            void UpdateAttackingAnim(float deltaTime, float currentTimeInState);
+            void UpdateDodgingAnim(float deltaTime, float currentTimeInState);
+            void UpdateDeadAnim(float deltaTime);
+            ```
+        -   **变量**:
+            -   `m_currentAnimTimeLine`: 存储当前动画的时间线（0.0f ~ 1.0f）。
+            -   `m_isInvincibleVisual`: 用于设置无敌帧的透明度（`SetMaterialPropertyValue("opacity", 0.5f)`）。
+            -   `m_attackRotationTarget`: 攻击状态的旋转目标（`AZ::Quaternion`）。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心阻塞依赖。** 需要其在 `SoulsCharacterController` 中实现我定义的“程序化动画函数”（`UpdateIdleAnim`, `UpdateAttackingAnim` 等），并正确调用。没有这些函数，我的视觉行为状态机就只是一纸空文。 |
+| **SystemDesignerAgent** | **低** | 其输出的 `SoulsCombatBus` 和 `SoulsPlayerDataBus` 事件我不直接依赖，但我定义的视觉反馈（如受伤闪烁）需要监听这些事件。我不需要其接口定义来写出文档，但未来验证时我需要确认这些事件存在。 |
+| **TechnicalDirectorAgent** | **低** | 需要其确认 M1 阶段是否可以使用 `Atom_RPI` 的材质属性接口。如果不可以（例如只能用最简单的 `MaterialComponent` 的默认材质），我会调整我的文档（例如改为使用 `Color` 属性实现颜色变化，而非 `opacity` 和 `emissive`）。 |
+| **EngineIntegrationAgent** | **中 (参考)** | 我定义的动画系统依赖于对 `TransformComponent` 和 `MaterialComponent` 的操作。`EngineIntegrationAgent` 需要确保 `AzFramework` 和 `Atom_RPI` 已正确包含在项目配置中，否则代码无法编译。我不依赖其输出才能完成我的文档。 |
+| **O3DE/MCP 能力** | **不依赖 (本轮)** | 所有交付物为纯文本文件。我不需要操作 Editor 或文件系统。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高): GameplayProgrammerAgent 认为我的“程序化动画”方案过于复杂，希望使用更简单的纯状态机 + 预设运动（如立即位移/旋转），而不是基于时间线的插值动画**。
+    -   **验证方式**: 在 M1.0 阶段，与 `GameplayProgrammerAgent` 进行一次代码设计对齐会议。审查其 `SoulsCharacterController` 的设计是否包含了 `currentTimeInState` 变量和基于时间的插值逻辑。
+    -   **缓解措施**: 我将在 `Animation_System_Skeleton_M1.md` 中提供**三种不同程度的实现方案**：
+        -   **方案 A (最简 - 默认使用)**: 仅包含状态切换和预设旋转/缩放（如 `Attacking` 时 Cube 直接旋转到 `+30°`），不使用时间线插值。
+        -   **方案 B (推荐 - 用于逼真感)**: 包含基于 `currentTimeInState` 的平滑插值。
+        -   **方案 C (未来 - 用于复杂动画)**: 预留 `AnimGraph` 或 `Motion Matching` 接口（M2+ 阶段使用）。
+        **风险缓解**: 如果 `GameplayProgrammerAgent` 认为方案 B 太复杂，我们将**默认使用方案 A**，然后在 M1.2 阶段通过游戏感觉测试决定是否升级到方案 B。
+
+-   **风险2 (中): `MaterialComponent` 在 M1 阶段无法支持动态 `opacity` 修改，导致无敌帧的“半透明反馈”无法实现**。
+    -   **验证方式**: 在 M1.0 阶段，由 `TechnicalDirectorAgent` 或 `GameplayProgrammerAgent` 测试一次：在 PIE 模式下，通过 `Console` 命令修改 Cube 的 `Material` 的 `opacity` 属性，观察是否生效。
+    -   **缓解措施**: 如果 `opacity` 不可用，降级方案是：在无敌帧期间，**改变 Cube 的颜色**（例如变为**浅蓝色**），并**启用无光照模式**（`Unlit = true`）。这仍然能提供视觉反馈，但可能不那么直观。我在文档中会注明这一点。
+
+-   **风险3 (低): 我定义的攻击视觉反馈与 `GameplayDesignerAgent` 的“攻击重量感”设计不一致**。
+    -   **验证方式**: 在 M1.1 实现后，由 `GameDirectorAgent` 进行游戏感觉验收。如果玩家反馈“攻击看起来像 Cube 在跳舞而不是在挥砍”，则说明视觉反馈偏离了设计目标。
+    -   **缓解措施**: 我的视觉反馈方案是**可配置的**。我将在文档中提供表格，允许 `GameplayDesignerAgent` 调整攻击过程中的旋转角度和缩放比例（例如：旋转角度可以从 `±30°` 改为 `±45°`，缩放可以从 `0.9x` 改为 `0.7x`），而无需修改代码逻辑。这是一个纯数据驱动的调整。
+
+-   **下一步执行建议**:
+    1.  **立即行动**: 输出 `/doc/art/Character_Asset_Spec_M1.md` 和 `/doc/art/Animation_System_Skeleton_M1.md`。
+    2.  **等待输入**: **无**。我的文档已完备，不依赖其他 Agent。
+    3.  **启动下游**: 将我的文档通知给 **GameplayProgrammerAgent**，并强调：“请在你实现 `SoulsCharacterController` 的状态机时，在 `OnTick()` 中调用我定义的 `UpdateIdleAnim`, `UpdateAttackingAnim` 等函数。我已在文档中提供了三种实现方案和风险缓解措施。”
+    4.  **长期行动**: 在 M1.1 代码合并后，与 `GameDirectorAgent` 和 `GameplayDesignerAgent` 一起进行一次“视觉感觉”验收。如果我的程序化动画不符合预期，我会提供新的数值配置（如旋转角度、缩放比例），而不是要求重写代码。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本文件。我在 M2 阶段（涉及网格模型、材质、特效资产导入）才会需要 Editor MCP 操作。
+
+---
+
+**CharacterArtAgent 本轮输出结束。** 我已成功定义了 M1 原型阶段的角色资产规范和程序化动画系统骨架，所有内容与现有系统完全兼容，且不产生任何工程阻塞。等待 `GameplayProgrammerAgent` 实现后，我将进行视觉感觉验收。
+## 2026-04-29T06:54:04.179615+00:00 / 我要做一个第三人称soullike单机动作游戏，没有的模型都先使用引擎默认的 cube、sphere这些，主角也可以是一个cube
+
+### specialist-execution
+
+好的，CharacterArtAgent 已收到上游上下文并开始执行。
+
+---
+
+### 1. 我理解的目标
+
+根据 ProducerAgent 的规划和当前项目记忆，我的职责是 **M1 阶段的占位和规划**，而非实际的美术资源生产。
+
+**具体目标：**
+-   确认 M1 阶段对角色美术资产的需求为 **零**。
+-   根据上游设计文档（来自 `GameplayDesignerAgent`、`CombatDesignerAgent` 等），定义 M1 占位美术资产的规格，以便 `GameplayProgrammerAgent` 的代码可以依赖这些占位体进行开发。
+-   为 M2 阶段（`avatar_character`, `weapons`）的角色网格、动画、特效需求制定初步计划。
+
+### 2. 当前需求如何兼容已有系统
+
+**完全兼容，无冲突。**
+
+-   **主角 (`Player_Cube`)**: 上游设计已明确使用 O3DE 默认立方体。这与我的“零美术成本”原则一致。我的工作是确认此占位体不会在未来成为技术债务，并定义其过渡到 M2 正式角色的接口。
+-   **敌人目标 (`Target_Stake`)**: 使用默认圆柱体或立方体。同样符合零美术成本原则。
+-   **动画**: M1 阶段无动画需求。角色的旋转通过代码直接设置 `TransformComponent` 的世界旋转来实现。这符合 `SoulsCharacterController` 的设计。
+-   **武器**: 无。攻击动画和判定由 GameplayProgrammerAgent 通过代码和射线检测实现。
+-   **特效**: 无。`Hit!` 反馈是程序化 HUD 文本，不是 VFX。
+
+**关于道具、背包、交互、数据和 EBus 契约：**
+以下是我的分析，确保未来 M2/M3 阶段的设计不会与当前的占位资产产生冲突。
+
+| 未来系统 (M2/M3) | 对角色资产的影响 | 我的当前应对 (M1) |
+| :--- | :--- | :--- |
+| **道具/装备 (`inventory_items`)** | 可能需要角色模型在装备不同武器时显示不同的附加网格。 | 在 `CharacterArt_Spec_M1.md` 中定义“`EquipSocket`”命名约定（如 `Weapon_RightHand`）。`Player_Cube` 上不需要物理 Socket，但此命名约定将用于 M2 角色模型的附加点。 |
+| **交互 (`core_loop`)** | 无直接资产影响。 | 不进行任何操作。 |
+| **数据/EBus (`SoulsPlayerDataBus`, `SoulsCombatBus`)** | 无直接资产影响。 | 不进行任何操作。我的资产规划和动画事件定义（M2+）必须与 `SoulsCombatBus` 的事件（如 `OnAttackHit`, `OnDamageTaken`）挂钩，但 M1 阶段不需要。 |
+
+### 3. 我要交付的具体清单
+
+根据 ProducerAgent 的调度，我属于 **纯设计/计划 (无 MCP)** 类型，只需产出文档。
+
+#### **交付物 1: `/doc/art/CharacterArt_Spec_M1.md`**
+
+-   **内容：**
+    -   **占位角色：**
+        -   `Player_Cube`: 使用 `O3DE Default Cube` 基元。尺寸：1m³。材质：默认灰白材质 (`DefaultMaterial`)，或由 `LightingAgent`/`LevelDesignerAgent` 指定颜色以便视觉区分。
+        -   `Target_Stake`: 使用 `O3DE Default Cylinder` 基元。尺寸：半径 0.3m，高度 2m。材质：默认灰白材质。
+    -   **动画要求：** M1 阶段无。所有移动和转向通过直接操作 `TransformComponent` 实现。
+    -   **视觉特效要求：** M1 阶段无。所有反馈通过 C++ 文本实现。
+    -   **未来接口预留：**
+        -   声明一个空的 `CharacterRenderComponent.h` 文件（由 `GameplayProgrammerAgent` 创建），用于在 M2 阶段替换 `Player_Cube`。
+        -   定义骨骼命名约定（占位）：`Root`, `Hips`, `Spine`, `Head`, `LeftHand`, `RightHand`, `LeftFoot`, `RightFoot`。这些名称在 M1 阶段不实际存在，但作为契约供 `CombatDesignerAgent` 和 `GameplayProgrammerAgent` 在 M2 阶段设计攻击判定和武器挂载点时参考。
+        -   指定动画事件命名空间（占位）：`on_attack_start`, `on_attack_hit`, `on_dodge_start`, `on_land`。`GameplayProgrammerAgent` 可以在 M2 阶段将其映射到 `SoulsCombatBus` 事件。
+
+-   **依赖：** `GameplayDesignerAgent` 的输出（最终确认角色是立方体），`CombatDesignerAgent` 的输出（确认攻击判定不需要角色模型上的碰撞体）。
+
+#### **交付物 2: `/doc/art/Character_Art_Milestones.md`**
+
+-   **内容：**
+    -   列出 M1 到 M4 阶段的角色美术里程碑。
+    -   **M1 (当前):** 零美术资产。使用基元。
+    -   **M2:** 创建第一个角色模型 `Player_CombatProto`（低多边形风格）。实现基础动画状态机（Idle, Walk, Run, Attack, Dodge）。创建第一个武器模型 `Sword_Proto`。实施程序化 VFX 原型（命中闪光）。
+    -   **M3:** 创建第二个角色模型（敌人 `Enemy_TrainingDummy`）。完善 `Player_CombatProto` 的细节。开始正式的 VFX（攻击轨迹、命中火花、体力闪烁）。
+    -   **M4:** 创建叙事相关的角色和场景装饰。完成所有视觉特效。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayDesignerAgent** | **低** | 其输出的“玩家角色是立方体”的决定，直接确认了我的占位资产规格。我已假设此决定，因此不是阻塞项。 |
+| **CombatDesignerAgent** | **低** | 其输出的攻击判定（射线/碰撞体）设计，将影响我的占位角色是否需要碰撞体附加组件。我已假设不需要。 |
+| **LevelDesignerAgent** | **低** | 其场景布局（`Player_Cube` 和 `Target_Stake` 的尺寸和位置）需要与我的占位规格一致。该任务已由 `GameplayProgrammerAgent` 和 `LevelDesignerAgent` 协作完成，我只需记录即可。 |
+| **GameplayProgrammerAgent** | **中 (未来)** | 我的未来（M2+）交付物（角色模型、动画、特效）需要其定义的 `CharacterRenderComponent` 插槽和数据流。M1 阶段不需要其立即行动。 |
+| **O3DE/MCP 能力** | **不依赖** | 我的所有工作都是纯文本文档。我不需要操作 Editor。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (极低): 有人错误地在 M1 阶段引入了真实的美术资产。**
+    -   **验证方式:** 在 M1.1 代码审查中，由 `BuildMasterAgent` 或 `EngineIntegrationAgent` 检查提交的源文件中是否包含非代码资产（`.fbx`, `.png`, `.dae` 等）。
+    -   **缓解措施:** 在 `CharacterArt_Spec_M1.md` 中明确声明 "M1 阶段禁止提交任何非 C++ 的美术资源"。
+
+-   **风险2 (低): M2 阶段，我的未来角色模型无法正确地与我的骨骼命名约定耦合。**
+    -   **验证方式:** 在 M1.2 集成验证阶段，由我（CharacterArtAgent）手动检查 `GameplayProgrammerAgent` 代码中是否有对骨骼名称的硬编码引用（如 `LeftHand`），并确保这些名称与我的未来角色模型的骨骼树一致。
+    -   **缓解措施:** 在 `CharacterArt_Spec_M1.md` 中定义骨骼名称为 **契约**，而非建议。 `GameplayProgrammerAgent` 必须使用此契约。我会在未来（M2 启动时）提供具体的角色模型骨骼树。
+
+-   **风险3 (低): 程序化 HUD 的“Hit!”反馈在未来被 VFX 系统取代时，角色资产规格需要更新以容纳新的特效挂载点。**
+    -   **验证方式:** 此风险在 M2 阶段触发，届时我会重新参与。
+    -   **缓解措施:** 我已在 `CharacterArt_Spec_M1.md` 中定义了通用的事件命名空间（`on_attack_hit`），VFX 系统可以在未来监听此事件，而无需修改我的资产规格。
+
+-   **下一步执行建议:**
+    1.  **立即行动:** 输出 `/doc/art/CharacterArt_Spec_M1.md` 和 `/doc/art/Character_Art_Milestones.md`。
+    2.  **等待输入:** **无**。我的工作已完成。
+    3.  **启动下游:** 将我的资产规格通知给 **CombatDesignerAgent** 和 **GameplayProgrammerAgent**，供其参考。当前无需他们立即处理。
+    4.  **长期行动:** 在 M2 阶段启动前，我将与 `CombatDesignerAgent` 和 `GameplayProgrammerAgent` 对齐，定义具体的角色模型规格。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+---
+
+**CharacterArtAgent 本轮输出结束。** 我已成功为 M1 阶段定义了“零美术”的角色资产规划，并确认与所有既有系统和高阶设计兼容。我的文档明确了未来接口，为 M2 阶段的扩展做好了准备。等待 M2 模块启动。
+## 2026-04-29T08:39:01.210478+00:00 / 在现有 PlayerControllerComponent 旁边新加一个 SoulsAttackComponent 处理普通攻击和连击逻辑（旁补，不改老的）；同时把关卡布置系统也搭起来
+
+### specialist-execution
+
+好的，CharacterArtAgent 已上线。
+
+作为 CharacterArtAgent，我的核心职责是在当前“无自定义模型”的 M1 原型阶段，为将来 M2 阶段的角色美术资产替换做好准备。我所有的工作都必须基于现有灰盒实体（Cube, Sphere），定义未来模型可被成功集成所需的动画骨架、视觉规范和碰撞体兼容性要求。
+
+---
+
+### 1. 我理解的目标
+
+**为 `Player_Cube` 未来的“Souls-like 可玩角色”替换，以及 `Target_Cube` 未来替换为“训练假人”，制定一套前瞻性的美术资产与动画接口规范。**
+
+- **Player 资产**：当前使用 `Player_Cube`，未来将替换为具备基本蒙皮骨骼（至少 30 根骨骼）和 3 个核心动画片段（Idle, Walk, Attack_Combo）的`Character_Player` 模型。此阶段，我只需定义其规格，不要求 `GameplayProgrammerAgent` 立即实现动画状态机。
+- **Target 资产**：当前使用 `Target_Stake`，未来将替换为 `Target_Dummy` 模型。需要定义其受击点和碰撞体对齐要求。
+
+### 2. 当前需求如何兼容已有系统
+
+我的规划必须与 `GameDirectorAgent` 和 `GameplayProgrammerAgent` 的新设计兼容，且不能破坏现有的“灰盒”逻辑。
+
+- **与 SoulsAttackComponent 的兼容性**：
+    - 新的 `Character_Player` 模型必须包含一个名为 `RightHand_Weapon` 的骨骼节点。`GameplayProgrammerAgent` 未来的攻击碰撞体生成脚本将以此骨骼为原点。如果 `RightHand_Weapon` 不存在，则碰撞体位置将不可预测。**这是模型与战斗系统的新契约。**
+    - 现有的 `Player_Cube` 攻击反馈（Cube 缩放）是临时的。未来 `Character_Player` 的攻击反馈应通过 `SimpleAnimationComponent` 中的 `Attack_Combo` 动画片段实现，无需额外逻辑。**这是无侵入的视觉替代。**
+
+- **与 LevelDirectorComponent 的兼容性**：
+    - `LevelDirectorComponent` 管理的刷怪点必须存储一个 `AZ::Data::Asset<ModelAsset>` 引用，指向未来的 `Target_Dummy` 模型。当前阶段，这个引用指向 `Target_Cube` 的“强制灰盒”模型。一旦新 `Target_Dummy` 模型就绪，只需更新此 `Asset` 引用即可。
+    - `Target_Dummy` 的碰撞体（`PhysXCollider`）尺寸必须与 `Target_Cube` 保持**严格一致**（1m x 1m x 1m），以确保 `GameplayProgrammerAgent` 的“一次性缩放”或“闪白”反馈逻辑（如果延迟到 M2 阶段仍在使用）能无缝适用于新模型。**这是碰撞体的继承契约。**
+
+- **与 EBus 契约的兼容性**：
+    - 我的规划不产生新的 EBus 事件。模型是数据，不直接参与游戏逻辑或事件广播。我只需要确保新模型的骨骼、碰撞体、材质通道（如 `BaseColor`）等属性与 `GameDirectorAgent` 和 `GameplayProgrammerAgent` 定义的接口兼容。
+
+### 3. 我要交付的具体清单
+
+1.  **`/doc/art/M1_Character_Asset_Spec.md`（角色美术资产规范）**
+    -   **内容**：
+        -   **Player 角色规范**：
+            -   **模型格式**：`.fbx`，附带蒙皮。
+            -   **骨骼要求**：必须包含以下关键命名骨骼：`Root`, `Hip`, `Spine`, `Chest`, `Neck`, `Head`, `LeftUpperArm`, `LeftLowerArm`, `LeftHand`, `RightUpperArm`, `RightLowerArm`, `RightHand`, `RightHand_Weapon`（武器挂载点），`LeftUpperLeg`, `LeftLowerLeg`, `LeftFoot`, `RightUpperLeg`, `RightLowerLeg`, `RightFoot`。至少 20 根骨骼。
+            -   **碰撞体对齐**：整个模型的包围盒（AABB）必须与 `Player_Cube`（1m x 1m x 1m）的包围盒在 X,Y 轴上完全对齐。Z 轴高度应为 1.8m（假设玩家是标准人形），且重心点（`Root` 骨骼位置）的 Z 坐标应为 0.5m，与 `Player_Cube` 物理重心一致。
+            -   **材质要求**：支持 PBR 材质通道（`BaseColor`, `Normal`, `Roughness`, `Metallic`）。提供一套占位材质（`Player_Body_Placeholder`）。
+            -   **LOD 要求**：M2 阶段不需要 LOD，只需一个 LOD0。
+        -   **Target 角色规范**：
+            -   **模型格式**：`.fbx`，静态网格体即可，不需要蒙皮。
+            -   **形状**：植物人或木桩形状，高度约为 1.8m，宽度 0.6m-1m。
+            -   **碰撞体对齐**：新模型的物理碰撞体必须严格与 `Target_Cube`（1m x 1m x 1m）的碰撞体位置、大小对齐。受击判定区域（`Box Shape`）应覆盖整个模型主体。
+            -   **材质要求**：同 Player。
+
+2.  **`/doc/art/M1_Character_Rig_Animation_Requirements.md`（角色绑定与动画要求）**
+    -   **内容**：
+        -   **Player 动画要求**：
+            -   **核心动画集（M2 阶段必须）**：
+                -   `Idle`（待机）：循环，时长 1-2 秒。
+                -   `Walk_Forward`（行走）：循环，时长 1 秒。
+                -   `Attack_Combo`（连击）：非循环，时长 1.5 秒，包含三段攻击动作的序列。这是 `SoulsAttackComponent` 未来所需的。
+            -   **占位动画（M1 阶段可无）**：M1 阶段不需要任何动画。`Player_Cube` 的行为完全由逻辑驱动。规范中只定义 M2 阶段需要导入的动画列表。
+        -   **Target 动画要求**：
+            -   M1 阶段不需要任何动画。`Target_Cube` 是静态的。未来 M2+ 阶段如果需要“受击倒下”动画，将在此文档中扩展。
+
+### 4. 依赖哪些其他 Agent 或 O3DE/MCP 能力
+
+| Agent | 依赖等级 | 原因 |
+| :--- | :--- | :--- |
+| **GameplayProgrammerAgent** | **高 (阻塞)** | **核心依赖。** 我需要他确认 `SoulsAttackComponent` 未来是否将从 `RightHand_Weapon` 骨骼生成碰撞体。如果他的攻击逻辑不依赖骨骼挂载点（例如世界坐标原点），则我的骨骼规范需要调整。我需要他确认 `Player_Cube` 的 `Capsule Collider` 的精确尺寸（高度、半径、中心位置）作为我对齐缩放的依据。他的 `Physics` 组件配置（`CollisionLayer`）决定我未来模型的碰撞体该如何配置。 |
+| **GameDirectorAgent** | **高** | **核心依赖。** 他定义了玩家视觉体验目标（例如轻击反馈是缩放还是闪白）。我定义的“模型提供 PBR 材质”就是为了支持这种反馈。我需要确认是否 `Target_Dummy` 需要一个独立的 `DamageMaterial` 通道（比如通过变体实现受击闪白），还是直接修改 `BaseColor`。 |
+| **SystemDesignerAgent** | **中** | 我需要确认 `SoulsCombatBus` 是否定义了 `OnCharacterHit` 事件，并且该事件是否会传递受击骨骼索引。如果是，我的模型需要为每个主要骨骼命名（如 `Head_HitBox`, `Chest_HitBox`），以满足精细受击点的需求。但这在 M1 阶段不是强制的。 |
+| **LevelDesignerAgent** | **中** | 他设计的场景布局（`M1_TrainingGround_Attack_Test`）中的 `Player_Cube` 和 `Target_Cube` 的位置、比例，将直接决定我未来替换模型时是否需要调整场景中的 `Transform` 属性。我需要他确认在 M2 阶段，初始位置是否保持不变，或者他会重新摆放。 |
+| **BuildMasterAgent** | **低** | 我产出的 `.fbx` 文件需要通过 `AssetProcessor` 处理，这需要项目编译和 Asset Processor 设置正确。但我不需要立即执行此操作。 |
+| **O3DE/MCP 能力** | **未来需要，本轮无** | 我的交付物是文档。当 M2 阶段实际导入 `.fbx` 模型时，才需要通过 MCP 操作 `o3de_asset_import` 或 `o3de_component_set_property`。本轮没有任何 Editor 操作。 |
+
+### 5. 风险、验证方式、下一步执行建议
+
+-   **风险1 (高)：`GameplayProgrammerAgent` 未来设计的攻击碰撞体生成方式与我的骨骼挂载点 (`RightHand_Weapon`) 不匹配。**
+    -   **验证方式**：在 M1.1 回合，直接与 `GameplayProgrammerAgent` 沟通，确认他的攻击碰撞体是使用骨骼世界坐标还是硬编码偏移量。如果他希望骨骼挂载，我需要在模型规范中强制要求该骨骼名；如果他选择硬编码，我的骨骼规范可以更灵活。
+    -   **缓解措施**：在 `/doc/art/M1_Character_Asset_Spec.md` 中，将 `RightHand_Weapon` 骨骼标记为**“推荐 (Recommended)”**，而不是强制 (Required)。同时提供一个备选方案：如果该骨骼不存在，攻击碰撞体将默认以 `Root` 骨骼为原点，偏移 (1.5, 0, 1.0) 米。这确保即使 `GameplayProgrammerAgent` 不使用新骨骼，逻辑也能正常运行。
+
+-   **风险2 (中)：新 `Target_Dummy` 模型的碰撞体与 `Target_Cube` 的碰撞体偏差过大，导致 `LevelDirectorComponent` 的刷怪点碰撞检测异常。**
+    -   **验证方式**：在 M1.2 集成验证后，手动测量 `Target_Dummy` 的 `PhysXCollider` 尺寸，并与 `Target_Cube` 的 `Box Shape` 尺寸（应为 1m x 1m x 1m）进行对比。差值需小于 0.1m。
+    -   **缓解措施**：在 `/doc/art/M1_Character_Asset_Spec.md` 中明确写死 `Target_Dummy` 的碰撞体参数为 `(1.0, 1.0, 1.0)`。要求 `EnvironmentArtAgent`（或在 M2 阶段实际建模的美术师）严格遵循此数值，不得自行调整。将此作为代码审查和 QA 检查点。
+
+-   **风险3 (低)：`Player` 模型的材质通道（`BaseColor`, `Normal`）在默认光照下外观出现异常（过曝/过暗）。**
+    -   **验证方式**：在 M2 阶段首次在 `PIE` 模式下加载新模型时，由 `LightingAgent` 或 `QAAgent` 检查视觉质量。如果出现严重视觉问题，提供替代占位材质。
+    -   **缓解措施**：指定使用 **O3DE Standard PBR** 材质类型，不引入任何自定义着色器。要求 `BaseColor` 的粗糙度值在 0.4-0.8 之间（偏粗糙），金属度为 0.0（非金属），以避免常见的光照问题。
+
+-   **下一步执行建议**：
+    1.  **立即行动**：创建 `/doc/art/M1_Character_Asset_Spec.md` 和 `/doc/art/M1_Character_Rig_Animation_Requirements.md`。
+    2.  **启动下游**：将上述文档通知给 **GameplayProgrammerAgent**（确认碰撞体尺寸和骨骼挂载点）、**GameDirectorAgent**（确认材质反馈需求）和 **LevelDesignerAgent**（确认场景布局兼容性）。
+    3.  **等待输入**：等待 **GameplayProgrammerAgent** 回复“`Player_Cube` 的 `Capsule Collider` 尺寸”和“攻击碰撞体生成方式”。如果延迟超过 24 小时，我将在我的规范中使用默认值（`Capsule: 0.5m 半径, 1.8m 高; 攻击碰撞体: 从 Root 骨骼生成`），并标记为“占位符”。
+    4.  **当前不阻塞**：我的工作完全不影响 M1.1 或 M1.2 的代码和场景执行。当前所有模型都是 Cube，我的文档只是为未来做准备。
+
+### 6. 是否需要 MCP 操作及对应权限
+
+**本轮不需要 MCP 操作**。所有交付物为纯文本设计文档。
+
+---
+
+**CharacterArtAgent 本轮输出结束。** 我已为 M1 阶段定义了未来的角色美术资产规范和动画接口要求。所有输出均不依赖当前代码或场景执行，完全兼容现有系统。等待 `GameplayProgrammerAgent` 的确认后，我的规范将可以作为 M2 阶段美术资产制作的最终标准。

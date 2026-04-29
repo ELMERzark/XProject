@@ -78,6 +78,11 @@ def build_game_feature_package(
             )
         )
 
+    # Stages 3 / 4 / 5 are always emitted with consistent numbering. When codegen is
+    # disabled, blocked, or has no work, stages 4/5 fall back to ``skipped`` instead
+    # of disappearing — that way the printed list is always 1, 2, 3, 4, 5, 6, 7
+    # (matching the index in render_game_feature_package_markdown).
+    stage_3_status = "skipped"
     if codegen_plan is None or codegen_mode == "off":
         package.stages.append(
             PackageStage(
@@ -89,7 +94,8 @@ def build_game_feature_package(
                 next_gate="Run without --codegen-mode off.",
             )
         )
-    elif codegen_plan.has_validation_errors:
+    elif codegen_plan.has_validation_errors and not codegen_applied:
+        stage_3_status = "blocked"
         package.stages.append(
             PackageStage(
                 3,
@@ -102,30 +108,21 @@ def build_game_feature_package(
             )
         )
     elif codegen_plan.has_work:
+        stage_3_status = "applied" if codegen_applied else "ready"
         missing_module_specs = _missing_codegen_modules(selected_modules, codegen_plan)
         package.stages.append(
             PackageStage(
                 3,
                 "C++ Gameplay Slice",
-                "applied" if codegen_applied else "ready",
+                stage_3_status,
                 "GameplayProgrammerAgent / EngineIntegrationAgent",
                 "Workflow found an explicit o3de_codegen_spec and prepared project Gem code changes.",
                 outputs=tuple(file.relative_path for file in codegen_plan.files) + tuple(f"missing module code spec: {module_id}" for module_id in missing_module_specs),
                 next_gate="Approve codegen apply, then build the project Gem." if not codegen_applied else "Run build validation.",
             )
         )
-        package.stages.append(
-            PackageStage(
-                4,
-                "CMake and Module Registration",
-                "applied" if codegen_applied else "ready",
-                "EngineIntegrationAgent / BuildMasterAgent",
-                "Codegen plan includes TypeIds, xxproject_files.cmake entries, and XXProjectModule.cpp descriptors.",
-                outputs=tuple(codegen_plan.cmake_entries) + tuple(codegen_plan.module_descriptors),
-                next_gate="Review generated registrations before build." if not codegen_applied else "Build profile Editor/GameLauncher target.",
-            )
-        )
     else:
+        stage_3_status = "waiting"
         package.stages.append(
             PackageStage(
                 3,
@@ -138,7 +135,31 @@ def build_game_feature_package(
             )
         )
 
-    if codegen_plan is not None and codegen_plan.has_work and not codegen_plan.has_validation_errors:
+    if codegen_plan is not None and codegen_plan.has_work and stage_3_status in ("applied", "ready"):
+        package.stages.append(
+            PackageStage(
+                4,
+                "CMake and Module Registration",
+                stage_3_status,
+                "EngineIntegrationAgent / BuildMasterAgent",
+                "Codegen plan includes TypeIds, xxproject_files.cmake entries, and XXProjectModule.cpp descriptors.",
+                outputs=tuple(codegen_plan.cmake_entries) + tuple(codegen_plan.module_descriptors),
+                next_gate="Review generated registrations before build." if not codegen_applied else "Build profile Editor/GameLauncher target.",
+            )
+        )
+    else:
+        package.stages.append(
+            PackageStage(
+                4,
+                "CMake and Module Registration",
+                "skipped",
+                "EngineIntegrationAgent / BuildMasterAgent",
+                f"CMake/module registration is not exercised because the C++ slice is `{stage_3_status}`.",
+                next_gate="Resolves automatically once the C++ slice reaches `applied` or `ready`.",
+            )
+        )
+
+    if codegen_plan is not None and codegen_plan.has_work and stage_3_status in ("applied", "ready"):
         package.stages.append(
             PackageStage(
                 5,
@@ -151,6 +172,17 @@ def build_game_feature_package(
             )
         )
         package.build_commands.extend(_build_commands())
+    else:
+        package.stages.append(
+            PackageStage(
+                5,
+                "Build Validation",
+                "skipped",
+                "BuildMasterAgent",
+                f"Build validation is not scheduled because the C++ slice is `{stage_3_status}`.",
+                next_gate="Run again once the C++ slice produces apply-ready files.",
+            )
+        )
 
     if editor_mode == "after-build" and build_status != "passed":
         package.stages.append(
