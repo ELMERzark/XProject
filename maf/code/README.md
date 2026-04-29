@@ -108,7 +108,7 @@ G:/AXX/O3DE/Projects/XXProject/maf/run_maf.bat --chat "拆一个任务" --agent 
 G:/AXX/O3DE/Projects/XXProject/maf/run_maf.bat "我要做一个第三人称类魂动作原型..." --codegen-modules-per-run 1
 ```
 
-默认每轮做 2 个模块。开 1 是最稳的（最不容易触发 token 截断），开 3+ 需要确认 `--max-agent-runs` 预算够（建议 ≥ 36）。
+默认每轮做 4 个模块（max_tokens=32768 后从 2 提到了 4）。开 1-2 是最稳的（最不容易触发 token 截断或 LLM 内容偏移），开 6+ 需要确认 `--max-agent-runs` 预算够（建议 ≥ 48，已是默认）。
 
 `--list-selected` 不调模型也能看到本轮会挑哪些模块，被跳过哪些：
 

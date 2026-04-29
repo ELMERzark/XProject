@@ -124,7 +124,16 @@ class CodegenPlan:
     title: str
     reason: str
     source_agents: list[str] = field(default_factory=list)
+    # Union of every spec block's ``modules`` field. Includes design_doc /
+    # data_loader / runtime_script modules — used for plan markdown, prompt
+    # context, and design-doc-by-module indexing. NOT what should drive the
+    # next run's "covered modules" picker (use ``code_source_modules`` for that).
     source_modules: list[str] = field(default_factory=list)
+    # Modules that actually emitted C++ artifacts via codegen_spec / addition_spec
+    # / patch_spec. This is the right input to ``memory_store.get_covered_module_ids``
+    # so the next-run picker only skips modules whose code really landed; design
+    # docs / data tables / runtime scripts alone don't count as "code covered".
+    code_source_modules: list[str] = field(default_factory=list)
     files: list[GeneratedFile] = field(default_factory=list)
     type_ids: dict[str, str] = field(default_factory=dict)
     cmake_entries: list[str] = field(default_factory=list)
@@ -312,7 +321,16 @@ def build_codegen_plan(task: str, source: str | Iterable[tuple[str, str]] | None
 
     if not plan.has_work:
         plan.validation_notes.append("Spec blocks were found, but no valid files, TypeIds, CMake entries, module registrations, additions, or patches passed validation.")
-    rewrites = _auto_fix_includes(plan)
+    rewrites: dict[str, list[str]] = {}
+    # 1. Inject missing AZ::* / AZStd:: / AzFramework / Physics includes when
+    #    the agent referenced a known type but forgot the header. This catches
+    #    the most common mid-build C2039 failure mode without human intervention.
+    for path, fixes in _auto_inject_az_includes(plan).items():
+        rewrites.setdefault(path, []).extend(fixes)
+    # 2. Rewrite #include lines whose path is wrong but where we can suggest a
+    #    unique correct path inside the project's generated set.
+    for path, fixes in _auto_fix_includes(plan).items():
+        rewrites.setdefault(path, []).extend(fixes)
     if rewrites:
         plan.file_include_rewrites = rewrites
         for path, fixes in rewrites.items():
@@ -905,6 +923,12 @@ def _merge_spec_common(
     for module_id in _as_string_list(spec.get("modules")):
         if module_id and module_id not in plan.source_modules:
             plan.source_modules.append(module_id)
+        # Code-emitting spec (codegen / addition) — these modules genuinely have
+        # C++ landing on disk, so they belong in code_source_modules. design_doc
+        # / data_loader / runtime_script merge functions deliberately do NOT
+        # touch this field.
+        if module_id and module_id not in plan.code_source_modules:
+            plan.code_source_modules.append(module_id)
     for note in _as_string_list(spec.get("validation_notes")):
         plan.validation_notes.append(f"{agent_name}: {note}")
 
@@ -1337,6 +1361,11 @@ def _merge_patch_spec_into_plan(plan: CodegenPlan, spec: dict[str, Any], *, agen
     for module_id in _as_string_list(spec.get("modules")):
         if module_id and module_id not in plan.source_modules:
             plan.source_modules.append(module_id)
+        # patch_spec edits real C++ on disk, so it counts as "this module has
+        # C++ coverage" for next-run picker purposes. (Same rationale as in
+        # _merge_spec_common — see the longer comment there.)
+        if module_id and module_id not in plan.code_source_modules:
+            plan.code_source_modules.append(module_id)
     for note in _as_string_list(spec.get("validation_notes")):
         plan.validation_notes.append(f"{agent_name}: {note}")
 
@@ -1460,19 +1489,56 @@ def _to_pascal_case(snake: str) -> str:
 
 
 def _normalize_module_include_line(include_line: str) -> str:
-    """Apply PascalCase folder normalization to include paths inside an ``#include`` line.
+    """Normalize an ``#include`` line so XXProjectModule.cpp registration is robust.
 
-    Both ``#include "core_loop/Foo.h"`` and ``#include <core_loop/Foo.h>`` get their
-    middle path segment converted; surrounding text (the ``#include "..."`` shape) is
-    preserved verbatim. Returns ``include_line`` unchanged when no path is found.
+    Two repairs:
+      1. **Strip ``Source/`` / ``Include/`` prefixes**. Agents occasionally emit
+         ``#include <Source/CoreLoop/Foo.h>`` thinking that's how the project
+         tree looks from the include search path. It isn't — Source/ is the
+         in-Gem layout, not an include root. Strip the prefix and switch
+         angle→quoted (``Source/...``) or angle stays angle (``Include/...``
+         becomes ``XXProject/...``). Without this fix, ``_resolve_local_include``
+         rejects the line and the entire module-include block gets filtered,
+         so the component never registers in the Module.
+      2. **PascalCase the module folder segment**. ``core_loop/Foo.h`` →
+         ``CoreLoop/Foo.h``, matching the on-disk casing rule.
+
+    Returns ``include_line`` unchanged when no path is found.
     """
 
+    def _strip_root(body: str) -> tuple[str, str]:
+        """Return ``(normalized_body, preferred_style)`` where preferred_style is
+        ``'quoted'`` for in-module headers or ``'angle'`` for public headers, so
+        the caller can pick the correct bracket style after a ``Source/Include/``
+        prefix gets stripped. Style stays ``''`` when no prefix was stripped, in
+        which case the caller keeps the original brackets."""
+        b = body.replace("\\", "/").lstrip("./")
+        if b.startswith("Source/"):
+            return b[len("Source/"):], "quoted"
+        if b.startswith("Include/XXProject/"):
+            return "XXProject/" + b[len("Include/XXProject/"):], "angle"
+        if b.startswith("Include/"):
+            return b[len("Include/"):], "angle"
+        if b.startswith("Gem/Source/"):
+            return b[len("Gem/Source/"):], "quoted"
+        if b.startswith("Gem/Include/XXProject/"):
+            return "XXProject/" + b[len("Gem/Include/XXProject/"):], "angle"
+        if b.startswith("Gem/Include/"):
+            return b[len("Gem/Include/"):], "angle"
+        return b, ""
+
     def _quoted(match: re.Match[str]) -> str:
-        body = _normalize_module_folder_path_under_root(match.group(2))
+        body, preferred = _strip_root(match.group(2))
+        body = _normalize_module_folder_path_under_root(body)
+        if preferred == "angle":
+            return f"{match.group(1)}<{body}>"
         return f'{match.group(1)}"{body}"'
 
     def _angle(match: re.Match[str]) -> str:
-        body = _normalize_module_folder_path_under_root(match.group(2))
+        body, preferred = _strip_root(match.group(2))
+        body = _normalize_module_folder_path_under_root(body)
+        if preferred == "quoted":
+            return f'{match.group(1)}"{body}"'
         return f"{match.group(1)}<{body}>"
 
     new_line = re.sub(r'(#\s*include\s+)"([^"]+)"', _quoted, include_line)
@@ -1609,6 +1675,147 @@ _INCLUDE_REWRITE_RE = re.compile(
 )
 
 
+# Common AZ::* / AZStd:: / AzFramework / Physics types and the angle-bracket
+# include each one needs. Drives ``_auto_inject_az_includes`` which adds
+# missing #includes to generated source files when the agent referenced a
+# type but forgot the header. Keep this conservative — only types we are
+# confident about, and only headers known to ship with O3DE. New entries can
+# be added as additional gameplay surfaces show up in real codegen output.
+#
+# The keys are matched as whole tokens via ``\b<key>\b`` against the file
+# content, so partial matches like ``MyVector3`` won't trigger injection.
+_AZ_TYPE_TO_INCLUDE: tuple[tuple[str, str], ...] = (
+    # AzCore math
+    ("AZ::Vector2", "AzCore/Math/Vector2.h"),
+    ("AZ::Vector3", "AzCore/Math/Vector3.h"),
+    ("AZ::Vector4", "AzCore/Math/Vector4.h"),
+    ("AZ::Quaternion", "AzCore/Math/Quaternion.h"),
+    ("AZ::Transform", "AzCore/Math/Transform.h"),
+    ("AZ::Matrix3x3", "AzCore/Math/Matrix3x3.h"),
+    ("AZ::Matrix3x4", "AzCore/Math/Matrix3x4.h"),
+    ("AZ::Matrix4x4", "AzCore/Math/Matrix4x4.h"),
+    ("AZ::Aabb", "AzCore/Math/Aabb.h"),
+    ("AZ::Obb", "AzCore/Math/Obb.h"),
+    ("AZ::Color", "AzCore/Math/Color.h"),
+    ("AZ::Crc32", "AzCore/Math/Crc.h"),
+    ("AZ::Uuid", "AzCore/Math/Uuid.h"),
+    # AzCore component / entity
+    ("AZ::Entity", "AzCore/Component/Entity.h"),
+    ("AZ::EntityId", "AzCore/Component/EntityId.h"),
+    ("AZ::Component", "AzCore/Component/Component.h"),
+    ("AZ::ComponentDescriptor", "AzCore/Component/ComponentBus.h"),
+    ("AZ::ComponentBus", "AzCore/Component/ComponentBus.h"),
+    ("AZ::TickBus", "AzCore/Component/TickBus.h"),
+    ("AZ::TransformBus", "AzCore/Component/TransformBus.h"),
+    ("AZ::TransformInterface", "AzCore/Component/TransformBus.h"),
+    # AzCore serialization / reflect / RTTI
+    ("AZ::ReflectContext", "AzCore/Serialization/SerializeContext.h"),
+    ("AZ::SerializeContext", "AzCore/Serialization/SerializeContext.h"),
+    ("AZ::EditContext", "AzCore/Serialization/EditContext.h"),
+    ("AZ::BehaviorContext", "AzCore/RTTI/BehaviorContext.h"),
+    # AzCore allocator
+    ("AZ::SystemAllocator", "AzCore/Memory/SystemAllocator.h"),
+    # AzCore EBus / events
+    ("AZ::EBus", "AzCore/EBus/EBus.h"),
+    ("AZ::Event", "AzCore/EBus/Event.h"),
+    ("AZ::EventHandler", "AzCore/EBus/Event.h"),
+    # AzCore time
+    ("AZ::ScriptTimePoint", "AzCore/Script/ScriptTimePoint.h"),
+    # AZStd containers / strings
+    ("AZStd::string", "AzCore/std/string/string.h"),
+    ("AZStd::string_view", "AzCore/std/string/string_view.h"),
+    ("AZStd::vector", "AzCore/std/containers/vector.h"),
+    ("AZStd::array", "AzCore/std/containers/array.h"),
+    ("AZStd::unordered_map", "AzCore/std/containers/unordered_map.h"),
+    ("AZStd::unordered_set", "AzCore/std/containers/unordered_set.h"),
+    ("AZStd::map", "AzCore/std/containers/map.h"),
+    ("AZStd::set", "AzCore/std/containers/set.h"),
+    ("AZStd::pair", "AzCore/std/utils.h"),
+    ("AZStd::function", "AzCore/std/functional.h"),
+    ("AZStd::shared_ptr", "AzCore/std/smart_ptr/shared_ptr.h"),
+    ("AZStd::unique_ptr", "AzCore/std/smart_ptr/unique_ptr.h"),
+    # AzFramework input
+    ("AzFramework::InputChannel", "AzFramework/Input/Channels/InputChannel.h"),
+    ("AzFramework::InputChannelEventListener", "AzFramework/Input/Events/InputChannelEventListener.h"),
+    ("AzFramework::InputDeviceKeyboard", "AzFramework/Input/Devices/Keyboard/InputDeviceKeyboard.h"),
+    ("AzFramework::InputDeviceMouse", "AzFramework/Input/Devices/Mouse/InputDeviceMouse.h"),
+    ("AzFramework::InputDeviceGamepad", "AzFramework/Input/Devices/Gamepad/InputDeviceGamepad.h"),
+    # Physics (AzPhysics)
+    ("AzPhysics::SceneQuery", "AzFramework/Physics/Common/PhysicsSceneQueryRequests.h"),
+    ("AzPhysics::SceneInterface", "AzFramework/Physics/PhysicsScene.h"),
+    ("AzPhysics::RigidBody", "AzFramework/Physics/RigidBodyBus.h"),
+    ("Physics::CharacterRequestBus", "AzFramework/Physics/CharacterBus.h"),
+    ("Physics::RigidBodyRequestBus", "AzFramework/Physics/RigidBodyBus.h"),
+)
+
+
+def _auto_inject_az_includes(plan: CodegenPlan) -> dict[str, list[str]]:
+    """Add missing ``#include`` lines for AZ::* / AZStd:: types we can detect.
+
+    The single biggest source of "cargo-build dies mid-run with C2039: 'Vector3'
+    is not a member of 'AZ'" errors is the LLM emitting ``AZ::Vector3 m_pos;``
+    without the matching ``#include <AzCore/Math/Vector3.h>``. The auto-fixer
+    here scans each generated file for known type tokens, compares against the
+    file's existing ``#include`` set, and inserts whatever's missing right
+    after the last existing include (or right after ``#pragma once`` when the
+    file has no includes yet).
+
+    This is a deterministic safety net: even if the prompt-level guidance gets
+    ignored by the model, the workflow won't ship a non-compiling .cpp. It is
+    intentionally conservative — only types in ``_AZ_TYPE_TO_INCLUDE`` get
+    repaired, and only when the include is *not* already present.
+    """
+
+    rewrites: dict[str, list[str]] = {}
+
+    def _existing_include_set(content: str) -> set[str]:
+        return {path for path, _style in _all_includes(content)}
+
+    def _inject(content: str, missing: list[str]) -> str:
+        # Build a stable, sorted list of new include lines for predictable diffs.
+        new_lines = "\n".join(f"#include <{path}>" for path in sorted(missing))
+        # Prefer inserting right after the LAST existing include so engine
+        # headers stay grouped together. Fall back to right after #pragma once,
+        # then to the very top of the file.
+        last_include = None
+        for match in _INCLUDE_REWRITE_RE.finditer(content):
+            last_include = match
+        if last_include is not None:
+            line_end = content.find("\n", last_include.end())
+            if line_end < 0:
+                return content + "\n" + new_lines + "\n"
+            return content[: line_end + 1] + new_lines + "\n" + content[line_end + 1:]
+        pragma_match = re.search(r"^[ \t]*#\s*pragma\s+once\b.*$", content, re.MULTILINE)
+        if pragma_match is not None:
+            line_end = content.find("\n", pragma_match.end())
+            if line_end < 0:
+                return content + "\n\n" + new_lines + "\n"
+            return content[: line_end + 1] + "\n" + new_lines + "\n" + content[line_end + 1:]
+        return new_lines + "\n\n" + content
+
+    def _scan(file_list: list[GeneratedFile]) -> None:
+        for index, file in enumerate(file_list):
+            existing = _existing_include_set(file.content)
+            missing: list[str] = []
+            seen: set[str] = set()
+            for type_name, include_path in _AZ_TYPE_TO_INCLUDE:
+                if include_path in existing or include_path in seen:
+                    continue
+                pattern = r"\b" + re.escape(type_name) + r"\b"
+                if re.search(pattern, file.content):
+                    missing.append(include_path)
+                    seen.add(include_path)
+            if not missing:
+                continue
+            new_content = _inject(file.content, missing)
+            file_list[index] = replace(file, content=new_content)
+            rewrites[file.relative_path] = [f"+ #include <{path}>" for path in sorted(missing)]
+
+    _scan(plan.files)
+    _scan(plan.addition_files)
+    return rewrites
+
+
 def _auto_fix_includes(plan: CodegenPlan) -> dict[str, list[str]]:
     """Rewrite #include lines (quoted or angle-bracket) when the suggested fix is clear.
 
@@ -1689,6 +1896,41 @@ def _validate_generated_include_paths(plan: CodegenPlan) -> tuple[dict[str, list
                 )
             else:
                 per_file.append(_unresolved_xxproject_include_message(include_path))
+
+        # Companion-header check: a .cpp is meaningless if the .h it `#include
+        # "X.h"`s does not exist anywhere. The general include validator above
+        # only kicks in when the basename overlaps with another generated file;
+        # bare basenames that match nothing slip through (the bug that let
+        # StatsComponent.cpp ship without StatsComponent.h). Catch every
+        # quoted-basename include against on-disk + plan presence here.
+        if file.relative_path.endswith(".cpp"):
+            cpp_dir = including_path.parent
+            for include_path, style in _all_includes(file.content):
+                if style != "quoted":
+                    continue
+                inc = include_path.replace("\\", "/").strip()
+                if not inc or "/" in inc or inc.startswith(".."):
+                    # Sub-path quoted includes are already covered by the
+                    # general validator. We only need to backstop bare
+                    # basenames like "X.h".
+                    continue
+                # Same-dir resolution: either in the plan or already on disk.
+                same_dir_plan = (cpp_dir / inc).as_posix()
+                if same_dir_plan in generated_paths:
+                    continue
+                if (PROJECT_ROOT / same_dir_plan).exists():
+                    continue
+                # Also accept a public-include hit (rare, but agents sometimes
+                # use a basename when the header lives under Gem/Include/).
+                public_plan = PurePosixPath("Gem/Include/XXProject", inc).as_posix()
+                if public_plan in generated_paths or (PROJECT_ROOT / public_plan).exists():
+                    continue
+                per_file.append(
+                    f"companion header `{inc}` referenced from `{cpp_dir.as_posix()}/{including_path.name}` "
+                    f"does not exist (neither in this codegen plan nor on disk). "
+                    f"Emit the matching `.h` in the same spec, or remove the include."
+                )
+
         if per_file:
             file_errors[file.relative_path] = per_file
 

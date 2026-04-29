@@ -78,10 +78,13 @@ ASK_DEPTH_QUESTIONS = {
 DEFAULT_MAX_AGENT_RUNS = 48
 
 # How many dynamic game-system modules emit codegen each run by default.
-# Two modules per run keeps each per-module prompt small enough to fit DeepSeek's
-# 4K-token output budget without truncation, while still making concrete progress
-# every run. Subsequent runs pick up the next batch via memory.get_covered_module_ids.
-DEFAULT_CODEGEN_MODULES_PER_RUN = 2
+# Was 2 when DeepSeek's effective output budget was ~4K tokens; now that
+# DEFAULT_AGENT_MAX_TOKENS = 32768 the per-prompt cap is no longer the
+# bottleneck, so we let one run cover ~half a soulslike-sized project. A
+# default of 4 means a 12-13 module project completes in roughly 3 runs
+# instead of 7. Subsequent runs still pick up the remaining batch via
+# ``memory.get_covered_module_ids``.
+DEFAULT_CODEGEN_MODULES_PER_RUN = 4
 
 # Agents that the workflow will iterate per module instead of running once globally.
 # Each run will call each of these up to len(picked_modules) times, with a prompt
@@ -958,6 +961,12 @@ Spec constraints:
 - Add every new .h/.cpp to cmake_entries.
 - Add every new AZ::Component TypeId to type_ids. Use {AUTO_UUID} when needed.
 - Add AZ::Component descriptors to module_descriptors and their includes to module_includes.
+- **module_includes hard format rules** (the workflow auto-fixes common mistakes but stop relying on it):
+   - For a .h under Gem/Source/<Module>/: write `#include "<Module>/Foo.h"` (quoted, no leading `Source/`, no leading `Gem/`).
+   - For a public .h under Gem/Include/XXProject/: write `#include <XXProject/Foo.h>` (angle, no leading `Include/`, no leading `Gem/`).
+   - **NEVER** write `#include <Source/<Module>/Foo.h>` — `Source/` is not on any include path. The workflow will strip the prefix but the agent should write it correctly first.
+   - Module folder must be PascalCase (`CoreLoop`, `StatsBalance`, `LevelWorld`), not snake_case.
+- **Companion-header rule**: every .cpp that you `#include "X.h"` MUST come with a matching `Gem/Source/<Module>/X.h` in the same files[] array, OR `X.h` must already exist on disk. The workflow rejects half-emitted pairs (e.g. emitting StatsComponent.cpp without StatsComponent.h) — the .cpp gets dropped to keep the build green.
 - Use XXProject namespace, AZStd containers, AZ_CLASS_ALLOCATOR, and O3DE service declarations where appropriate.
 - EBus public contracts are owned/reviewed by EngineIntegrationAgent before being emitted.
 - If you cannot provide complete compilable files, do not emit o3de_codegen_spec; list blockers instead.
@@ -1335,6 +1344,13 @@ def _module_focused_prompt(
         "   - 系统 / 三方库用 `<AzCore/...>` / `<AzFramework/...>` 等。\n"
         f"   - **模块文件夹必须用 PascalCase**：`Gem/Source/{folder}/...`（不是 `Gem/Source/{module.module_id}/...`）。"
         "工作流会强制规范化路径，但请直接写对省一次 rewrite。\n"
+        "   - **用任何 `AZ::*` / `AZStd::*` / `AzFramework::*` / `AzPhysics::*` / `Physics::*` 类型必须配对应 `<AzCore/...>` / `<AzFramework/...>` include，否则 MSVC 直接 C2039 编不过**。常见映射：\n"
+        "     • `AZ::Vector2/3/4` → `<AzCore/Math/Vector{2,3,4}.h>`，`AZ::Quaternion` → `<AzCore/Math/Quaternion.h>`，`AZ::Transform` → `<AzCore/Math/Transform.h>`，`AZ::Color` → `<AzCore/Math/Color.h>`，`AZ::Aabb` → `<AzCore/Math/Aabb.h>`\n"
+        "     • `AZ::Entity` → `<AzCore/Component/Entity.h>`，`AZ::EntityId` → `<AzCore/Component/EntityId.h>`，`AZ::Component` → `<AzCore/Component/Component.h>`，`AZ::TickBus` → `<AzCore/Component/TickBus.h>`，`AZ::TransformBus` → `<AzCore/Component/TransformBus.h>`\n"
+        "     • `AZ::SerializeContext` → `<AzCore/Serialization/SerializeContext.h>`，`AZ::EditContext` → `<AzCore/Serialization/EditContext.h>`，`AZ::BehaviorContext` → `<AzCore/RTTI/BehaviorContext.h>`，`AZ::SystemAllocator` → `<AzCore/Memory/SystemAllocator.h>`\n"
+        "     • `AZStd::string` → `<AzCore/std/string/string.h>`，`AZStd::vector` → `<AzCore/std/containers/vector.h>`，`AZStd::unordered_map` → `<AzCore/std/containers/unordered_map.h>`，`AZStd::function` → `<AzCore/std/functional.h>`\n"
+        "     • `AzFramework::InputChannelEventListener` → `<AzFramework/Input/Events/InputChannelEventListener.h>`，`AzFramework::InputDeviceKeyboard` → `<AzFramework/Input/Devices/Keyboard/InputDeviceKeyboard.h>`，`Physics::CharacterRequestBus` → `<AzFramework/Physics/CharacterBus.h>`\n"
+        "     工作流会自动补这一份表里漏掉的 include，但表外的类型（自定义 EBus、组件类等）还是要你自己写对。\n"
     )
 
     # Mode-aware override: if mode != "new", build a different scope/output block.
@@ -1358,9 +1374,9 @@ def _module_focused_prompt(
         output_rules = (
             "输出硬限制：\n"
             f"1. 输出 **`o3de_codegen_addition_spec`**（不是 codegen_spec），modules 等于 [\"{module.module_id}\"]。\n"
-            f"2. files[] 恰好 2 个：1 对全新 .h/.cpp 在 `Gem/Source/{folder}/`，**path 不能跟老文件重名**。\n"
-            "3. 单文件 content ≤ 200 行，复杂逻辑 stub。\n"
-            "4. validation_notes ≤ 5 条。\n"
+            f"2. files[] 至多 4 个（即 ≤ 2 对 .h/.cpp）：全新名字的 .h/.cpp 对在 `Gem/Source/{folder}/`，**path 不能跟老文件重名**，**.cpp 必须配同名 .h**否则被 companion-header 校验拒掉。\n"
+            "3. 单文件 content ≤ 400 行，复杂逻辑 stub。\n"
+            "4. validation_notes ≤ 6 条。\n"
             "5. 严禁占位符。严禁 deferred / other_picked 模块。\n"
             "6. " + common_include_rules
         )
@@ -1484,10 +1500,10 @@ Producer 初始拆分：
         output_rules = (
             "输出硬限制（违反任何一条会被工作流拒绝）：\n"
             f"1. o3de_codegen_spec.modules 必须等于 [\"{module.module_id}\"]。\n"
-            f"2. files[] 恰好 2 个：1 个 .h + 1 个 .cpp，路径前缀必须是 `Gem/Source/{folder}/`。**不要**输出 EBus header。\n"
-            "3. 单文件 content ≤ 200 行；复杂方法用 stub（`AZ_TracePrintf(...)` + `// TODO(next-round): expand`）兜底。\n"
-            f"4. 只实现该模块最核心的 1 个 Component。其他 Component 在 validation_notes 里列为 `deferred to next run for module={module.module_id}`。\n"
-            "5. validation_notes ≤ 5 条短句；JSON 外的 markdown ≤ 200 字符。\n"
+            f"2. files[] 至多 6 个（即 ≤ 3 对 .h/.cpp），路径前缀必须是 `Gem/Source/{folder}/`。**每个 .cpp 必须配对应 .h**，否则那对会被 companion-header 校验整对拒掉。**不要**输出 EBus header（那是 EngineIntegrationAgent 的）。\n"
+            "3. 单文件 content ≤ 400 行；复杂方法用 stub（`AZ_TracePrintf(...)` + `// TODO(next-round): expand`）兜底，但**核心数据成员、构造、Reflect、Activate/Deactivate 必须真实实现**，不能整段 stub。\n"
+            f"4. 优先实现该模块最核心的 1-3 个 Component，常见组合：主 Component + 状态 / 数据 / 子系统辅助 Component。其他 Component 在 validation_notes 里列为 `deferred to next run for module={module.module_id}`。\n"
+            "5. validation_notes ≤ 6 条短句；JSON 外的 markdown ≤ 300 字符。\n"
             "6. 严禁占位符（'...'、'见下方'、'omitted'、'省略' 等）。\n"
             "7. " + common_include_rules
         )
@@ -1505,13 +1521,13 @@ Producer 初始拆分：
         output_rules = (
             "输出硬限制（违反任何一条会被工作流拒绝）：\n"
             f"1. o3de_codegen_spec.modules 必须等于 [\"{module.module_id}\"]。\n"
-            "2. files[] 至多 2 个，组合形式之一：\n"
-            "   - 单 EBus header：1 个 .h 在 `Gem/Include/XXProject/<BusName>Bus.h`\n"
-            "   - EBus + glue：上面那个 .h + 1 个 glue .cpp 在 `Gem/Source/<module>/<Glue>.cpp`\n"
+            "2. files[] 至多 4 个，组合形式之一：\n"
+            "   - 单 / 多 EBus header：1-3 个 .h 在 `Gem/Include/XXProject/<BusName>Bus.h`（同模块可拆 Request / Notification / Config 三个 bus）\n"
+            "   - EBus + glue：上述 .h + 1 个可选 glue .cpp 在 `Gem/Source/<module>/<Glue>.cpp`（**glue .cpp 必须配同名 .h，否则被 companion 校验拒掉**）\n"
             "   - 如本模块本轮不需要新 EBus，files[] 留空，把 spec 信息全部放 validation_notes。\n"
             "3. EBus header 必须 #pragma once、namespace XXProject、用 AZ::EBus + EBusTraits 模式，参考现有 `Gem/Include/XXProject/XXProjectBus.h` 风格。\n"
-            "4. 单文件 content ≤ 200 行。\n"
-            "5. validation_notes ≤ 5 条；JSON 外 markdown ≤ 200 字符。\n"
+            "4. 单文件 content ≤ 400 行。\n"
+            "5. validation_notes ≤ 6 条；JSON 外 markdown ≤ 300 字符。\n"
             "6. 严禁占位符；EBus event 签名必须完整。\n"
             "7. " + common_include_rules
         )

@@ -316,7 +316,11 @@ def run_prototype(
                     report=codegen_report,
                     applied=apply_result.applied,
                     agents=("GameplayProgrammerAgent", "EngineIntegrationAgent", "BuildMasterAgent"),
-                    source_modules=tuple(codegen_plan.source_modules),
+                    # Persist only modules that actually emitted C++ this run.
+                    # Design-only modules don't belong in covered_module_ids, or
+                    # the next-run picker will skip them despite never having
+                    # generated their code.
+                    source_modules=tuple(codegen_plan.code_source_modules),
                     applied_components=tuple(applied_components),
                 )
                 if codegen_plan.design_doc_files:
@@ -333,7 +337,10 @@ def run_prototype(
                 report=codegen_report,
                 applied=False,
                 agents=("GameplayProgrammerAgent", "EngineIntegrationAgent"),
-                source_modules=tuple(codegen_plan.source_modules),
+                # See note above: covered_module_ids is computed from
+                # code_source_modules only, so the next-run picker treats a
+                # design-doc-only run as "module not yet code-covered".
+                source_modules=tuple(codegen_plan.code_source_modules),
             )
 
     build_status = wait_for_manual_build_if_needed(
