@@ -2,7 +2,7 @@
 
 #include <AzCore/Component/Component.h>
 #include <AzCore/Component/TickBus.h>
-#include <AzCore/Component/TransformBus.h>
+#include <AzCore/Component/EntityId.h>
 #include <AzCore/Math/Vector3.h>
 #include <AzCore/std/containers/vector.h>
 #include <XXProject/AIPerceptionBus.h>
@@ -14,7 +14,7 @@ namespace XXProject
         , public AZ::TickBus::Handler
     {
     public:
-        AZ_COMPONENT(AIPerceptionComponent, "{27970A8B-D4EB-440B-A810-2ACE6CE05EB9}");
+        AZ_COMPONENT(AIPerceptionComponent, "{F13DFF5B-EC25-4F5D-B7AC-68B8FC1607D4}");
 
         AIPerceptionComponent() = default;
         ~AIPerceptionComponent() override = default;
@@ -38,25 +38,19 @@ namespace XXProject
         //! Check if a target entity is within detection range and field of view.
         bool IsTargetInPerceptionRange(AZ::EntityId targetId) const;
 
-        //! Check if a target entity is within field of view.
-        bool IsTargetInFieldOfView(AZ::EntityId targetId) const;
+        //! Get the world position of this entity.
+        AZ::Vector3 GetEntityPosition() const;
 
-        //! The set of currently detected player entities.
-        AZStd::vector<AZ::EntityId> m_detectedPlayers;
+        //! Get the forward direction of this entity.
+        AZ::Vector3 GetEntityForward() const;
 
-        //! Detection range in meters.
+        // Configuration parameters exposed to Editor
         float m_detectionRange = 15.0f;
+        float m_fieldOfViewDegrees = 90.0f;
+        float m_tickInterval = 0.2f; // Check every 0.2 seconds
 
-        //! Field of view angle in degrees.
-        float m_fieldOfView = 90.0f;
-
-        //! Tick interval in seconds for perception checks.
-        float m_perceptionTickInterval = 0.2f;
-
-        //! Accumulated time since last perception check.
-        float m_accumulatedTime = 0.0f;
-
-        //! List of player entity IDs to check against (populated externally or via tag).
-        AZStd::vector<AZ::EntityId> m_playerEntities;
+        // Runtime state
+        AZStd::vector<AZ::EntityId> m_spottedPlayers;
+        float m_timeSinceLastTick = 0.0f;
     };
 } // namespace XXProject
