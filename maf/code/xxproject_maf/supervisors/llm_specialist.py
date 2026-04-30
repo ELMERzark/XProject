@@ -1,0 +1,293 @@
+"""First real :class:`Specialist` implementation, backed by DeepSeek.
+
+The LLM speaks C++. We hand it the task description, the feature it belongs
+to, and any prior-attempt errors, and ask for a JSON reply with files[] +
+a summary. The reply gets parsed into a :class:`SpecialistResult` the
+TaskController can apply.
+
+Design notes:
+  - ``role`` is a free-form prompt fragment ("you are a C++ gameplay
+    programmer; you write components for an O3DE Gem..."). γ.5 will
+    populate this from ``maf/code/prompts/<role>.md`` files; γ.2 just lets
+    the caller pass any string. Default role is intentionally minimal so
+    the verifier-targeted failure tests don't depend on prompt detail.
+  - We require the LLM to output *exactly* a fenced ```json block`` with
+    a strict schema. ``extract_json_block`` from tools.llm handles fence
+    + balanced-brace fallback. Anything else → ``ok=False`` with a clear
+    refusal reason; the controller treats that like any other attempt
+    failure.
+  - Audit dump goes to ``maf/reports/specialist/<task_id>/<ts>/llm.md``
+    with the prompt + raw response + parsed verdict. Same shape the
+    DesignConsistencyVerifier uses, so reports/ is uniform.
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+from .. import paths as _paths
+from ..tools.files import write_file
+from ..tools.llm import (
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_MODEL,
+    DEFAULT_TEMPERATURE,
+    ChatMessage,
+    LLMCallResult,
+    call_llm,
+    extract_json_block,
+)
+from .specialist import AttemptContext, Specialist, SpecialistResult
+
+
+_DEFAULT_ROLE = """\
+You are a senior C++ programmer working on an O3DE game project.
+Output complete, compilable .h / .cpp files. Match O3DE's component model:
+  - AZ_COMPONENT macros, namespaces XXProject {}, AzCore types.
+  - Files live under Gem/Source/<Module>/ or Gem/Include/XXProject/.
+  - Keep dependencies minimal; never invent third-party headers.
+""".strip()
+
+
+_OUTPUT_FORMAT = """\
+You MUST reply with EXACTLY one fenced ```json block in this schema:
+
+```json
+{
+  "summary": "one short sentence describing the change (<= 80 chars)",
+  "ok": true,
+  "files": [
+    {"path": "Gem/Source/CoreLoop/Foo.h",   "content": "...full file body..."},
+    {"path": "Gem/Source/CoreLoop/Foo.cpp", "content": "...full file body..."}
+  ]
+}
+```
+
+Strict rules:
+- ``files[].path`` MUST be relative to the project root, with forward slashes.
+- ``files[].content`` MUST be the complete file body (do NOT abbreviate).
+- ``files`` MAY be empty but the field must be present.
+- If the task cannot be done, output ``{"ok": false, "summary": "<why>",
+  "refusal_reason": "<short>", "files": []}``.
+- Output the JSON BLOCK ONLY. No prose before or after.
+""".strip()
+
+
+@dataclass
+class LLMSpecialist(Specialist):
+    """Specialist that produces a SpecialistResult by calling an LLM.
+
+    Constructor params:
+      - ``role``       prompt fragment describing this specialist's persona.
+      - ``model``      LLM model name; defaults to ``deepseek-chat``.
+      - ``llm_client`` injectable for tests; production leaves None.
+      - ``max_tokens`` per-call generation cap. 4096 is plenty for one .h+.cpp
+        pair at typical sizes; raise for longer specs.
+      - ``audit_dir``  override for where to dump prompts/responses; default
+        ``maf/reports/specialist/``.
+    """
+
+    role: str = _DEFAULT_ROLE
+    model: str = DEFAULT_MODEL
+    max_tokens: int = DEFAULT_MAX_TOKENS
+    temperature: float = DEFAULT_TEMPERATURE
+    timeout_sec: float = 120.0
+    llm_client: Any = None
+    audit_dir: Optional[Path] = None
+
+    def produce_spec(self, ctx: AttemptContext) -> SpecialistResult:
+        prompt = self._build_user_prompt(ctx)
+        messages = [
+            ChatMessage(role="system", content=self._system_prompt()),
+            ChatMessage(role="user", content=prompt),
+        ]
+        result = call_llm(
+            messages,
+            model=self.model,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+            timeout_sec=self.timeout_sec,
+            client=self.llm_client,
+        )
+        spec, parse_error = self._parse_to_spec(result)
+        self._dump_audit(ctx, prompt, result, spec, parse_error)
+        return spec
+
+    # --- prompt assembly ---
+
+    def _system_prompt(self) -> str:
+        return f"{self.role}\n\n{_OUTPUT_FORMAT}"
+
+    def _build_user_prompt(self, ctx: AttemptContext) -> str:
+        sections: list[str] = []
+        sections.append(f"Task ID: {ctx.task_id}")
+        sections.append(f"Task title: {ctx.task_title}")
+        if ctx.task_description and ctx.task_description != ctx.task_title:
+            sections.append(f"Task description:\n{ctx.task_description}")
+        if ctx.feature_text:
+            sections.append(f"Parent feature ({ctx.feature_id}):\n{ctx.feature_text}")
+        sections.append(f"Attempt {ctx.attempt} of {ctx.max_attempts}")
+
+        if ctx.prior_errors:
+            sections.append(
+                "\nThe previous attempt FAILED. Errors to fix in this round:\n"
+                + "\n".join(f"  - {e}" for e in ctx.prior_errors)
+            )
+        if ctx.prior_outcomes:
+            sections.append(
+                "\nVerifier verdicts from prior attempt:\n"
+                + "\n".join(
+                    f"  - {vo.kind.value}: {'PASS' if vo.ok else 'FAIL'}"
+                    for vo in ctx.prior_outcomes
+                )
+            )
+
+        sections.append(
+            "\nProduce the JSON block now. Remember:\n"
+            "  - complete file bodies (no '...' / '<rest unchanged>')\n"
+            "  - paths relative to project root, forward slashes\n"
+            "  - reply with the JSON block ONLY"
+        )
+        return "\n".join(sections)
+
+    # --- parsing ---
+
+    def _parse_to_spec(
+        self,
+        result: LLMCallResult,
+    ) -> tuple[SpecialistResult, Optional[str]]:
+        """Convert ``LLMCallResult`` to ``SpecialistResult`` + parse-error string."""
+        if not result.ok or not result.text:
+            return (
+                SpecialistResult(
+                    ok=False,
+                    refusal_reason=f"LLM call failed: {result.error or 'no text'}",
+                ),
+                result.error or "no text",
+            )
+
+        raw = extract_json_block(result.text) or result.text.strip()
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            return (
+                SpecialistResult(
+                    ok=False,
+                    refusal_reason="LLM output was not valid JSON",
+                ),
+                f"json decode error: {exc}",
+            )
+
+        if not isinstance(payload, dict):
+            return (
+                SpecialistResult(
+                    ok=False,
+                    refusal_reason="LLM JSON top-level was not an object",
+                ),
+                f"top-level type: {type(payload).__name__}",
+            )
+
+        # Optional fast path: explicit ok=False refusal.
+        ok_field = payload.get("ok")
+        if ok_field is False:
+            return (
+                SpecialistResult(
+                    ok=False,
+                    refusal_reason=str(payload.get("refusal_reason") or payload.get("summary") or "(no reason)"),
+                    summary=str(payload.get("summary") or ""),
+                ),
+                None,
+            )
+
+        # ok must be True (not absent, not a non-bool value).
+        if ok_field is not True:
+            return (
+                SpecialistResult(
+                    ok=False,
+                    refusal_reason=f"missing or non-bool 'ok' field: {ok_field!r}",
+                ),
+                "ok-field-shape",
+            )
+
+        files_raw = payload.get("files")
+        if not isinstance(files_raw, list):
+            return (
+                SpecialistResult(
+                    ok=False,
+                    refusal_reason="'files' must be a list",
+                ),
+                "files-not-list",
+            )
+
+        files: list[tuple[str, str]] = []
+        skipped: list[str] = []
+        for item in files_raw:
+            if not isinstance(item, dict):
+                skipped.append("non-dict file entry")
+                continue
+            path = str(item.get("path", "")).strip()
+            content = item.get("content")
+            if not path or not isinstance(content, str):
+                skipped.append(f"bad file entry: {item!r}"[:80])
+                continue
+            normalized = path.replace("\\", "/").lstrip("./")
+            files.append((normalized, content))
+
+        if skipped and not files:
+            # All files invalid — refuse rather than apply nothing useful.
+            return (
+                SpecialistResult(
+                    ok=False,
+                    refusal_reason=f"all files[] entries invalid: {'; '.join(skipped[:3])}",
+                ),
+                "all-files-invalid",
+            )
+
+        summary = str(payload.get("summary") or "").strip()
+        return (
+            SpecialistResult(
+                files=tuple(files),
+                summary=summary,
+                ok=True,
+            ),
+            None,
+        )
+
+    # --- audit ---
+
+    def _dump_audit(
+        self,
+        ctx: AttemptContext,
+        user_prompt: str,
+        result: LLMCallResult,
+        spec: SpecialistResult,
+        parse_error: Optional[str],
+    ) -> None:
+        target_root = self.audit_dir or (_paths.REPORTS_DIR / "specialist")
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        doc = target_root / (ctx.task_id or "no_task") / ts / "llm.md"
+        body = (
+            f"# LLMSpecialist Audit\n\n"
+            f"- task_id: `{ctx.task_id}`\n"
+            f"- attempt: {ctx.attempt} / {ctx.max_attempts}\n"
+            f"- model: `{result.model}`\n"
+            f"- llm_ok: `{result.ok}`\n"
+            f"- elapsed_sec: `{result.elapsed_sec:.2f}`\n"
+            f"- finish_reason: `{result.finish_reason}`\n"
+            f"- prompt_tokens: `{result.prompt_tokens}`\n"
+            f"- completion_tokens: `{result.completion_tokens}`\n"
+            f"- spec_ok: `{spec.ok}`\n"
+            f"- file_count: `{spec.file_count}`\n"
+            f"- parse_error: `{parse_error or '(none)'}`\n\n"
+            f"## System Prompt\n\n```\n{self._system_prompt()}\n```\n\n"
+            f"## User Prompt\n\n```\n{user_prompt}\n```\n\n"
+            f"## Raw LLM Response\n\n```\n{result.text or '(empty)'}\n```\n"
+        )
+        if result.error:
+            body += f"\n## LLM Error\n\n{result.error}\n"
+        if not spec.ok:
+            body += f"\n## Refusal Reason\n\n{spec.refusal_reason}\n"
+        write_file(doc, body)

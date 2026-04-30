@@ -1,0 +1,153 @@
+"""Tests for ApplyLayer (Fake + Git variants)."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from xxproject_maf.supervisors.apply import (
+    ApplyResult,
+    FakeApplyLayer,
+    GitApplyLayer,
+    SpecFile,
+)
+from xxproject_maf.supervisors.specialist import SpecialistResult
+
+
+# --- FakeApplyLayer ---
+
+
+def test_fake_apply_records_results():
+    fake = FakeApplyLayer()
+    r1 = SpecialistResult(files=(("a.h", "A"), ("a.cpp", "A_impl")), summary="add A")
+    out = fake.apply(r1, task_id="T1", attempt=1, max_attempts=5)
+    assert out.ok
+    assert len(out.files_written) == 2
+    assert out.commit_sha is not None
+    assert "[maf-task: T1 attempt 1/5]" in (out.commit_message or "")
+
+
+def test_fake_apply_refusal_returns_failure():
+    fake = FakeApplyLayer()
+    r = SpecialistResult(ok=False, refusal_reason="too vague")
+    out = fake.apply(r, task_id="T1", attempt=1, max_attempts=5)
+    assert out.ok is False
+    assert "too vague" in (out.error or "")
+
+
+def test_fake_apply_no_files_no_commit():
+    fake = FakeApplyLayer()
+    out = fake.apply(SpecialistResult(), task_id="T1", attempt=1, max_attempts=5)
+    assert out.ok
+    assert out.commit_sha is None
+    assert out.commit_message is None
+
+
+def test_fake_apply_track_disk_writes(tmp_path: Path):
+    fake = FakeApplyLayer(project_root=tmp_path, track_disk_writes=True)
+    r = SpecialistResult(files=(("Gem/Source/X.h", "// X\n"),), summary="x")
+    fake.apply(r, task_id="T1", attempt=1, max_attempts=5)
+    assert (tmp_path / "Gem/Source/X.h").exists()
+    data = (tmp_path / "Gem/Source/X.h").read_bytes()
+    assert b"\r\n" in data
+    assert not data.startswith(b"\xef\xbb\xbf")
+
+
+def test_fake_apply_normalizes_path_separators(tmp_path: Path):
+    fake = FakeApplyLayer(project_root=tmp_path, track_disk_writes=False)
+    r = SpecialistResult(files=((r"Gem\Source\X.h", "x"),))
+    out = fake.apply(r, task_id="T1", attempt=1, max_attempts=5)
+    assert out.files_written[0].relative_path == "Gem/Source/X.h"
+
+
+def test_fake_apply_commit_marker_is_tracked():
+    fake = FakeApplyLayer()
+    out = fake.commit_marker("build OK", task_id="T1", attempt=1, kind="verify-result")
+    assert out.ok
+    assert out.commit_sha is not None
+    assert "verify-result" in (out.commit_message or "")
+
+
+def test_fake_apply_records_history():
+    fake = FakeApplyLayer()
+    fake.apply(SpecialistResult(files=(("a", "x"),), summary="s"), task_id="T1", attempt=1, max_attempts=5)
+    fake.commit_marker("vr", task_id="T1", attempt=1)
+    assert len(fake.applied) == 2
+
+
+# --- GitApplyLayer (real git, gated on `git` on PATH) ---
+
+
+@pytest.fixture
+def git_repo(tmp_path: Path) -> Path:
+    if not shutil.which("git"):
+        pytest.skip("git not on PATH")
+    cwd = tmp_path / "repo"
+    cwd.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=cwd, check=True)
+    subprocess.run(["git", "config", "user.email", "x@x"], cwd=cwd, check=True)
+    subprocess.run(["git", "config", "user.name", "x"], cwd=cwd, check=True)
+    subprocess.run(["git", "config", "commit.gpgsign", "false"], cwd=cwd, check=True)
+    (cwd / "README.md").write_text("seed\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=cwd, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=cwd, check=True)
+    (cwd / "Gem").mkdir()
+    return cwd
+
+
+def test_git_apply_writes_and_commits(git_repo: Path):
+    layer = GitApplyLayer(project_root=git_repo)
+    r = SpecialistResult(
+        files=(("Gem/Source/Foo.h", "// foo\n"), ("Gem/Source/Foo.cpp", "// impl\n")),
+        summary="add Foo",
+    )
+    out = layer.apply(r, task_id="T_git", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    assert (git_repo / "Gem/Source/Foo.h").exists()
+    assert out.commit_sha is not None
+    # CRLF + no BOM (ADR-008).
+    data = (git_repo / "Gem/Source/Foo.h").read_bytes()
+    assert b"\r\n" in data
+    assert not data.startswith(b"\xef\xbb\xbf")
+    # Commit message has the ADR-007 prefix.
+    log = subprocess.run(["git", "log", "-1", "--pretty=%s"], cwd=git_repo, capture_output=True, text=True, check=True)
+    assert "[maf-task: T_git attempt 1/5]" in log.stdout
+
+
+def test_git_apply_refusal_does_not_touch_repo(git_repo: Path):
+    layer = GitApplyLayer(project_root=git_repo)
+    head_before = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    out = layer.apply(
+        SpecialistResult(ok=False, refusal_reason="cannot proceed"),
+        task_id="T_ref", attempt=1, max_attempts=5,
+    )
+    assert out.ok is False
+    assert "cannot proceed" in (out.error or "")
+    head_after = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert head_before == head_after
+
+
+def test_git_apply_marker_uses_allow_empty(git_repo: Path):
+    layer = GitApplyLayer(project_root=git_repo)
+    head_before = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    out = layer.commit_marker("verify pass", task_id="T_m", attempt=1, kind="verify-result")
+    assert out.ok, out.error
+    head_after = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert head_before != head_after
+
+
+def test_git_apply_no_files_returns_ok_without_commit(git_repo: Path):
+    layer = GitApplyLayer(project_root=git_repo)
+    out = layer.apply(SpecialistResult(), task_id="T_e", attempt=1, max_attempts=5)
+    assert out.ok
+    assert out.commit_sha is None

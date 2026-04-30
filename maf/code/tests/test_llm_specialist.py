@@ -1,0 +1,365 @@
+"""Tests for LLMSpecialist (LLM-driven specialist).
+
+Strategy: same mock-client shape as test_llm.py + test_design_consistency.
+Coverage:
+  - happy path produces well-formed SpecialistResult
+  - LLM transport / empty / non-JSON / wrong-shape paths all fold into
+    refusal with specific reasons
+  - prompt content (role / task / prior_errors / output format)
+  - audit dump landing
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from xxproject_maf import paths as _paths
+from xxproject_maf.memory import VerifyKind
+from xxproject_maf.supervisors import LLMSpecialist
+from xxproject_maf.supervisors.specialist import AttemptContext
+from xxproject_maf.verifiers.base import VerifyOutcome
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("MAF_PROJECT_ROOT", str(tmp_path))
+    _paths.reload_from_env()
+    _paths.MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+    _paths.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    yield
+    monkeypatch.delenv("MAF_PROJECT_ROOT", raising=False)
+    _paths.reload_from_env()
+
+
+# --- mock LLM client (same shape as openai SDK) ---
+
+
+@dataclass
+class _Msg:
+    content: str
+
+
+@dataclass
+class _Choice:
+    message: _Msg
+    finish_reason: str = "stop"
+
+
+@dataclass
+class _Resp:
+    choices: list[_Choice]
+    usage: Any = None
+
+
+class _Completions:
+    def __init__(self, *, response=None, exc=None, capture=None):
+        self._response = response
+        self._exc = exc
+        self.capture = capture if capture is not None else {}
+
+    def create(self, **kwargs):
+        self.capture.update(kwargs)
+        if self._exc is not None:
+            raise self._exc
+        return self._response
+
+
+def _client(*, content: str = "", exc: Exception | None = None) -> Any:
+    response = _Resp(choices=[_Choice(message=_Msg(content=content))])
+    capture: dict = {}
+    return type("C", (), {
+        "chat": type("Chat", (), {
+            "completions": _Completions(response=response, exc=exc, capture=capture),
+        })(),
+        "_capture": capture,
+    })()
+
+
+def _ctx(
+    *,
+    task_id: str = "T1",
+    attempt: int = 1,
+    prior_errors: tuple[str, ...] = (),
+    prior_outcomes: tuple[VerifyOutcome, ...] = (),
+    description: str = "",
+    feature_text: str = "",
+) -> AttemptContext:
+    return AttemptContext(
+        task_id=task_id,
+        task_title="implement Player movement",
+        task_description=description or "implement Player movement",
+        attempt=attempt,
+        max_attempts=5,
+        prior_errors=prior_errors,
+        prior_outcomes=prior_outcomes,
+        feature_id="F1",
+        feature_text=feature_text,
+    )
+
+
+# --- happy path ---
+
+
+def test_happy_path_parses_well_formed_response():
+    payload = {
+        "summary": "add Player.h",
+        "ok": True,
+        "files": [
+            {"path": "Gem/Source/CoreLoop/Player.h", "content": "// header\n"},
+            {"path": "Gem/Source/CoreLoop/Player.cpp", "content": "// impl\n"},
+        ],
+    }
+    content = "```json\n" + json.dumps(payload) + "\n```"
+    spec = LLMSpecialist(llm_client=_client(content=content)).produce_spec(_ctx())
+    assert spec.ok is True
+    assert spec.summary == "add Player.h"
+    assert spec.file_count == 2
+    paths = [f[0] for f in spec.files]
+    assert "Gem/Source/CoreLoop/Player.h" in paths
+    assert "Gem/Source/CoreLoop/Player.cpp" in paths
+
+
+def test_happy_path_balanced_json_no_fence():
+    payload = {"ok": True, "summary": "x", "files": [{"path": "a.h", "content": "x"}]}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok
+    assert spec.file_count == 1
+
+
+def test_normalizes_path_separators():
+    payload = {"ok": True, "summary": "s", "files": [
+        {"path": r"Gem\Source\X.h", "content": "x"},
+        {"path": "./Gem/Source/Y.h", "content": "y"},
+    ]}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    paths = [f[0] for f in spec.files]
+    assert "Gem/Source/X.h" in paths
+    assert "Gem/Source/Y.h" in paths
+
+
+def test_empty_files_list_is_legal():
+    payload = {"ok": True, "summary": "no code needed", "files": []}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok
+    assert spec.file_count == 0
+
+
+# --- explicit refusal ---
+
+
+def test_explicit_refusal_passes_through():
+    payload = {"ok": False, "summary": "task too vague", "refusal_reason": "need more detail", "files": []}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "need more detail" in spec.refusal_reason
+
+
+def test_refusal_falls_back_to_summary_when_no_reason_field():
+    payload = {"ok": False, "summary": "blocked on missing dep"}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "blocked on missing dep" in spec.refusal_reason
+
+
+# --- error paths ---
+
+
+def test_llm_transport_error_becomes_refusal():
+    import socket
+    spec = LLMSpecialist(llm_client=_client(exc=socket.timeout("net down"))).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "net down" in spec.refusal_reason
+    assert "LLM call failed" in spec.refusal_reason
+
+
+def test_empty_response_becomes_refusal():
+    spec = LLMSpecialist(llm_client=_client(content="")).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "LLM call failed" in spec.refusal_reason
+
+
+def test_non_json_response_becomes_refusal():
+    spec = LLMSpecialist(llm_client=_client(content="here is some prose with no json")).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "valid JSON" in spec.refusal_reason
+
+
+def test_top_level_array_becomes_refusal():
+    spec = LLMSpecialist(llm_client=_client(content="[1, 2, 3]")).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "object" in spec.refusal_reason
+
+
+def test_missing_ok_field_becomes_refusal():
+    payload = {"summary": "x", "files": [{"path": "a", "content": "b"}]}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "ok" in spec.refusal_reason
+
+
+def test_files_not_list_becomes_refusal():
+    payload = {"ok": True, "summary": "s", "files": "Gem/X.h"}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "list" in spec.refusal_reason
+
+
+def test_partially_invalid_files_drops_bad_keeps_good():
+    payload = {
+        "ok": True,
+        "summary": "s",
+        "files": [
+            {"path": "Gem/A.h", "content": "ok"},        # good
+            {"content": "no path"},                       # bad: no path
+            "not a dict",                                  # bad: not dict
+            {"path": "Gem/B.h", "content": "ok"},        # good
+        ],
+    }
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok is True
+    assert spec.file_count == 2
+
+
+def test_all_files_invalid_becomes_refusal():
+    payload = {
+        "ok": True,
+        "summary": "s",
+        "files": [
+            {"content": "no path"},
+            "not a dict",
+        ],
+    }
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "all files[] entries invalid" in spec.refusal_reason
+
+
+# --- prompt content ---
+
+
+def test_user_prompt_includes_task_and_feature():
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(llm_client=client).produce_spec(
+        _ctx(description="implement WASD movement", feature_text="做一个 cube 主角")
+    )
+    sent = client._capture
+    user_msg = next(m for m in sent["messages"] if m["role"] == "user")
+    assert "implement WASD movement" in user_msg["content"]
+    assert "做一个 cube 主角" in user_msg["content"]
+    assert "Attempt 1 of 5" in user_msg["content"]
+
+
+def test_user_prompt_includes_prior_errors():
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(llm_client=client).produce_spec(
+        _ctx(
+            attempt=2,
+            prior_errors=("C2039 'Vector3' is not a member of 'AZ'", "missing #include"),
+            prior_outcomes=(
+                VerifyOutcome(
+                    ok=False, kind=VerifyKind.BUILD, verify_run_id="V1",
+                    errors=("C2039",), artifacts_dir=None, summary="FAIL", elapsed_sec=0.0,
+                ),
+            ),
+        )
+    )
+    user_msg = next(m for m in client._capture["messages"] if m["role"] == "user")
+    assert "previous attempt FAILED" in user_msg["content"]
+    assert "C2039" in user_msg["content"]
+    assert "missing #include" in user_msg["content"]
+    assert "build: FAIL" in user_msg["content"]
+
+
+def test_system_prompt_includes_role_and_format():
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(
+        role="You are a TEST PERSONA writing only headers.",
+        llm_client=client,
+    ).produce_spec(_ctx())
+    sys_msg = next(m for m in client._capture["messages"] if m["role"] == "system")
+    assert "TEST PERSONA" in sys_msg["content"]
+    # Output format is appended after the role.
+    assert "fenced ```json block" in sys_msg["content"]
+    assert "files[].path" in sys_msg["content"]
+
+
+# --- params forwarded ---
+
+
+def test_model_and_max_tokens_forwarded():
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(
+        model="deepseek-chat",
+        max_tokens=2048,
+        temperature=0.2,
+        llm_client=client,
+    ).produce_spec(_ctx())
+    sent = client._capture
+    assert sent["model"] == "deepseek-chat"
+    assert sent["max_tokens"] == 2048
+    assert sent["temperature"] == 0.2
+
+
+# --- audit dump ---
+
+
+def test_audit_dump_landed_for_happy_path(tmp_path: Path):
+    payload = {"ok": True, "summary": "add Player", "files": [{"path": "Gem/A.h", "content": "x"}]}
+    LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx(task_id="T_aud"))
+    audit_root = _paths.REPORTS_DIR / "specialist" / "T_aud"
+    assert audit_root.exists()
+    md_files = list(audit_root.rglob("llm.md"))
+    assert len(md_files) == 1
+    text = md_files[0].read_text(encoding="utf-8-sig")
+    assert "LLMSpecialist Audit" in text
+    assert "spec_ok: `True`" in text
+    assert "file_count: `1`" in text
+    # CRLF + no BOM (ADR-008).
+    data = md_files[0].read_bytes()
+    assert b"\r\n" in data
+    assert not data.startswith(b"\xef\xbb\xbf")
+
+
+def test_audit_dump_landed_for_failure_path():
+    LLMSpecialist(llm_client=_client(content="not json")).produce_spec(_ctx(task_id="T_fail"))
+    audit_root = _paths.REPORTS_DIR / "specialist" / "T_fail"
+    md_files = list(audit_root.rglob("llm.md"))
+    assert len(md_files) == 1
+    text = md_files[0].read_text(encoding="utf-8-sig")
+    assert "spec_ok: `False`" in text
+    assert "Refusal Reason" in text
+    assert "valid JSON" in text
+
+
+def test_audit_dump_uses_custom_audit_dir(tmp_path: Path):
+    custom = tmp_path / "custom-audit"
+    payload = {"ok": True, "summary": "x", "files": [{"path": "a", "content": "b"}]}
+    LLMSpecialist(
+        llm_client=_client(content=json.dumps(payload)),
+        audit_dir=custom,
+    ).produce_spec(_ctx(task_id="T_custom"))
+    assert (custom / "T_custom").exists()
+
+
+# --- chinese content survives ---
+
+
+def test_chinese_content_round_trip():
+    payload = {
+        "ok": True,
+        "summary": "添加玩家组件",
+        "files": [{"path": "Gem/Source/CoreLoop/玩家.h", "content": "// 玩家 header\n"}],
+    }
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload, ensure_ascii=False))).produce_spec(_ctx())
+    assert spec.ok
+    assert spec.summary == "添加玩家组件"
+    assert spec.files[0][0] == "Gem/Source/CoreLoop/玩家.h"
+    assert "玩家 header" in spec.files[0][1]
