@@ -11,27 +11,27 @@
 
 namespace XXProject
 {
-    //! EnemyController component manages a simple state machine (Idle/Alert/Combat)
-    //! for enemy AI. It listens to CombatNotificationBus for hit events and broadcasts
-    //! state changes via EnemyNotificationBus.
+    //! Enemy state machine states.
+    enum class EnemyState : int
+    {
+        Idle = 0,
+        Patrol,
+        Alert,
+        Combat,
+        Dead
+    };
+
+    //! Component that manages enemy AI state machine, tick-driven transitions,
+    //! and broadcasts state changes via EnemyNotificationBus.
     class EnemyController
         : public AZ::Component
         , public AZ::TickBus::Handler
         , public CombatNotificationBus::Handler
-        , public EnemyRequestBus::Handler
     {
     public:
-        AZ_COMPONENT(EnemyController, "{3E29ECC9-917C-47FD-AB0B-195C5D8D92FE}");
+        AZ_COMPONENT(EnemyController, "{A92F0B60-FACF-4A73-ABA2-EEEEB993F654}");
 
-        //! Alert state enum matching the int-based EnemyRequests interface.
-        enum AlertState : int
-        {
-            Idle = 0,
-            Alert = 1,
-            Combat = 2
-        };
-
-        EnemyController() = default;
+        EnemyController();
         ~EnemyController() override = default;
 
         // AZ::Component overrides
@@ -40,6 +40,7 @@ namespace XXProject
         void Deactivate() override;
 
         static void Reflect(AZ::ReflectContext* context);
+
         static void GetProvidedServices(AZ::ComponentDescriptor::DependencyArrayType& provided);
         static void GetIncompatibleServices(AZ::ComponentDescriptor::DependencyArrayType& incompatible);
         static void GetRequiredServices(AZ::ComponentDescriptor::DependencyArrayType& required);
@@ -49,36 +50,25 @@ namespace XXProject
         // AZ::TickBus::Handler
         void OnTick(float deltaTime, AZ::ScriptTimePoint time) override;
 
-        // CombatNotificationBus::Handler (ById, bound to this entity)
+        // CombatNotificationBus::Handler
         void OnAttackPerformed(float damage) override;
         void OnBlockStarted() override;
         void OnBlockEnded() override;
         void OnHitReceived(float damage) override;
         void OnDeath() override;
 
-        // EnemyRequestBus::Handler (ById, bound to this entity)
-        void SetAlertState(int state) override;
-        int GetAlertState() const override;
-        void SetPatrolPath(const AZStd::vector<AZ::Vector3>& path) override;
-        AZStd::vector<AZ::Vector3> GetPatrolPath() const override;
-        void SetPatrolSpeed(float speed) override;
-        float GetPatrolSpeed() const override;
-        void SetChaseSpeed(float speed) override;
-        float GetChaseSpeed() const override;
-        void SetDetectionRange(float range) override;
-        float GetDetectionRange() const override;
-        void SetFieldOfView(float degrees) override;
-        float GetFieldOfView() const override;
-        void SetTargetEntity(AZ::EntityId target) override;
-        AZ::EntityId GetTargetEntity() const override;
-        void ClearTarget() override;
-        bool IsAlive() const override;
-
-        // Internal state machine helpers
-        void TransitionToState(AlertState newState);
+        // Internal state machine logic
+        void TransitionToState(EnemyState newState);
         void UpdateIdle(float deltaTime);
+        void UpdatePatrol(float deltaTime);
         void UpdateAlert(float deltaTime);
         void UpdateCombat(float deltaTime);
+        void UpdateDead(float deltaTime);
+
+        void BroadcastAlerted();
+        void BroadcastDealerted();
+        void BroadcastAttacked(float damage, AZ::EntityId attackerId);
+        void BroadcastDeath();
 
         // Configuration (exposed via Reflect)
         float m_patrolSpeed = 2.0f;
@@ -86,14 +76,15 @@ namespace XXProject
         float m_detectionRange = 15.0f;
         float m_fieldOfView = 90.0f;
         float m_alertDuration = 5.0f;
-        float m_combatDuration = 10.0f;
+        AZStd::vector<AZ::Vector3> m_patrolPath;
 
         // Runtime state
-        AlertState m_currentState = Idle;
-        AZStd::vector<AZ::Vector3> m_patrolPath;
+        EnemyState m_currentState = EnemyState::Idle;
+        float m_alertTimer = 0.0f;
         AZ::EntityId m_targetEntity;
         bool m_isAlive = true;
-        float m_stateTimer = 0.0f;
-        int m_patrolIndex = 0;
+        int m_patrolPathIndex = 0;
+        float m_patrolWaitTimer = 0.0f;
+        float m_patrolWaitDuration = 2.0f;
     };
 } // namespace XXProject
