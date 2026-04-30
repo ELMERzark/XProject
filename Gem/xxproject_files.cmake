@@ -6,6 +6,8 @@ set(FILES
     Include/XXProject/XXProjectTypeIds.h
     Source/Combat/CombatComponent.cpp
     Source/Combat/CombatComponent.h
+    Source/Combat/LocomotionComponent.cpp
+    Source/Combat/LocomotionComponent.h
     Source/Stats/StaminaComponent.cpp
     Source/Stats/StaminaComponent.h
     Source/XXProjectSystemComponent.cpp
