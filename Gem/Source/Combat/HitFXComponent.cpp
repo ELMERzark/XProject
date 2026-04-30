@@ -7,21 +7,33 @@ namespace XXProject
 {
     void HitFXComponent::Reflect(AZ::ReflectContext* context)
     {
-        if (auto serializeContext = azrtti_cast<AZ::SerializeContext*>(context))
+        if (auto* serializeContext = azrtti_cast<AZ::SerializeContext*>(context))
         {
             serializeContext->Class<HitFXComponent, AZ::Component>()
                 ->Version(1)
                 ;
 
-            if (auto editContext = serializeContext->GetEditContext())
+            if (auto* editContext = serializeContext->GetEditContext())
             {
                 editContext->Class<HitFXComponent>("HitFXComponent", "Handles hit visual effects")
                     ->ClassElement(AZ::Edit::ClassElements::EditorData, "")
                         ->Attribute(AZ::Edit::Attributes::AppearsInAddComponentMenu, AZ_CRC("Game"))
-                        ->Attribute(AZ::Edit::Attributes::AutoExpand, true)
+                        ->Attribute(AZ::Edit::Attributes::Category, "XXProject")
                     ;
             }
         }
+    }
+
+    void HitFXComponent::Init()
+    {
+    }
+
+    void HitFXComponent::Activate()
+    {
+    }
+
+    void HitFXComponent::Deactivate()
+    {
     }
 
     void HitFXComponent::GetProvidedServices(AZ::ComponentDescriptor::DependencyArrayType& provided)
@@ -42,17 +54,5 @@ namespace XXProject
     void HitFXComponent::GetDependentServices(AZ::ComponentDescriptor::DependencyArrayType& dependent)
     {
         AZ_UNUSED(dependent);
-    }
-
-    void HitFXComponent::Init()
-    {
-    }
-
-    void HitFXComponent::Activate()
-    {
-    }
-
-    void HitFXComponent::Deactivate()
-    {
     }
 } // namespace XXProject
