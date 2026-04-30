@@ -199,3 +199,116 @@ def test_git_apply_no_files_returns_ok_without_commit(git_repo: Path):
     out = layer.apply(SpecialistResult(), task_id="T_e", attempt=1, max_attempts=5)
     assert out.ok
     assert out.commit_sha is None
+
+
+# --- cmake auto-maintenance integration ---
+
+
+_BASELINE_CMAKE = """\
+set(FILES
+    Source/XXProjectSystemComponent.cpp
+    Source/XXProjectSystemComponent.h
+)
+"""
+
+
+def _seed_cmake(repo: Path) -> Path:
+    cmake = repo / "Gem" / "xxproject_files.cmake"
+    cmake.write_text(_BASELINE_CMAKE, encoding="utf-8")
+    subprocess.run(["git", "add", "Gem/xxproject_files.cmake"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "seed cmake"], cwd=repo, check=True)
+    return cmake
+
+
+def test_git_apply_auto_adds_new_files_to_cmake(git_repo: Path):
+    """New .h/.cpp under Gem/ should appear in xxproject_files.cmake AND
+    land in the same task commit as the source files."""
+    cmake = _seed_cmake(git_repo)
+    layer = GitApplyLayer(project_root=git_repo)
+    r = SpecialistResult(
+        files=(
+            ("Gem/Source/Stats/StaminaComponent.h", "// h\n"),
+            ("Gem/Source/Stats/StaminaComponent.cpp", "// cpp\n"),
+            ("Gem/Include/XXProject/StaminaBus.h", "// bus\n"),
+        ),
+        summary="add Stamina",
+    )
+    out = layer.apply(r, task_id="T_cmake", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    text = cmake.read_text(encoding="utf-8")
+    for entry in (
+        "Source/Stats/StaminaComponent.h",
+        "Source/Stats/StaminaComponent.cpp",
+        "Include/XXProject/StaminaBus.h",
+    ):
+        assert entry in text, f"{entry!r} missing from cmake list"
+    # cmake update lives in the SAME commit as the source files (one task = one state).
+    log = subprocess.run(
+        ["git", "show", "--name-only", "--pretty=", "HEAD"],
+        cwd=git_repo, capture_output=True, text=True, check=True,
+    )
+    files_in_commit = {line.strip() for line in log.stdout.splitlines() if line.strip()}
+    assert "Gem/xxproject_files.cmake" in files_in_commit
+    assert "Gem/Source/Stats/StaminaComponent.h" in files_in_commit
+
+
+def test_git_apply_skips_cmake_update_for_out_of_scope_paths(git_repo: Path):
+    """Design docs / lua / python tests must NOT be added to xxproject_files.cmake."""
+    cmake = _seed_cmake(git_repo)
+    before = cmake.read_text(encoding="utf-8")
+    layer = GitApplyLayer(project_root=git_repo)
+    r = SpecialistResult(
+        files=(
+            ("maf/design/balance/M1.md", "doc\n"),
+        ),
+        summary="add design doc",
+    )
+    out = layer.apply(r, task_id="T_doc", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    after = cmake.read_text(encoding="utf-8")
+    assert before == after, "cmake list must be untouched for out-of-scope paths"
+    log = subprocess.run(
+        ["git", "show", "--name-only", "--pretty=", "HEAD"],
+        cwd=git_repo, capture_output=True, text=True, check=True,
+    )
+    files_in_commit = {line.strip() for line in log.stdout.splitlines() if line.strip()}
+    assert "Gem/xxproject_files.cmake" not in files_in_commit
+    assert "maf/design/balance/M1.md" in files_in_commit
+
+
+def test_git_apply_no_cmake_update_when_paths_already_listed(git_repo: Path):
+    """Re-writing a file that's already in cmake list shouldn't bump cmake."""
+    cmake = _seed_cmake(git_repo)
+    before = cmake.read_text(encoding="utf-8")
+    layer = GitApplyLayer(project_root=git_repo)
+    r = SpecialistResult(
+        files=(
+            ("Gem/Source/XXProjectSystemComponent.cpp", "// updated impl\n"),
+        ),
+        summary="touch existing",
+    )
+    out = layer.apply(r, task_id="T_existing", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    after = cmake.read_text(encoding="utf-8")
+    assert before == after
+    log = subprocess.run(
+        ["git", "show", "--name-only", "--pretty=", "HEAD"],
+        cwd=git_repo, capture_output=True, text=True, check=True,
+    )
+    files_in_commit = {line.strip() for line in log.stdout.splitlines() if line.strip()}
+    assert "Gem/xxproject_files.cmake" not in files_in_commit
+
+
+def test_git_apply_works_when_cmake_file_missing(git_repo: Path):
+    """If xxproject_files.cmake doesn't exist (e.g. a fresh repo without
+    the seed cmake), apply must still succeed for the source files. We
+    don't auto-create the cmake file — that's owned by gem scaffolding."""
+    layer = GitApplyLayer(project_root=git_repo)
+    assert not (git_repo / "Gem" / "xxproject_files.cmake").exists()
+    r = SpecialistResult(
+        files=(("Gem/Source/Solo.h", "// solo\n"),),
+        summary="add solo",
+    )
+    out = layer.apply(r, task_id="T_nocmake", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    assert out.commit_sha is not None

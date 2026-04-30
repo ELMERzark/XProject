@@ -18,6 +18,7 @@ from typing import Optional, Sequence
 
 from .. import paths as _paths
 from ..tools.files import PathLike, write_file
+from ..tools.cmake_files import add_paths_to_cmake_list
 from ..tools.git import (
     CommitResult,
     GitCommandError,
@@ -150,6 +151,26 @@ class GitApplyLayer(ApplyLayer):
                 error=f"file write failed after {len(written)} files: {exc}",
             )
 
+        # 1b. Maintain Gem/xxproject_files.cmake so cmake actually compiles
+        # the new .h/.cpp on the next BuildVerifier run. Without this,
+        # build PASS becomes a lie — V1 / smoke #4 hit exactly that.
+        # Out-of-scope paths (design docs, lua, python tests) are silently
+        # skipped by ``add_paths_to_cmake_list`` itself.
+        cmake_path = self.project_root / "Gem" / "xxproject_files.cmake"
+        cmake_changed = False
+        try:
+            cmake_changed, _added = add_paths_to_cmake_list(
+                cmake_path, [f.relative_path for f in written]
+            )
+        except OSError as exc:
+            return ApplyResult(
+                ok=False,
+                files_written=tuple(written),
+                commit_sha=None,
+                commit_message=None,
+                error=f"cmake list update failed: {exc}",
+            )
+
         # 2. Empty result is legal — specialist might intentionally produce no files.
         #    Skip the commit in that case (allow_empty marker is for verify-result).
         if not written:
@@ -165,6 +186,10 @@ class GitApplyLayer(ApplyLayer):
         #    what was already on disk — apply succeeded, just nothing new for git).
         summary = result.summary or "(no summary)"
         paths = [f.relative_path for f in written]
+        if cmake_changed:
+            # Bundle the cmake update into the same task commit so a single
+            # task_id/attempt fully describes one compile-ready state.
+            paths.append("Gem/xxproject_files.cmake")
         try:
             commit = git_commit(
                 summary,
