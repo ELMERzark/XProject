@@ -1,8 +1,0 @@
-{
-  "enabled": true,
-  "host": "127.0.0.1",
-  "port": 8765,
-  "base_path": "/mcp",
-  "api_key": "",
-  "allow_execute_without_approval": false
-}

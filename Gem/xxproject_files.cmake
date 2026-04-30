@@ -2,30 +2,6 @@
 set(FILES
     Include/XXProject/XXProjectBus.h
     Include/XXProject/XXProjectTypeIds.h
-    Include/XXProject/PlayerInputRequestBus.h
-    Include/XXProject/PlayerStateNotificationBus.h
-    Source/CoreLoop/PlayerInputRequestBusGlue.h
-    Source/CoreLoop/PlayerInputRequestBusGlue.cpp
-    Source/CoreLoop/PlayerStateNotificationBusGlue.h
-    Source/CoreLoop/PlayerStateNotificationBusGlue.cpp
-    Include/XXProject/StatsRequestBus.h
-    Include/XXProject/StatsNotificationBus.h
-    Include/XXProject/StaminaRegenConfigBus.h
-    Source/StatsBalance/StatsBalanceGlue.h
-    Source/StatsBalance/StatsBalanceGlue.cpp
-    Include/XXProject/LevelSpawnBus.h
-    Include/XXProject/EncounterTriggerBus.h
-    Include/XXProject/LevelConfigBus.h
-    Source/LevelWorld/LevelConfigGlue.h
-    Source/LevelWorld/LevelConfigGlue.cpp
-    Source/CombatSkills/SkillComponent.h
-    Source/CombatSkills/SkillComponent.cpp
-    Source/CombatSkills/SkillActivatorComponent.h
-    Source/CombatSkills/ComboManagerComponent.h
-    Source/CombatSkills/ComboManagerComponent.cpp
-    Include/XXProject/SkillRequestBus.h
-    Include/XXProject/SkillNotificationBus.h
-    Include/XXProject/StaminaBlockBus.h
     Source/XXProjectSystemComponent.cpp
     Source/XXProjectSystemComponent.h
 )
