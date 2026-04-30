@@ -19,6 +19,7 @@ from typing import Optional, Sequence
 from .. import paths as _paths
 from ..tools.files import PathLike, write_file
 from ..tools.cmake_files import add_paths_to_cmake_list
+from ..tools.uuid_dedupe import dedupe_uuids_in_files, scan_project_uuids
 from ..tools.git import (
     CommitResult,
     GitCommandError,
@@ -58,6 +59,11 @@ class ApplyResult:
     commit_sha: Optional[str]
     commit_message: Optional[str]
     error: Optional[str]    # populated when ok=False; otherwise None
+    # ``(rel_path, old_uuid, new_uuid)`` for each AZ_COMPONENT / AZ_RTTI UUID
+    # that ``tools.uuid_dedupe`` rewrote because the LLM-given UUID collided
+    # with one already in the project (or with another file in this batch).
+    # Empty tuple = LLM's UUIDs were all unique; no rewrite happened.
+    uuid_remap: tuple[tuple[str, str, str], ...] = ()
 
 
 # --- ABC ---
@@ -134,11 +140,22 @@ class GitApplyLayer(ApplyLayer):
                 error=f"specialist refused: {result.refusal_reason or '(no reason given)'}",
             )
 
+        # 0. UUID dedupe: prevent the LLM from reusing AZ_COMPONENT / AZ_RTTI
+        #    UUIDs that already live in Gem/. Same goal as cmake_files: keep
+        #    LLM artifacts honest without rewriting the LLM. ``known`` mutates
+        #    as we go so two specs in the same batch can't double-allocate.
+        known_uuids = scan_project_uuids(self.project_root)
+        normalized_pairs = [
+            (relpath.replace("\\", "/"), content) for relpath, content in result.files
+        ]
+        normalized_pairs, uuid_remap = dedupe_uuids_in_files(
+            normalized_pairs, known=known_uuids
+        )
+
         # 1. Write each file via the ADR-008 enforced writer.
         written: list[SpecFile] = []
         try:
-            for relpath, content in result.files:
-                normalized_rel = relpath.replace("\\", "/")
+            for normalized_rel, content in normalized_pairs:
                 target = self.project_root / normalized_rel
                 write_file(target, content)
                 written.append(SpecFile(relative_path=normalized_rel, abs_path=target.resolve()))
@@ -149,6 +166,7 @@ class GitApplyLayer(ApplyLayer):
                 commit_sha=None,
                 commit_message=None,
                 error=f"file write failed after {len(written)} files: {exc}",
+                uuid_remap=tuple(uuid_remap),
             )
 
         # 1b. Maintain Gem/xxproject_files.cmake so cmake actually compiles
@@ -169,6 +187,7 @@ class GitApplyLayer(ApplyLayer):
                 commit_sha=None,
                 commit_message=None,
                 error=f"cmake list update failed: {exc}",
+                uuid_remap=tuple(uuid_remap),
             )
 
         # 2. Empty result is legal — specialist might intentionally produce no files.
@@ -180,6 +199,7 @@ class GitApplyLayer(ApplyLayer):
                 commit_sha=None,
                 commit_message=None,
                 error=None,
+                uuid_remap=tuple(uuid_remap),
             )
 
         # 3. Commit. nothing-to-commit is treated as ok (e.g. file content matched
@@ -207,6 +227,7 @@ class GitApplyLayer(ApplyLayer):
                 commit_sha=None,
                 commit_message=None,
                 error=str(exc),
+                uuid_remap=tuple(uuid_remap),
             )
         except GitCommandError as exc:
             msg = str(exc)
@@ -217,6 +238,7 @@ class GitApplyLayer(ApplyLayer):
                     commit_sha=None,
                     commit_message=None,
                     error=None,
+                    uuid_remap=tuple(uuid_remap),
                 )
             return ApplyResult(
                 ok=False,
@@ -224,6 +246,7 @@ class GitApplyLayer(ApplyLayer):
                 commit_sha=None,
                 commit_message=None,
                 error=msg,
+                uuid_remap=tuple(uuid_remap),
             )
 
         return ApplyResult(
@@ -232,6 +255,7 @@ class GitApplyLayer(ApplyLayer):
             commit_sha=commit.sha,
             commit_message=commit.message,
             error=None,
+            uuid_remap=tuple(uuid_remap),
         )
 
     def commit_marker(

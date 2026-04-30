@@ -312,3 +312,97 @@ def test_git_apply_works_when_cmake_file_missing(git_repo: Path):
     out = layer.apply(r, task_id="T_nocmake", attempt=1, max_attempts=5)
     assert out.ok, out.error
     assert out.commit_sha is not None
+
+
+# --- AZ_COMPONENT / AZ_RTTI UUID dedupe integration ---
+
+
+_UUID_X = "AABBCCDD-EEFF-4011-8022-334455667788"
+_UUID_Y = "11223344-5566-4778-8990-AABBCCDDEEFF"
+
+
+def _seed_existing_component(repo: Path, name: str, uuid_str: str) -> Path:
+    """Drop a baseline header into Gem/Source/ that registers ``uuid_str``."""
+    src = repo / "Gem" / "Source" / f"{name}.h"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_text(
+        f'#pragma once\nclass {name} {{\n  AZ_COMPONENT({name}, "{{{uuid_str}}}");\n}};\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", str(src.relative_to(repo))], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", f"seed {name}"], cwd=repo, check=True)
+    return src
+
+
+def test_git_apply_rewrites_uuid_collision_with_existing_project(git_repo: Path):
+    """LLM picks a UUID that's already in Gem/ → apply must rewrite it before
+    the file lands. New UUID appears in committed file + ``uuid_remap`` log."""
+    _seed_existing_component(git_repo, "Existing", _UUID_X)
+    layer = GitApplyLayer(project_root=git_repo)
+    r = SpecialistResult(
+        files=(
+            (
+                "Gem/Source/Combat/Newcomer.h",
+                f'#pragma once\nclass Newcomer {{\n  AZ_COMPONENT(Newcomer, "{{{_UUID_X}}}");\n}};\n',
+            ),
+        ),
+        summary="add Newcomer (will collide)",
+    )
+    out = layer.apply(r, task_id="T_dedupe", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    assert len(out.uuid_remap) == 1
+    rel, old, new = out.uuid_remap[0]
+    assert rel == "Gem/Source/Combat/Newcomer.h"
+    assert old == _UUID_X
+    assert new != _UUID_X
+    text = (git_repo / "Gem/Source/Combat/Newcomer.h").read_text(encoding="utf-8")
+    assert _UUID_X not in text  # stale UUID must be gone from disk
+    assert new in text
+
+
+def test_git_apply_no_remap_when_uuids_unique(git_repo: Path):
+    """LLM-given UUIDs don't collide → file lands unchanged, ``uuid_remap`` empty."""
+    _seed_existing_component(git_repo, "Existing", _UUID_X)
+    layer = GitApplyLayer(project_root=git_repo)
+    pristine = (
+        f'#pragma once\nclass Fresh {{\n  AZ_COMPONENT(Fresh, "{{{_UUID_Y}}}");\n}};\n'
+    )
+    r = SpecialistResult(
+        files=(("Gem/Source/Combat/Fresh.h", pristine),),
+        summary="add Fresh (unique UUID)",
+    )
+    out = layer.apply(r, task_id="T_unique", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    assert out.uuid_remap == ()
+    text = (git_repo / "Gem/Source/Combat/Fresh.h").read_text(encoding="utf-8")
+    assert _UUID_Y in text  # LLM's choice respected when not colliding
+
+
+def test_git_apply_dedupes_intra_batch_uuid_reuse(git_repo: Path):
+    """Two specs in the same batch claim the same UUID. First wins, second
+    gets rewritten — never two distinct types with the same UUID on disk."""
+    layer = GitApplyLayer(project_root=git_repo)
+    r = SpecialistResult(
+        files=(
+            (
+                "Gem/Source/Combat/A.h",
+                f'#pragma once\nclass A {{\n  AZ_COMPONENT(A, "{{{_UUID_X}}}");\n}};\n',
+            ),
+            (
+                "Gem/Source/Combat/B.h",
+                f'#pragma once\nclass B {{\n  AZ_COMPONENT(B, "{{{_UUID_X}}}");\n}};\n',
+            ),
+        ),
+        summary="add A and B (intra-batch collision)",
+    )
+    out = layer.apply(r, task_id="T_intra", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    # First file unchanged, second rewritten.
+    assert len(out.uuid_remap) == 1
+    rel, old, _ = out.uuid_remap[0]
+    assert rel == "Gem/Source/Combat/B.h"
+    assert old == _UUID_X
+    a_text = (git_repo / "Gem/Source/Combat/A.h").read_text(encoding="utf-8")
+    b_text = (git_repo / "Gem/Source/Combat/B.h").read_text(encoding="utf-8")
+    assert _UUID_X in a_text
+    assert _UUID_X not in b_text
