@@ -1,1 +1,0 @@
-"""XXProject O3DE Editor-side MCP server package."""
