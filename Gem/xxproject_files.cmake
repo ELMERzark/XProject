@@ -4,6 +4,8 @@ set(FILES
     Include/XXProject/StaminaBus.h
     Include/XXProject/XXProjectBus.h
     Include/XXProject/XXProjectTypeIds.h
+    Source/Combat/CombatComponent.cpp
+    Source/Combat/CombatComponent.h
     Source/Stats/StaminaComponent.cpp
     Source/Stats/StaminaComponent.h
     Source/XXProjectSystemComponent.cpp
