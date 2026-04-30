@@ -14,17 +14,24 @@ V2 闭环里单个 task 可能跑 5 次 attempt（见 ADR-005），每次 fixer 
 
 ## 决策
 
-**每个 attempt 完成后都自动 commit 一次**（不管 verify 是否通过）：
+**每个 attempt 写盘后都自动 commit 一次**（specialist 真改了 .h/.cpp/.md 时）：
 
 - commit message 格式：`[maf-task: <task_id> attempt <N>/<5>] <一句话摘要>`
 - 摘要由 specialist agent 生成，描述本次改了什么 / 修复哪个 verify 失败
-- 仅 commit `Gem/`、`Assets/`、`maf/design/`、`maf/memory/`、`maf/reports/`
-  下的实际改动；`build/` / `Cache/` / `user/` 等忽略
-- 顺序：specialist 改盘 → 自动 commit → 跑 verifier → verifier 也写盘
-  （reports/、memory/ ）→ 再 commit verifier 产物（跟前一个 commit 不同
-  message：`[maf-task: <task_id> attempt <N> verify-result]`）
-- 5 次 attempt 全失败升级 human_gate 时，留一条 summary commit：
-  `[maf-task: <task_id> attempt-failed-summary] ...`
+- 仅 commit `Gem/`、`Assets/`、`maf/design/` 下的实际改动；
+  `build/` / `Cache/` / `user/` / `maf/reports/` 等都不入 git tracked 区
+- 顺序：specialist 改盘 → 自动 commit → 跑 verifier → verifier 写 reports/ 与
+  memory/agent_traces/ → **如有 git tracked 改动**则 commit 一条
+  `[maf-task: <task_id> attempt <N> verify-result] ...`；**没改动就 silent
+  skip**（不再产空 commit）
+- 5 次 attempt 全失败升级 human_gate 时，**如果当时 working tree 仍有未提交
+  改动**才留一条 `[maf-task: <task_id> attempt-failed-summary] ...`；否则
+  audit 仍在 ``memory/`` + ``reports/`` 里。
+
+**No empty commits policy**: marker (verify-result / failed-summary) 不再用
+``--allow-empty``。`commit_marker` 先调 ``git_status``，没有 modified /
+staged / deleted / renamed 改动就直接返回 ``ok=True, commit_sha=None``。
+Untracked 文件不算（防止把工作树里的 scratch 文件误带进 audit chain）。
 
 **禁止 push**（ADR-001），所有 commit 只本地。
 
@@ -56,9 +63,15 @@ V2 闭环里单个 task 可能跑 5 次 attempt（见 ADR-005），每次 fixer 
 
 ## 验证
 
-- 每个 attempt 跑完 → `git log -1` 看到对应 prefix
-- `git log --oneline --grep "<task_id>"` 列出全部 attempt
-- 单测：mock 一个失败 task，跑到第 5 次升级 → 应该有 5 + 5 + 1 = 11 commits
+- 每个 attempt 跑完 → `git log -1` 看到对应 prefix（如果该 attempt 真有 spec 改动）
+- `git log --oneline --grep "<task_id>"` 列出 task 的所有真实写入 commit
+- 单测：
+  - `tests/test_apply.py::test_git_apply_marker_skips_when_tree_clean`
+    验证清空树场景 marker 不产 commit
+  - `tests/test_apply.py::test_git_apply_marker_commits_when_real_changes_present`
+    验证有 modified tracked file 时 marker 真 commit
+  - `tests/test_apply.py::test_git_apply_marker_ignores_untracked_only`
+    验证 untracked-only 不会被纳入 audit chain
 
 ## 相关 ADR
 

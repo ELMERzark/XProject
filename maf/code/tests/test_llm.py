@@ -16,9 +16,11 @@ from xxproject_maf.tools.llm import (
     ChatMessage,
     LLMCallResult,
     _balanced_brace_extract,
+    _escape_quote_before,
     _load_key,
     call_llm,
     extract_json_block,
+    parse_json_lenient,
 )
 
 
@@ -275,3 +277,125 @@ def test_extract_json_prefers_fenced_over_balanced():
     import json
     # The fenced block should win — its content is {"b": 2}.
     assert json.loads(raw) == {"b": 2}
+
+
+# --- parse_json_lenient ---
+
+
+def test_parse_json_lenient_strict_path_well_formed():
+    """Well-formed JSON parses on the strict path (no leniency needed)."""
+    payload = '{"a": 1, "b": "hello", "c": [1, 2]}'
+    out = parse_json_lenient(payload)
+    assert out == {"a": 1, "b": "hello", "c": [1, 2]}
+
+
+def test_parse_json_lenient_recovers_unescaped_include_quote():
+    """The smoke 2 case: a C++ ``#include "Foo.h"`` written into a JSON
+    ``content`` field without escaping the inner double quotes."""
+    broken = (
+        '{"summary":"add Foo","files":[{'
+        '"path":"Gem/Source/Foo.cpp",'
+        '"content":"#include "Foo.h"\\nint main(){return 0;}"'
+        '}]}'
+    )
+    out = parse_json_lenient(broken)
+    assert out is not None, "leniency should recover this"
+    assert out["files"][0]["content"] == '#include "Foo.h"\nint main(){return 0;}'
+    assert out["summary"] == "add Foo"
+    assert out["files"][0]["path"] == "Gem/Source/Foo.cpp"
+
+
+def test_parse_json_lenient_recovers_multiple_strays():
+    """Multiple stray quotes in one string should all be escaped iteratively."""
+    broken = (
+        '{"content":"line A "x" line B "y" line C "z" end"}'
+    )
+    out = parse_json_lenient(broken)
+    assert out is not None
+    assert out["content"] == 'line A "x" line B "y" line C "z" end'
+
+
+def test_parse_json_lenient_does_not_corrupt_valid_string_ends():
+    """A correctly-terminated string followed by ``,`` / ``}`` must stay
+    untouched — we only escape quotes whose next char is NOT a terminator."""
+    payload = '{"a": "x", "b": "y", "c": ["d", "e"]}'
+    assert parse_json_lenient(payload) == {"a": "x", "b": "y", "c": ["d", "e"]}
+
+
+def test_parse_json_lenient_handles_already_escaped_quotes():
+    """``\\"`` inside a string is correct; leniency should not re-escape it."""
+    payload = '{"content": "He said \\"hi\\""}'
+    out = parse_json_lenient(payload)
+    assert out == {"content": 'He said "hi"'}
+
+
+def test_parse_json_lenient_returns_none_on_unfixable():
+    """Truly broken JSON (e.g. trailing comma, missing ``}``) returns None."""
+    assert parse_json_lenient('{"a": 1,}') is None
+    assert parse_json_lenient('{"a": 1') is None
+    assert parse_json_lenient('not json at all') is None
+
+
+def test_parse_json_lenient_empty_input_returns_none():
+    assert parse_json_lenient("") is None
+    assert parse_json_lenient("   \n  ") is None
+    assert parse_json_lenient(None) is None  # type: ignore[arg-type]
+
+
+def test_parse_json_lenient_recovers_chinese_content_with_strays():
+    """Chinese content + stray quote: leniency should still work."""
+    broken = '{"summary":"添加玩家组件","content":"代码: "code here""}'
+    out = parse_json_lenient(broken)
+    assert out is not None
+    assert out["summary"] == "添加玩家组件"
+    assert out["content"] == '代码: "code here"'
+
+
+def test_parse_json_lenient_max_fixes_bound():
+    """Adversarial input shouldn't loop forever; max_fixes caps the work."""
+    # 50 stray quote pairs — within default 100 fix budget.
+    inner = "".join(f'"q{i}" ' for i in range(50))
+    broken = '{"content":"' + inner + '"}'
+    out = parse_json_lenient(broken)
+    assert out is not None
+    assert "q0" in out["content"]
+    assert "q49" in out["content"]
+
+
+def test_parse_json_lenient_max_fixes_zero_falls_back_to_strict():
+    """max_fixes=0 means strict-only; broken input returns None."""
+    broken = '{"content": "bad "quote" here"}'
+    assert parse_json_lenient(broken, max_fixes=0) is None
+    # Sanity: same input with default budget recovers.
+    assert parse_json_lenient(broken) is not None
+
+
+# --- _escape_quote_before ---
+
+
+def test_escape_quote_before_skips_legit_string_end():
+    """Walking back, a quote followed by ``,`` or ``}`` is left alone."""
+    text = '{"a": "ok",   "b": "broken' + chr(34) + 'extra"}'
+    # Pretend error_pos is at the end of the broken value.
+    fixed = _escape_quote_before(text, len(text) - 1)
+    assert fixed is not None
+    # The injected quote between "broken" and "extra" should be escaped,
+    # but the quotes around "ok" / "a" / "b" should be untouched.
+    assert '"a": "ok"' in fixed
+    assert '"b":' in fixed
+
+
+def test_escape_quote_before_returns_none_when_no_quote_found():
+    """If there's nothing to escape, return None so the lenient loop stops."""
+    assert _escape_quote_before("abc{def", 5) is None
+
+
+def test_escape_quote_before_does_not_double_escape_existing_backslash_quote():
+    """Mixed input: a stray + an already-escaped pair. The lenient parser
+    must escape only the stray, not the legitimate ``\\"`` pair."""
+    # Stray quote inside a string, alongside an already-escaped "hi".
+    broken = r'{"content": "say \"hi\" then "raw" tail"}'
+    out = parse_json_lenient(broken)
+    assert out is not None
+    # Inner content should preserve both the escaped pair and the stray-now-escaped pair.
+    assert out["content"] == 'say "hi" then "raw" tail'

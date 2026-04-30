@@ -188,6 +188,35 @@ def test_non_json_response_becomes_refusal():
     assert "valid JSON" in spec.refusal_reason
 
 
+def test_unescaped_quotes_in_cpp_content_recovered_via_leniency():
+    """The smoke 2 case: LLM emits a .cpp body containing ``#include "Foo.h"``
+    without escaping the inner quotes. Strict json.loads fails; the lenient
+    pass should recover, and the SpecialistResult should hold the correct
+    file content with double quotes intact."""
+    raw_response = (
+        '```json\n'
+        '{\n'
+        '  "summary": "Implement Foo with include",\n'
+        '  "ok": true,\n'
+        '  "files": [\n'
+        '    {\n'
+        '      "path": "Gem/Source/X/Foo.cpp",\n'
+        '      "content": "#include "Foo.h"\\nint main(){return 0;}"\n'
+        '    }\n'
+        '  ]\n'
+        '}\n'
+        '```'
+    )
+    spec = LLMSpecialist(llm_client=_client(content=raw_response)).produce_spec(_ctx())
+    assert spec.ok is True, spec.refusal_reason
+    assert spec.summary == "Implement Foo with include"
+    assert spec.file_count == 1
+    path, content = spec.files[0]
+    assert path == "Gem/Source/X/Foo.cpp"
+    assert '#include "Foo.h"' in content
+    assert "int main()" in content
+
+
 def test_top_level_array_becomes_refusal():
     spec = LLMSpecialist(llm_client=_client(content="[1, 2, 3]")).produce_spec(_ctx())
     assert spec.ok is False

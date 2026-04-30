@@ -70,6 +70,15 @@ def test_fake_apply_commit_marker_is_tracked():
     assert "verify-result" in (out.commit_message or "")
 
 
+def test_fake_apply_commit_marker_clean_flag_skips_commit():
+    """marker_clean=True simulates GitApplyLayer's clean-tree skip path."""
+    fake = FakeApplyLayer(marker_clean=True)
+    out = fake.commit_marker("build OK", task_id="T1", attempt=1, kind="verify-result")
+    assert out.ok
+    assert out.commit_sha is None
+    assert out.commit_message is None
+
+
 def test_fake_apply_records_history():
     fake = FakeApplyLayer()
     fake.apply(SpecialistResult(files=(("a", "x"),), summary="s"), task_id="T1", attempt=1, max_attempts=5)
@@ -133,17 +142,56 @@ def test_git_apply_refusal_does_not_touch_repo(git_repo: Path):
     assert head_before == head_after
 
 
-def test_git_apply_marker_uses_allow_empty(git_repo: Path):
+def test_git_apply_marker_skips_when_tree_clean(git_repo: Path):
+    """Clean working tree -> no commit (no 'file list is empty' commits).
+    The marker call still returns ok=True so the controller proceeds, but
+    commit_sha is None to signal nothing was recorded."""
     layer = GitApplyLayer(project_root=git_repo)
     head_before = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
     ).stdout.strip()
     out = layer.commit_marker("verify pass", task_id="T_m", attempt=1, kind="verify-result")
     assert out.ok, out.error
+    assert out.commit_sha is None
+    assert out.commit_message is None
+    head_after = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert head_before == head_after, "marker on clean tree must NOT advance HEAD"
+
+
+def test_git_apply_marker_commits_when_real_changes_present(git_repo: Path):
+    """Modified tracked file -> marker commits it; HEAD advances."""
+    (git_repo / "README.md").write_text("changed seed\n", encoding="utf-8")
+    layer = GitApplyLayer(project_root=git_repo)
+    head_before = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    out = layer.commit_marker("verify pass with edits", task_id="T_m", attempt=1, kind="verify-result")
+    assert out.ok, out.error
+    assert out.commit_sha is not None
+    assert "[maf-task: T_m attempt 1 verify-result]" in (out.commit_message or "")
     head_after = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
     ).stdout.strip()
     assert head_before != head_after
+
+
+def test_git_apply_marker_ignores_untracked_only(git_repo: Path):
+    """Only untracked files in the tree → still skip; we don't pull random
+    scratch files into the audit chain."""
+    (git_repo / "scratch.tmp").write_text("nope", encoding="utf-8")
+    layer = GitApplyLayer(project_root=git_repo)
+    head_before = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    out = layer.commit_marker("verify pass (only untracked)", task_id="T_u", attempt=1, kind="verify-result")
+    assert out.ok
+    assert out.commit_sha is None
+    head_after = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert head_before == head_after
 
 
 def test_git_apply_no_files_returns_ok_without_commit(git_repo: Path):

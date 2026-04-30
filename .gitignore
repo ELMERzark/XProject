@@ -4,3 +4,11 @@
 [Uu]ser_test*/
 _savebackup/
 CMakeUserPresets.json
+
+# Python build artifacts (MAF workflow)
+__pycache__/
+*.pyc
+*.pyo
+
+# MAF secret — DeepSeek API key, never commit
+/maf/KEY.txt

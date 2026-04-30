@@ -25,6 +25,18 @@ from ..tools.git import (
     git_commit,
     git_status,
 )
+
+
+# Substrings git emits when ``commit`` becomes a no-op. We only need this in
+# ``commit_marker`` to swallow rare race-conditions where ``git_status``
+# returned dirty but the subsequent ``git_commit`` saw nothing to record
+# (e.g. a parallel reset). For the normal path we pre-check with git_status
+# and skip the commit altogether.
+_GIT_NOOP_SUBSTRINGS: tuple[str, ...] = (
+    "nothing to commit",
+    "nothing added to commit",
+    "no changes added to commit",
+)
 from .specialist import SpecialistResult
 
 
@@ -206,20 +218,19 @@ class GitApplyLayer(ApplyLayer):
         max_attempts: Optional[int] = None,
         kind: str = "verify-result",
     ) -> ApplyResult:
-        # Use a real path that always exists (Gem/) so git has something to add;
-        # ``--allow-empty`` then makes the actual commit even if Gem/ wasn't dirty.
-        sentinel_paths = ["Gem"] if (self.project_root / "Gem").exists() else ["."]
+        """Commit working-tree changes as a verify-result / failed-summary marker.
+
+        Earlier revisions used ``--allow-empty`` so every verify round produced
+        a marker commit even when nothing in git-tracked space changed. That
+        produced "file list is empty" commits which are noise in ``git log``.
+        The audit trail still lives in ``maf/memory/`` (verify_runs) and
+        ``maf/reports/`` so dropping the empty commit doesn't lose information.
+
+        Current policy: only commit when ``git_status`` shows real changes.
+        No changes → silent no-op (``ok=True``, ``commit_sha=None``).
+        """
         try:
-            commit = git_commit(
-                summary,
-                paths=sentinel_paths,
-                cwd=self.project_root,
-                task_id=task_id,
-                attempt=attempt,
-                max_attempts=max_attempts,
-                kind=kind,
-                allow_empty=True,
-            )
+            status = git_status(cwd=self.project_root)
         except GitForbiddenSubcommandError as exc:
             return ApplyResult(
                 ok=False, files_written=(),
@@ -228,7 +239,47 @@ class GitApplyLayer(ApplyLayer):
         except GitCommandError as exc:
             return ApplyResult(
                 ok=False, files_written=(),
+                commit_sha=None, commit_message=None,
+                error=f"git_status failed: {exc}",
+            )
+
+        # Untracked files don't count — we never want a marker commit to
+        # accidentally pull random scratch / log output into the audit chain.
+        # Renames are still considered changes worth recording.
+        committable = list(set(status.staged) | set(status.modified) | set(status.deleted) | set(status.renamed))
+        if not committable:
+            return ApplyResult(
+                ok=True, files_written=(),
+                commit_sha=None, commit_message=None, error=None,
+            )
+
+        try:
+            commit = git_commit(
+                summary,
+                paths=committable,
+                cwd=self.project_root,
+                task_id=task_id,
+                attempt=attempt,
+                max_attempts=max_attempts,
+                kind=kind,
+            )
+        except GitForbiddenSubcommandError as exc:
+            return ApplyResult(
+                ok=False, files_written=(),
                 commit_sha=None, commit_message=None, error=str(exc),
+            )
+        except GitCommandError as exc:
+            msg = str(exc)
+            # Race: status said dirty but commit saw nothing (e.g. another
+            # actor reset between calls). Treat as benign no-op.
+            if any(s in msg for s in _GIT_NOOP_SUBSTRINGS):
+                return ApplyResult(
+                    ok=True, files_written=(),
+                    commit_sha=None, commit_message=None, error=None,
+                )
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None, error=msg,
             )
         return ApplyResult(
             ok=True,
@@ -255,9 +306,14 @@ class FakeApplyLayer(ApplyLayer):
         *,
         project_root: Optional[PathLike] = None,
         track_disk_writes: bool = False,
+        marker_clean: bool = False,
     ) -> None:
         self.project_root = Path(project_root) if project_root else _paths.PROJECT_ROOT
         self.track_disk_writes = track_disk_writes
+        # Mirrors GitApplyLayer's "no commit when working tree is clean" policy.
+        # Default False keeps marker commits visible in tests that don't care
+        # about clean-tree skip semantics; flip to True to verify the skip path.
+        self.marker_clean = marker_clean
         self.applied: list[ApplyResult] = []
         self._commit_counter = 0
 
@@ -319,6 +375,15 @@ class FakeApplyLayer(ApplyLayer):
         max_attempts: Optional[int] = None,
         kind: str = "verify-result",
     ) -> ApplyResult:
+        if self.marker_clean:
+            # Simulate the "no real changes; skip commit" path GitApplyLayer
+            # takes when verifiers wrote nothing into git-tracked space.
+            r = ApplyResult(
+                ok=True, files_written=(),
+                commit_sha=None, commit_message=None, error=None,
+            )
+            self.applied.append(r)
+            return r
         sha = self._next_sha()
         prefix = f"[maf-task: {task_id} {kind}]"
         if attempt is not None:

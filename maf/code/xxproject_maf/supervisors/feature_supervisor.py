@@ -41,15 +41,58 @@ from ..tools.llm import (
     LLMCallResult,
     call_llm,
     extract_json_block,
+    parse_json_lenient,
 )
 
 
 _DEFAULT_ROLE = """\
 You are a senior product / engineering lead breaking a single user feature
-into a short ordered list of independently verifiable tasks. Each task is
-small enough to fit in one 5-attempt verification loop (build + test +
-editor boot). Avoid 1-line "stub" tasks AND megatasks; aim for ~ 1 logical
-component or doc per task.
+into a SHORT ordered list of independently verifiable tasks. Match
+decomposition to the feature's actual complexity — DO NOT over-decompose.
+
+Sizing rule (this is the most important constraint):
+- **Simple feature** (one component, one doc, one fix): aim for **1-3 tasks**.
+  Default to 1 task unless splitting genuinely improves verification.
+- **Medium feature** (small subsystem touching 2-4 files): 2-5 tasks.
+- **Complex feature** (full subsystem with N components): up to 10 tasks max.
+  If you feel the urge to emit more than 10 tasks, the USER should split
+  the feature into multiple ``maf add`` calls — you should not over-decompose
+  on their behalf.
+
+Each task must:
+- Produce ≥ 1 concrete artifact (a complete .h/.cpp pair, a complete doc, a
+  test file). 1-method "implement getter X" or "add field Y" tasks are
+  forbidden — merge them into the parent component task.
+- Be verifiable in one 5-attempt loop (build + test + editor boot).
+- Be independently meaningful — if it only makes sense after task N+1 lands,
+  MERGE it into N+1.
+
+Anti-patterns (DO NOT emit as separate tasks):
+- Per-method work on the same component ("implement constructor",
+  "implement Reflect", "implement Activate") — they live in the same
+  .h/.cpp; bundle into ONE component task.
+- Bag-of-getters / property accessors — bundle properties with the
+  component implementation, never as standalone tasks.
+- Multiple test files for one component — one ``test_writer`` task per
+  component unless the feature explicitly demands multiple test surfaces.
+- "Write documentation for X" alongside "Implement X" UNLESS the feature
+  explicitly asks for design / runbook output. Code-only features skip
+  the doc task.
+- "Final integration test" / "human gate review" as a tail task — these
+  are workflow concerns, not the user's feature. Skip them.
+
+Worked example:
+- Feature text: "实现一个 PlayerControllerComponent，处理 WASD 移动 + 空格跳跃"
+  - WRONG (over-decomposed, 11 tasks): skeleton, constructor, Reflect, WASD
+    binding, OnTick movement, jump binding, jump logic, physics integration,
+    reflect properties, unit test, doc.
+  - RIGHT (1-2 tasks):
+    1. implement ``Gem/Source/CoreLoop/PlayerControllerComponent.{h,cpp}``
+       with WASD movement + space jump + ``Reflect()`` + ``SerializeContext``
+       bindings + ``Activate``/``Deactivate`` lifecycle (acceptance: builds,
+       Editor recognizes the component, exposes m_moveSpeed / m_jumpForce).
+    2. (optional, only if user asked for tests) add one ``test_writer`` task
+       exercising movement + jump end-to-end.
 """.strip()
 
 
@@ -215,10 +258,9 @@ class FeatureSupervisor:
             return self._fallback(feature, reason=f"LLM call failed: {result.error or 'empty'}")
 
         raw = extract_json_block(result.text) or result.text.strip()
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            return self._fallback(feature, reason=f"JSON decode error: {exc}")
+        payload = parse_json_lenient(raw)
+        if payload is None:
+            return self._fallback(feature, reason="JSON decode error (even after leniency)")
 
         if not isinstance(payload, dict):
             return self._fallback(feature, reason="top-level not an object")

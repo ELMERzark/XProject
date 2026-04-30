@@ -39,6 +39,7 @@ from ..tools.llm import (
     LLMCallResult,
     call_llm,
     extract_json_block,
+    parse_json_lenient,
 )
 from .specialist import AttemptContext, Specialist, SpecialistResult
 
@@ -170,15 +171,19 @@ class LLMSpecialist(Specialist):
             )
 
         raw = extract_json_block(result.text) or result.text.strip()
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError as exc:
+        # Strict ``json.loads`` first; on failure, ``parse_json_lenient``
+        # will iteratively escape stray double quotes inside string values
+        # (the most common LLM output bug — C++ ``#include "Foo.h"`` written
+        # without escaping the inner quotes). Returns None when even the
+        # tolerant pass can't recover the structure.
+        payload = parse_json_lenient(raw)
+        if payload is None:
             return (
                 SpecialistResult(
                     ok=False,
-                    refusal_reason="LLM output was not valid JSON",
+                    refusal_reason="LLM output was not valid JSON (even after leniency)",
                 ),
-                f"json decode error: {exc}",
+                "lenient json parse failed",
             )
 
         if not isinstance(payload, dict):

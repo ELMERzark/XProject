@@ -21,6 +21,7 @@ Error policy:
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -218,6 +219,101 @@ def call_llm(
 
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", re.DOTALL)
+
+
+# JSON value terminators (chars that legitimately follow a string-end ``"``).
+# Used by the lenient parser to distinguish a real string-end from a stray
+# unescaped quote that crept into a string body.
+_JSON_TERMINATORS = ",}]:"
+
+
+def parse_json_lenient(text: str, *, max_fixes: int = 100) -> Any:
+    """Parse JSON, falling back to a tolerant pass for common LLM mistakes.
+
+    The tolerant pass currently fixes ONE class of bug, but it's the one we
+    see most often in real LLM output: stray double quotes inside string
+    values that the model forgot to escape. Typical example — a C++ source
+    snippet emitted as the value of a JSON ``content`` field::
+
+        "content": "#include "Foo.h"\\n..."  ← LLM bug
+        "content": "#include \\"Foo.h\\"\\n..."  ← what JSON requires
+
+    Strategy: try strict ``json.loads`` first (zero overhead when the LLM
+    behaves). On failure, repeatedly use ``JSONDecodeError.pos`` as a hint
+    to find the offending quote and escape it, then retry. Bounded by
+    ``max_fixes`` to prevent runaway loops on truly broken input.
+
+    Returns the parsed value, or ``None`` when:
+      - input is empty / whitespace
+      - the leniency heuristic can't make further progress
+      - the fix loop hit ``max_fixes`` without converging
+
+    The bound of 100 is generous — a typical LLM mistake produces 2-6 stray
+    quotes per file (one pair around each ``#include "Foo.h"``); 100 covers
+    even pathological cases without giving an adversarial input infinite work.
+    """
+    if not text or not text.strip():
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    # Loop semantics: ``max_fixes`` is the number of edits we're willing to
+    # make. We always try to parse once after the last fix, so the inner
+    # body executes up to ``max_fixes + 1`` times. This way ``max_fixes=N``
+    # is consistent with "N stray quotes can be auto-escaped".
+    fixed = text
+    fixes_done = 0
+    while True:
+        try:
+            return json.loads(fixed)
+        except json.JSONDecodeError as exc:
+            if fixes_done >= max_fixes:
+                return None
+            new_fixed = _escape_quote_before(fixed, exc.pos)
+            if new_fixed is None or new_fixed == fixed:
+                return None
+            fixed = new_fixed
+            fixes_done += 1
+
+
+def _escape_quote_before(text: str, error_pos: int) -> Optional[str]:
+    """Backward scan from ``error_pos`` for the most-recent unescaped ``"``
+    that ISN'T followed by a JSON value terminator; return ``text`` with a
+    backslash prepended to that quote.
+
+    The "isn't followed by terminator" check is what prevents the heuristic
+    from corrupting legitimate string-ends. A real string-end ``"`` is
+    always followed (skipping whitespace) by ``,``, ``}``, ``]``, or ``:``;
+    a stray ``"`` inside a string is followed by something else (a letter,
+    digit, slash, etc.), and that's our trigger to escape.
+
+    Returns ``None`` when no fixable quote is found — caller should give up.
+    """
+    # Don't scan past end of text; clamp to len-1.
+    for i in range(min(error_pos, len(text)) - 1, -1, -1):
+        if text[i] != '"':
+            continue
+        # An odd run of preceding backslashes means this quote is already
+        # escaped (e.g. ``\"``). Don't double-escape.
+        bs = 0
+        j = i - 1
+        while j >= 0 and text[j] == '\\':
+            bs += 1
+            j -= 1
+        if bs % 2 == 1:
+            continue
+        # Peek the first non-whitespace char after this quote.
+        k = i + 1
+        while k < len(text) and text[k] in " \t\r\n":
+            k += 1
+        next_ch = text[k] if k < len(text) else ""
+        if next_ch in _JSON_TERMINATORS:
+            # Legit string-end position; keep walking back.
+            continue
+        # Stray quote inside a string. Escape it.
+        return text[:i] + "\\" + text[i:]
+    return None
 
 
 def extract_json_block(text: str) -> Optional[str]:

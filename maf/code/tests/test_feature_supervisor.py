@@ -330,3 +330,53 @@ def test_audit_doc_records_fallback():
     text = md_files[0].read_text(encoding="utf-8-sig")
     assert "used_fallback: `True`" in text
     assert "JSON decode error" in text
+
+
+# --- default-role prompt anti-overdecomposition guidance ---
+
+
+def test_default_role_carries_sizing_rule():
+    """The default role must explicitly enumerate sizing buckets — this is
+    the lesson from smoke 2 where the supervisor expanded one simple feature
+    into 11 tasks."""
+    from xxproject_maf.supervisors.feature_supervisor import _DEFAULT_ROLE
+    # Sizing buckets explicitly named.
+    assert "Simple feature" in _DEFAULT_ROLE
+    assert "Medium feature" in _DEFAULT_ROLE
+    assert "Complex feature" in _DEFAULT_ROLE
+    # Concrete number anchors for the simple case.
+    assert "1-3 tasks" in _DEFAULT_ROLE
+
+
+def test_default_role_lists_anti_patterns():
+    """Anti-patterns must be enumerated so the LLM knows what NOT to emit."""
+    from xxproject_maf.supervisors.feature_supervisor import _DEFAULT_ROLE
+    # The four named anti-patterns.
+    role_lower = _DEFAULT_ROLE.lower()
+    assert "per-method work" in role_lower
+    assert "bag-of-getters" in role_lower
+    assert "multiple test files" in role_lower
+    # The anti-pattern section uses bold MERGE / DO NOT to emphasize.
+    assert "MERGE" in _DEFAULT_ROLE
+    assert "DO NOT" in _DEFAULT_ROLE
+
+
+def test_default_role_includes_worked_example():
+    """A concrete WRONG vs RIGHT example anchors the abstract rules.
+    Specifically we use the smoke 2 feature to drive it home."""
+    from xxproject_maf.supervisors.feature_supervisor import _DEFAULT_ROLE
+    assert "PlayerControllerComponent" in _DEFAULT_ROLE
+    assert "WRONG" in _DEFAULT_ROLE
+    assert "RIGHT" in _DEFAULT_ROLE
+    # Numerical anchor: 11 tasks is the exact smoke 2 over-decomposition.
+    assert "11 tasks" in _DEFAULT_ROLE
+
+
+def test_default_role_caps_complexity_at_10_with_split_advice():
+    """At the upper bound, the role tells the supervisor to push the
+    complexity back to the user instead of decomposing further."""
+    from xxproject_maf.supervisors.feature_supervisor import _DEFAULT_ROLE
+    assert "10 tasks max" in _DEFAULT_ROLE
+    assert "user" in _DEFAULT_ROLE.lower()
+    # Hints at user-driven splitting.
+    assert "maf add" in _DEFAULT_ROLE

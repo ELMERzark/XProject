@@ -43,6 +43,7 @@ from ..tools.llm import (
     LLMCallResult,
     call_llm,
     extract_json_block,
+    parse_json_lenient,
 )
 from .base import VerifyContext, VerifyOutcome, Verifier, trim_errors
 
@@ -268,9 +269,8 @@ class DesignConsistencyVerifier(Verifier):
         if raw is None:
             # Last-ditch: try parsing the whole reply.
             raw = llm_text.strip()
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
+        payload = parse_json_lenient(raw)
+        if payload is None:
             return None
         if not isinstance(payload, dict):
             return None
