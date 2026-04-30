@@ -8,6 +8,8 @@ set(FILES
     Include/XXProject/XXProjectTypeIds.h
     Source/AI/AIPerceptionComponent.cpp
     Source/AI/AIPerceptionComponent.h
+    Source/AI/EnemyController.cpp
+    Source/AI/EnemyController.h
     Source/Combat/CombatComponent.cpp
     Source/Combat/CombatComponent.h
     Source/Combat/HitFXComponent.cpp
