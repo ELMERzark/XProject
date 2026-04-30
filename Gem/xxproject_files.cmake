@@ -1,6 +1,8 @@
 
 set(FILES
+    Include/XXProject/AIPerceptionBus.h
     Include/XXProject/CombatBus.h
+    Include/XXProject/EnemyBus.h
     Include/XXProject/StaminaBus.h
     Include/XXProject/XXProjectBus.h
     Include/XXProject/XXProjectTypeIds.h
