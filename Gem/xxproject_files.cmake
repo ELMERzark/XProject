@@ -1,5 +1,6 @@
 
 set(FILES
+    Include/XXProject/CombatBus.h
     Include/XXProject/StaminaBus.h
     Include/XXProject/XXProjectBus.h
     Include/XXProject/XXProjectTypeIds.h
