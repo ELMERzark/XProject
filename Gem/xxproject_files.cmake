@@ -12,6 +12,8 @@ set(FILES
     Source/Combat/LocomotionComponent.h
     Source/Stats/StaminaComponent.cpp
     Source/Stats/StaminaComponent.h
+    Source/Telemetry/CombatLogComponent.cpp
+    Source/Telemetry/CombatLogComponent.h
     Source/XXProjectSystemComponent.cpp
     Source/XXProjectSystemComponent.h
 )
