@@ -45,6 +45,14 @@ class AttemptContext:
     # uses this to dispatch to a per-role specialist instance. Default empty
     # string makes pre-γ.4 callers / tests construct the dataclass unchanged.
     specialist_role: str = ""
+    # Snapshot of the current public API surface (Gem/Include/XXProject/*.h
+    # contents) at the moment this attempt starts. Populated by TaskController
+    # via ``tools.context_collector.collect_public_api_context``; LLM
+    # specialists splice it into the user prompt so a task that calls into
+    # another task's freshly-written EBus can see the actual signatures
+    # instead of guessing. Empty string when no public API exists yet, or
+    # when a non-LLM specialist (no LLM call) doesn't need it.
+    public_api_snapshot: str = ""
 
 
 # --- outputs ---

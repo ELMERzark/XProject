@@ -132,6 +132,13 @@ class LLMSpecialist(Specialist):
             sections.append(f"Parent feature ({ctx.feature_id}):\n{ctx.feature_text}")
         sections.append(f"Attempt {ctx.attempt} of {ctx.max_attempts}")
 
+        # v6: cross-task context. If earlier tasks in this (or any prior)
+        # feature already committed public EBus headers, the snapshot lets
+        # this task see those signatures verbatim instead of guessing.
+        # ``collect_public_api_context`` returns "" when nothing's there yet.
+        if ctx.public_api_snapshot:
+            sections.append("\n" + ctx.public_api_snapshot.rstrip())
+
         if ctx.prior_errors:
             sections.append(
                 "\nThe previous attempt FAILED. Errors to fix in this round:\n"
@@ -150,6 +157,8 @@ class LLMSpecialist(Specialist):
             "\nProduce the JSON block now. Remember:\n"
             "  - complete file bodies (no '...' / '<rest unchanged>')\n"
             "  - paths relative to project root, forward slashes\n"
+            "  - call into existing public API headers (above) by their"
+            " *exact* names + signatures — do not invent methods\n"
             "  - reply with the JSON block ONLY"
         )
         return "\n".join(sections)

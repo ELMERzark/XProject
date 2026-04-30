@@ -32,6 +32,7 @@ from ..memory import (
     TaskState,
 )
 from ..tools import state as state_tool
+from ..tools.context_collector import collect_public_api_context
 from ..verifiers import (
     Verifier,
     VerifyContext,
@@ -252,6 +253,10 @@ class TaskController:
             last = prior_attempts[-1]
             prior_errors = self._collect_prior_errors(last)
             prior_outcomes = last.verify_outcomes
+        # Capture the *current* public API surface so this specialist sees
+        # what previous tasks already committed (e.g. an EBus header from
+        # an earlier task in the same feature). v6 fix for cross-task drift.
+        public_api_snapshot = collect_public_api_context(_paths.PROJECT_ROOT)
         return AttemptContext(
             task_id=task.id,
             task_title=task.title,
@@ -263,6 +268,7 @@ class TaskController:
             feature_id=task.feature_id,
             feature_text=self._lookup_feature_text(task.feature_id),
             specialist_role=task.specialist_role or "",
+            public_api_snapshot=public_api_snapshot,
         )
 
     def _collect_prior_errors(self, outcome: AttemptOutcome) -> tuple[str, ...]:

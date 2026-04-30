@@ -87,6 +87,7 @@ def _ctx(
     prior_outcomes: tuple[VerifyOutcome, ...] = (),
     description: str = "",
     feature_text: str = "",
+    public_api_snapshot: str = "",
 ) -> AttemptContext:
     return AttemptContext(
         task_id=task_id,
@@ -98,6 +99,7 @@ def _ctx(
         prior_outcomes=prior_outcomes,
         feature_id="F1",
         feature_text=feature_text,
+        public_api_snapshot=public_api_snapshot,
     )
 
 
@@ -281,6 +283,36 @@ def test_user_prompt_includes_task_and_feature():
     assert "implement WASD movement" in user_msg["content"]
     assert "做一个 cube 主角" in user_msg["content"]
     assert "Attempt 1 of 5" in user_msg["content"]
+
+
+def test_user_prompt_includes_public_api_snapshot_when_provided():
+    """v6 cross-task context: if TaskController hands us a non-empty snapshot,
+    its body must reach the user prompt verbatim so the LLM sees real signatures."""
+    snapshot = (
+        "### Existing public API headers\n"
+        "Call into them by exact name and signature.\n"
+        "\n"
+        "--- Gem/Include/XXProject/StaminaBus.h ---\n"
+        "virtual bool SpendStamina(float amount) = 0;\n"
+    )
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(llm_client=client).produce_spec(_ctx(public_api_snapshot=snapshot))
+    user_msg = next(m for m in client._capture["messages"] if m["role"] == "user")
+    assert "SpendStamina" in user_msg["content"]
+    assert "StaminaBus.h" in user_msg["content"]
+    # The "call into them by exact name" instruction in the closer must be present
+    # so the LLM is reminded to respect the snapshot, not invent.
+    assert "exact" in user_msg["content"].lower()
+
+
+def test_user_prompt_omits_snapshot_section_when_empty():
+    """Empty snapshot (fresh project, no public API yet) → don't add the section."""
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(llm_client=client).produce_spec(_ctx(public_api_snapshot=""))
+    user_msg = next(m for m in client._capture["messages"] if m["role"] == "user")
+    assert "Existing public API headers" not in user_msg["content"]
 
 
 def test_user_prompt_includes_prior_errors():
