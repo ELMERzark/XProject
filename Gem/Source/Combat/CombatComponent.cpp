@@ -120,7 +120,7 @@ namespace XXProject
         return false;
     }
 
-    void CombatComponent::OnTick(float deltaTime, AZ::ScriptTimePoint time)
+    void CombatComponent::OnTick(float deltaTime, [[maybe_unused]] AZ::ScriptTimePoint time)
     {
         // Update attack cooldown
         if (!m_canAttack)
@@ -236,7 +236,7 @@ namespace XXProject
     bool CombatComponent::ConsumeStamina(float amount)
     {
         bool success = false;
-        StaminaRequestBus::EventResult(success, GetEntityId(), &StaminaRequestBus::Events::ConsumeStamina, amount);
+        StaminaRequestBus::EventResult(success, GetEntityId(), &StaminaRequestBus::Events::SpendStamina, amount);
         return success;
     }
 } // namespace XXProject

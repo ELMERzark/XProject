@@ -2,96 +2,74 @@
 
 #include <AzCore/EBus/EBus.h>
 #include <AzCore/Component/EntityId.h>
-#include <AzCore/Math/Vector3.h>
 
 namespace XXProject
 {
-    //! CombatRequestBus: Interface for combat actions (attack, block, etc.)
+    //! Per-entity combat request interface. Handlers are bound to an
+    //! EntityId; callers issue ``CombatRequestBus::Event(target, &fn, ...)``.
     class CombatRequests
+        : public AZ::EBusTraits
     {
     public:
+        // O3DE EBus convention: traits live on the *interface* (this class),
+        // not on the derived bus alias — AZ::EBus<CombatRequests> reads them
+        // from CombatRequests:: at template instantiation.
+        static const AZ::EBusAddressPolicy AddressPolicy = AZ::EBusAddressPolicy::ById;
+        using BusIdType = AZ::EntityId;
+
         AZ_RTTI(CombatRequests, "{E1A2B3C4-D5E6-7890-ABCD-EF1234567890}");
 
-        //! Perform an attack from the specified entity in the given direction.
-        //! @param attackerId The entity performing the attack.
-        //! @param direction  The direction of the attack (normalized).
-        //! @param attackType Identifier for the type of attack (0 = light, 1 = heavy, etc.).
-        virtual void Attack(AZ::EntityId attackerId, const AZ::Vector3& direction, int attackType) = 0;
+        virtual ~CombatRequests() = default;
 
-        //! Begin blocking.
-        //! @param blockerId The entity that starts blocking.
-        virtual void StartBlock(AZ::EntityId blockerId) = 0;
+        //! Trigger an attack on the bound entity (uses configured stamina cost).
+        virtual void PerformAttack() = 0;
 
-        //! Stop blocking.
-        //! @param blockerId The entity that stops blocking.
-        virtual void StopBlock(AZ::EntityId blockerId) = 0;
+        //! Flip block state on the bound entity.
+        virtual void ToggleBlock() = 0;
 
-        //! Apply damage to a target entity.
-        //! @param targetId   The entity receiving damage.
-        //! @param damageAmount The amount of damage to apply.
-        //! @param damageType  Identifier for damage type (0 = physical, 1 = magical, etc.).
-        virtual void ApplyDamage(AZ::EntityId targetId, float damageAmount, int damageType) = 0;
+        //! Apply incoming damage to the bound entity (block reduction handled internally).
+        virtual void TakeHit(float damage) = 0;
 
-        //! Check if an entity is currently blocking.
-        //! @param entityId The entity to check.
-        //! @return True if the entity is blocking.
-        virtual bool IsBlocking(AZ::EntityId entityId) const = 0;
+        //! Whether the bound entity is currently blocking.
+        virtual bool IsBlocking() const = 0;
 
-    protected:
-        ~CombatRequests() = default;
+        //! Current health of the bound entity.
+        virtual float GetCurrentHealth() const = 0;
+
+        //! Max health of the bound entity.
+        virtual float GetMaxHealth() const = 0;
     };
 
-    //! CombatRequestBus: EBus for combat requests.
-    class CombatRequestBus
-        : public AZ::EBus<CombatRequests>
+    using CombatRequestBus = AZ::EBus<CombatRequests>;
+
+    //! Per-entity combat notification interface. Listeners bind to a target
+    //! EntityId and receive events as that entity's combat state changes.
+    class CombatNotifications
+        : public AZ::EBusTraits
     {
     public:
         static const AZ::EBusAddressPolicy AddressPolicy = AZ::EBusAddressPolicy::ById;
         using BusIdType = AZ::EntityId;
-    };
 
-    //! CombatNotificationBus: Interface for combat events (hit, damage taken, etc.)
-    class CombatNotifications
-    {
-    public:
         AZ_RTTI(CombatNotifications, "{F2B3C4D5-E6F7-8901-ABCD-EF1234567891}");
 
-        //! Notify that an attack was performed.
-        //! @param attackerId The entity that attacked.
-        //! @param targetId   The entity that was attacked (may be invalid if no target).
-        //! @param attackType The type of attack.
-        virtual void OnAttackPerformed(AZ::EntityId attackerId, AZ::EntityId targetId, int attackType) = 0;
+        virtual ~CombatNotifications() = default;
 
-        //! Notify that a block started.
-        //! @param blockerId The entity that started blocking.
-        virtual void OnBlockStarted(AZ::EntityId blockerId) = 0;
+        //! Fired when the entity successfully starts an attack.
+        virtual void OnAttackPerformed(float damage) = 0;
 
-        //! Notify that a block ended.
-        //! @param blockerId The entity that stopped blocking.
-        virtual void OnBlockEnded(AZ::EntityId blockerId) = 0;
+        //! Fired when the entity raises its guard.
+        virtual void OnBlockStarted() = 0;
 
-        //! Notify that an entity was hit (received damage).
-        //! @param targetId     The entity that was hit.
-        //! @param damageAmount The amount of damage taken.
-        //! @param damageType   The type of damage.
-        //! @param attackerId   The entity that caused the damage.
-        virtual void OnHit(AZ::EntityId targetId, float damageAmount, int damageType, AZ::EntityId attackerId) = 0;
+        //! Fired when the entity drops its guard (manually or by stamina-out).
+        virtual void OnBlockEnded() = 0;
 
-        //! Notify that an entity blocked an attack.
-        //! @param blockerId The entity that blocked.
-        //! @param attackerId The entity whose attack was blocked.
-        virtual void OnBlockedAttack(AZ::EntityId blockerId, AZ::EntityId attackerId) = 0;
+        //! Fired when the entity takes damage (post block reduction).
+        virtual void OnHitReceived(float damage) = 0;
 
-    protected:
-        ~CombatNotifications() = default;
+        //! Fired once when the entity's health crosses zero.
+        virtual void OnDeath() = 0;
     };
 
-    //! CombatNotificationBus: EBus for combat notifications.
-    class CombatNotificationBus
-        : public AZ::EBus<CombatNotifications>
-    {
-    public:
-        static const AZ::EBusAddressPolicy AddressPolicy = AZ::EBusAddressPolicy::ById;
-        using BusIdType = AZ::EntityId;
-    };
+    using CombatNotificationBus = AZ::EBus<CombatNotifications>;
 } // namespace XXProject

@@ -14,7 +14,7 @@ namespace XXProject
         , public AzFramework::InputChannelEventListener
     {
     public:
-        AZ_COMPONENT(LocomotionComponent, "{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}");
+        AZ_COMPONENT(LocomotionComponent, "{A1B2C3D6-E5F6-4789-9012-3456789AB002}");
 
         LocomotionComponent();
         ~LocomotionComponent() override = default;

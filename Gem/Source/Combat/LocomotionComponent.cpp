@@ -3,6 +3,7 @@
 #include <AzCore/Serialization/SerializeContext.h>
 #include <AzCore/Serialization/EditContext.h>
 #include <AzCore/Component/Entity.h>
+#include <AzCore/Component/TransformBus.h>
 #include <AzFramework/Input/Channels/InputChannel.h>
 #include <AzFramework/Input/Devices/Keyboard/InputDeviceKeyboard.h>
 
@@ -155,9 +156,11 @@ namespace XXProject
         float speed = m_isSprinting ? m_sprintSpeed : m_walkSpeed;
         AZ::Vector3 movement = m_moveInput * speed * deltaTime;
 
-        // Apply movement to entity transform (simplified: assume no rotation)
-        AZ::TransformBus::Event(GetEntityId(), &AZ::TransformBus::Events::SetWorldTranslation,
-            AZ::TransformBus::Event(GetEntityId(), &AZ::TransformBus::Events::GetWorldTranslation) + movement);
+        // Apply movement to entity transform (simplified: assume no rotation).
+        // ``Event`` returns void — getting a value requires ``EventResult``.
+        AZ::Vector3 worldPos = AZ::Vector3::CreateZero();
+        AZ::TransformBus::EventResult(worldPos, GetEntityId(), &AZ::TransformBus::Events::GetWorldTranslation);
+        AZ::TransformBus::Event(GetEntityId(), &AZ::TransformBus::Events::SetWorldTranslation, worldPos + movement);
     }
 
     void LocomotionComponent::HandleSprintStamina(float deltaTime)
@@ -166,7 +169,7 @@ namespace XXProject
         {
             m_timeSinceLastSprint = 0.0f;
             float staminaToDrain = m_staminaDrainPerSecond * deltaTime;
-            StaminaBus::Event(GetEntityId(), &StaminaBus::Events::ConsumeStamina, staminaToDrain);
+            StaminaRequestBus::Event(GetEntityId(), &StaminaRequestBus::Events::SpendStamina, staminaToDrain);
             m_wasSprinting = true;
         }
         else

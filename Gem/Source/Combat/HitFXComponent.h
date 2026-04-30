@@ -8,7 +8,7 @@ namespace XXProject
         : public AZ::Component
     {
     public:
-        AZ_COMPONENT(HitFXComponent, "{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}");
+        AZ_COMPONENT(HitFXComponent, "{A1B2C3D5-E5F6-4789-9012-3456789AB001}");
 
         static void Reflect(AZ::ReflectContext* context);
 

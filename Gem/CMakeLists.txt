@@ -51,6 +51,15 @@ ly_add_target(
             AZ::AzCore
 )
 
+# MSVC reads source as the active codepage (936 / GBK on Chinese Windows) and
+# rejects UTF-8 bytes with C4819 (warning-as-error here). The Gem keeps source
+# files UTF-8 *without* BOM (per .gitattributes); /utf-8 tells MSVC to treat
+# source AND execution charset as UTF-8 across the board.
+if(MSVC)
+    target_compile_options(${gem_name}.Private.Object PRIVATE /utf-8)
+    target_compile_options(${gem_name} PRIVATE /utf-8)
+endif()
+
 # Include the gem name into the Client Module source file
 # for use with the AZ_DECLARE_MODULE_CLASS macro
 # This is to allow renaming of the gem to also cause

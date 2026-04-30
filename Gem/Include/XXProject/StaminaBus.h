@@ -5,11 +5,20 @@
 
 namespace XXProject
 {
-    //! Interface for stamina-related operations.
+    //! Per-entity stamina request interface. Handlers bind to their
+    //! owner EntityId; callers issue ``StaminaRequestBus::Event(target, &fn, ...)``.
     class StaminaRequests
+        : public AZ::EBusTraits
     {
     public:
-        AZ_RTTI(StaminaRequests, "{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}");
+        // O3DE EBus convention: traits live on the *interface* (this class),
+        // not on a derived bus alias.
+        static const AZ::EBusAddressPolicy AddressPolicy = AZ::EBusAddressPolicy::ById;
+        using BusIdType = AZ::EntityId;
+
+        AZ_RTTI(StaminaRequests, "{D1E2F3A4-B5C6-4789-9012-3456789ABCDE}");
+
+        virtual ~StaminaRequests() = default;
 
         //! Get current stamina value.
         virtual float GetStamina() const = 0;
@@ -17,10 +26,10 @@ namespace XXProject
         //! Get maximum stamina value.
         virtual float GetMaxStamina() const = 0;
 
-        //! Attempt to spend stamina. Returns true if successful.
+        //! Attempt to spend stamina. Returns true on success, false if insufficient.
         virtual bool SpendStamina(float amount) = 0;
 
-        //! Regenerate stamina by a given amount (clamped to max).
+        //! Add stamina (clamped to max).
         virtual void RegenerateStamina(float amount) = 0;
 
         //! Set stamina to a specific value (clamped 0..max).
@@ -29,7 +38,7 @@ namespace XXProject
         //! Set maximum stamina.
         virtual void SetMaxStamina(float maxStamina) = 0;
 
-        //! Check if stamina is depleted (<= 0).
+        //! Whether stamina is depleted (<= 0).
         virtual bool IsStaminaDepleted() const = 0;
 
         //! Get the current regen rate per second.
@@ -45,14 +54,19 @@ namespace XXProject
         virtual void SetRegenDelay(float delay) = 0;
     };
 
-    //! EBus for stamina requests.
     using StaminaRequestBus = AZ::EBus<StaminaRequests>;
 
-    //! Notifications for stamina changes.
+    //! Per-entity stamina notification interface.
     class StaminaNotifications
+        : public AZ::EBusTraits
     {
     public:
+        static const AZ::EBusAddressPolicy AddressPolicy = AZ::EBusAddressPolicy::ById;
+        using BusIdType = AZ::EntityId;
+
         AZ_RTTI(StaminaNotifications, "{B2C3D4E5-F6A7-8901-BCDE-F12345678901}");
+
+        virtual ~StaminaNotifications() = default;
 
         //! Called when stamina value changes.
         virtual void OnStaminaChanged(float newStamina, float oldStamina) = 0;
@@ -67,6 +81,5 @@ namespace XXProject
         virtual void OnMaxStaminaChanged(float newMaxStamina) = 0;
     };
 
-    //! EBus for stamina notifications.
     using StaminaNotificationBus = AZ::EBus<StaminaNotifications>;
 } // namespace XXProject
