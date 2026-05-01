@@ -80,15 +80,19 @@ def _build_fake_azlmbr():
 
         def _record(self, bus: str, dispatch: str, method: str, *args):
             self.calls.append((bus, method, args))
-            # Synthetic returns for the calls our tools rely on:
-            if method == "CreateEditorEntity":
+            # Synthetic returns for the calls our tools rely on. Names below
+            # match the *actually-Python-bound* methods (verified from
+            # O3DE source 2026-05-01), NOT what we initially guessed.
+            if method in ("CreateNewEntity", "CreateNewEntityAtPosition"):
                 self._next_eid += 1
                 return _EntityId(self._next_eid)
             if method in ("SetName", "SetParent", "SetWorldTranslation",
-                          "DestroyEditorEntity", "RemoveComponents"):
+                          "DeleteEntityById", "RemoveComponents"):
                 return None
-            if method == "GetAllEntities":
-                return []
+            if method == "GetCurrentLevelEntityId":
+                return _EntityId(1)   # synthetic root for hierarchy walks
+            if method == "GetChildren":
+                return []   # leaf-only for default tests; specific tests can monkeypatch
             if method == "GetName":
                 return "fake_name"
             if method == "FindComponentTypeIdsByEntityType":
@@ -112,10 +116,10 @@ def _build_fake_azlmbr():
                 return ["MeshComponent", "TransformComponent", "CombatComponent"]
             return None
 
-    class _EditorEntityContextBus:
+    class _ToolsApplicationBus:
         @staticmethod
         def __call__(dispatch, method, *args):
-            return _stub.recorder._record("EditorEntityContextRequestBus", dispatch, method, *args)
+            return _stub.recorder._record("ToolsApplicationRequestBus", dispatch, method, *args)
 
     class _EditorEntityAPIBus:
         @staticmethod
@@ -162,7 +166,7 @@ def _build_fake_azlmbr():
                 Broadcast = _Bus.Broadcast
                 Event = _Bus.Event
             class editor:
-                EditorEntityContextRequestBus = _EditorEntityContextBus()
+                ToolsApplicationRequestBus = _ToolsApplicationBus()
                 EditorEntityAPIBus = _EditorEntityAPIBus()
                 EditorEntityInfoRequestBus = _EditorEntityInfoBus()
                 EditorComponentAPIBus = _EditorComponentAPIBus()

@@ -1,22 +1,35 @@
-"""Entity tools — create / destroy / re-parent / find / list / set transform.
+"""Entity tools — verified against O3DE source (NOT guessed).
 
-These wrap O3DE's ``azlmbr.entity`` + ``azlmbr.editor`` buses. The wire
-format is intentionally JSON-flat:
+The Python-bound entity API in O3DE Editor is split across THREE buses:
 
-  - Entity ids cross the wire as opaque **strings** (``"<id>"``) — the
-    underlying ``EntityId`` is a uint64 but we render it as decimal text
-    so JSON can carry it without precision loss.
-  - Vector3 / Quaternion / Color cross as ``[x, y, z]`` / ``[x, y, z, w]``
-    / ``[r, g, b, a]`` lists. Helpers below convert.
+  - ``azlmbr.editor.ToolsApplicationRequestBus``  — lifecycle (create / destroy)
+      Reflected at ToolsApplication.cpp:356. Methods exposed to Python:
+        CreateNewEntity(parent_id) -> EntityId   (NO name param!)
+        CreateNewEntityAtPosition(pos, parent_id) -> EntityId
+        DeleteEntityById(entity_id)
+        EntityExists(entity_id) -> bool
+        GetCurrentLevelEntityId() -> EntityId   (root for hierarchy walks)
 
-Deliberately minimal in v0:
-  - No Slice support (Slices are deprecated in favor of Prefabs)
-  - No async creation (all sync; large maps go through ``batch_run``)
-  - No undo/redo wrapping yet (TODO once we know what verifier wants)
+  - ``azlmbr.editor.EditorEntityAPIBus``  — properties (name / parent / lock / vis)
+      Reflected at EditorEntityModelComponent.cpp:47. Methods:
+        SetName(entity_id, name)
+        SetParent(entity_id, parent_id)
+        SetLockState / SetVisibilityState / SetStartStatus
 
-The actual ``azlmbr`` calls below match the bus names in O3DE's
-``Code/Editor/EditorPythonBindings``. Verify against your engine
-version when integrating — names occasionally drift between releases.
+  - ``azlmbr.editor.EditorEntityInfoRequestBus``  — read-only queries
+      Reflected at EditorEntityModelComponent.cpp:31. Methods:
+        GetParent / GetChildren / GetChild / GetChildCount / GetChildIndex
+        GetName / IsLocked / IsVisible / IsHidden / GetStartStatus
+      ⚠ NO ``GetAllEntities`` — that method does NOT exist on this bus.
+        Calling it from Python CRASHES the Editor (verified by user 2026-05-01).
+
+Entity listing therefore walks the hierarchy from
+``GetCurrentLevelEntityId`` via repeated ``GetChildren`` calls — there's
+no flat enumeration API exposed to Python.
+
+Wire format (unchanged from v0):
+  - entity ids → opaque decimal strings
+  - vector3   → ``[x, y, z]`` floats
 """
 from __future__ import annotations
 
@@ -27,8 +40,7 @@ from ..registry import mcp_tool
 
 
 def _eid_from_str(s: str) -> Any:
-    """``"42" -> az.entity.EntityId(42)``. Empty/invalid → invalid EntityId
-    (the engine's sentinel — caller decides if that's an error)."""
+    """``"42" → az.entity.EntityId(42)``. Empty → invalid EntityId."""
     az = _azlmbr_shim.get()
     if not s:
         return az.entity.EntityId()
@@ -36,9 +48,8 @@ def _eid_from_str(s: str) -> Any:
 
 
 def _eid_to_str(entity_id: Any) -> str:
-    """Engine ``EntityId`` → opaque decimal string for JSON transport."""
-    # azlmbr.entity.EntityId exposes ToString() in newer engines and an
-    # int() coercion in older ones — try both.
+    """``EntityId → decimal string``. Engine has shipped both ``int()``
+    and ``ToString()`` paths; try both."""
     try:
         return str(int(entity_id))
     except (TypeError, ValueError):
@@ -65,14 +76,11 @@ def _eid_is_valid(eid: Any) -> bool:
     try:
         return int(eid) != 0
     except (TypeError, ValueError):
-        # We got some object back but can't introspect it. Better to
-        # treat as valid and let downstream tooling surface the real
-        # problem than to refuse here on a binding mismatch.
         return True
 
 
 def _vec3(values: Optional[list[float]]) -> Any:
-    """``[x,y,z] -> az.math.Vector3``. None → zero vector (engine default)."""
+    """``[x,y,z] → az.math.Vector3``. None → zero vector."""
     az = _azlmbr_shim.get()
     if not values:
         return az.math.Vector3()
@@ -81,27 +89,37 @@ def _vec3(values: Optional[list[float]]) -> Any:
     return az.math.Vector3(float(values[0]), float(values[1]), float(values[2]))
 
 
-@mcp_tool("entity_create", summary="Create a new entity under optional parent; returns id+name.")
+@mcp_tool("entity_create", summary="Create a new entity (optionally under a parent + at a position); returns id+name.")
 def entity_create(args: dict) -> dict:
     """args: ``{"name": str, "parent_id"?: str, "position"?: [x,y,z]}``.
 
     Returns ``{"entity_id": "<id>", "name": str}``.
 
-    Implementation note: O3DE's editor-side entity creation lives on
-    ``EditorEntityContextRequestBus.CreateEditorEntity(name)``. The
-    older ``ToolsApplicationRequestBus.CreateNewEntity`` is not
-    consistently bound to Python across versions; the Context bus is.
+    Pipeline (verified against ToolsApplication.cpp:356):
+      1. ``ToolsApplicationRequestBus.CreateNewEntity(parent_id)`` OR
+         ``CreateNewEntityAtPosition(pos, parent_id)`` if position given
+         — either returns a valid EntityId (entity is initialized,
+         visible in Outliner with default name).
+      2. ``EditorEntityAPIBus.SetName(eid, name)`` — apply the user-given
+         name. (CreateNewEntity itself doesn't take a name parameter.)
     """
     az = _azlmbr_shim.get()
     name = str(args.get("name", "Entity"))
+    parent_id = _eid_from_str(str(args.get("parent_id", "")))
 
-    new_id = az.editor.EditorEntityContextRequestBus(
-        az.bus.Broadcast, "CreateEditorEntity", name,
-    )
+    if "position" in args:
+        pos = _vec3(args["position"])
+        new_id = az.editor.ToolsApplicationRequestBus(
+            az.bus.Broadcast, "CreateNewEntityAtPosition", pos, parent_id,
+        )
+    else:
+        new_id = az.editor.ToolsApplicationRequestBus(
+            az.bus.Broadcast, "CreateNewEntity", parent_id,
+        )
+
     if not _eid_is_valid(new_id):
-        # Most common cause: no level is loaded. Editor entity context
-        # requires an active level to create entities into. Probe the
-        # level state via the same shim so this stays test-friendly.
+        # Diagnostic hint — real failure is usually "no level loaded"
+        # but if a level IS loaded the binding has shifted again.
         level_hint = ""
         try:
             legacy = getattr(az, "legacy", None)
@@ -116,23 +134,11 @@ def entity_create(args: dict) -> dict:
                 level_hint = f" (current level: {lvl!r}; binding may have shifted)"
         except Exception:    # noqa: BLE001
             level_hint = " (could not query level status)"
-        raise RuntimeError(f"CreateEditorEntity({name!r}) returned invalid id{level_hint}")
+        raise RuntimeError(f"CreateNewEntity returned invalid id{level_hint}")
 
-    parent_arg = args.get("parent_id", "")
-    if parent_arg:
-        parent_id = _eid_from_str(str(parent_arg))
-        az.editor.EditorEntityAPIBus(
-            az.bus.Event, "SetParent", new_id, parent_id,
-        )
-
-    if "position" in args:
-        pos = _vec3(args["position"])
-        # TransformBus is the canonical entry point; works even before any
-        # TransformComponent has been added (auto-added by entity creation).
-        az.components.TransformBus(
-            az.bus.Event, "SetWorldTranslation", new_id, pos,
-        )
-
+    az.editor.EditorEntityAPIBus(
+        az.bus.Event, "SetName", new_id, name,
+    )
     return {"entity_id": _eid_to_str(new_id), "name": name}
 
 
@@ -140,8 +146,8 @@ def entity_create(args: dict) -> dict:
 def entity_destroy(args: dict) -> dict:
     az = _azlmbr_shim.get()
     eid = _eid_from_str(str(args["entity_id"]))
-    az.editor.EditorEntityContextRequestBus(
-        az.bus.Broadcast, "DestroyEditorEntity", eid,
+    az.editor.ToolsApplicationRequestBus(
+        az.bus.Broadcast, "DeleteEntityById", eid,
     )
     return {"entity_id": str(args["entity_id"]), "deleted": True}
 
@@ -157,7 +163,7 @@ def entity_set_parent(args: dict) -> dict:
     return {"entity_id": str(args["entity_id"]), "parent_id": str(args.get("parent_id", ""))}
 
 
-@mcp_tool("entity_set_transform", summary="Set entity world translation / rotation / scale.")
+@mcp_tool("entity_set_transform", summary="Set entity world translation (rotation/scale TBD).")
 def entity_set_transform(args: dict) -> dict:
     az = _azlmbr_shim.get()
     eid = _eid_from_str(str(args["entity_id"]))
@@ -166,36 +172,65 @@ def entity_set_transform(args: dict) -> dict:
             az.bus.Event, "SetWorldTranslation", eid, _vec3(args["position"]),
         )
     # Rotation / scale plumbing arrives once we have a real verifier asking for it.
-    # TODO: az.components.TransformBus(... "SetLocalRotation"|"SetLocalUniformScale" ...)
     return {"entity_id": str(args["entity_id"]), "applied": True}
 
 
-@mcp_tool("entity_find_by_name", summary="Find entities whose name matches; returns id list.")
+def _walk_hierarchy(az: Any, root: Any, max_depth: int = 64) -> list:
+    """Depth-first hierarchy walk via ``EditorEntityInfoRequestBus.GetChildren``.
+
+    There's no flat enumeration API exposed to Python (``GetAllEntities``
+    DOES NOT exist — calling it crashes Editor). So we recurse from the
+    level root.
+
+    ``max_depth`` is a runaway-loop guard for malformed scene data;
+    legitimate hierarchies are well under 64 deep.
+    """
+    out: list = []
+    if not _eid_is_valid(root):
+        return out
+    stack: list[tuple[Any, int]] = [(root, 0)]
+    seen: set[str] = set()
+    while stack:
+        eid, depth = stack.pop()
+        key = _eid_to_str(eid)
+        if key in seen or depth > max_depth:
+            continue
+        seen.add(key)
+        out.append(eid)
+        children = az.editor.EditorEntityInfoRequestBus(
+            az.bus.Event, "GetChildren", eid,
+        ) or []
+        for child in children:
+            if _eid_is_valid(child):
+                stack.append((child, depth + 1))
+    return out
+
+
+@mcp_tool("entity_find_by_name", summary="Walk the level hierarchy and return entities matching name.")
 def entity_find_by_name(args: dict) -> dict:
     az = _azlmbr_shim.get()
-    name = str(args["name"])
-    # FindEditorEntities returns IDs of all entities with the given display name.
-    matches = az.editor.EditorEntityInfoRequestBus(
-        az.bus.Broadcast, "GetAllEntities",
-    ) or []
-    out: list[str] = []
-    for eid in matches:
-        got_name = az.editor.EditorEntityAPIBus(az.bus.Event, "GetName", eid)
-        if got_name == name:
-            out.append(_eid_to_str(eid))
-    return {"name": name, "entity_ids": out}
+    target = str(args["name"])
+    root = az.editor.ToolsApplicationRequestBus(
+        az.bus.Broadcast, "GetCurrentLevelEntityId",
+    )
+    matches: list[str] = []
+    for eid in _walk_hierarchy(az, root):
+        got = az.editor.EditorEntityInfoRequestBus(az.bus.Event, "GetName", eid)
+        if got == target:
+            matches.append(_eid_to_str(eid))
+    return {"name": target, "entity_ids": matches}
 
 
 @mcp_tool("entity_list", summary="List every entity in the active level (id + name).")
 def entity_list(args: dict) -> dict:
     az = _azlmbr_shim.get()
-    ids = az.editor.EditorEntityInfoRequestBus(
-        az.bus.Broadcast, "GetAllEntities",
-    ) or []
+    root = az.editor.ToolsApplicationRequestBus(
+        az.bus.Broadcast, "GetCurrentLevelEntityId",
+    )
     out: list[dict[str, str]] = []
-    for eid in ids:
+    for eid in _walk_hierarchy(az, root):
         out.append({
             "entity_id": _eid_to_str(eid),
-            "name": az.editor.EditorEntityAPIBus(az.bus.Event, "GetName", eid),
+            "name": az.editor.EditorEntityInfoRequestBus(az.bus.Event, "GetName", eid),
         })
     return {"count": len(out), "entities": out}

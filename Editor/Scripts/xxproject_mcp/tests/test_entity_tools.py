@@ -24,41 +24,45 @@ from xxproject_mcp.tools.entity import (
 
 
 def test_entity_create_returns_string_id(fake_azlmbr):
-    """CreateEditorEntity is the canonical bus call on this O3DE build.
-    No parent → no SetParent call (we only re-parent when the user
-    explicitly asks)."""
+    """ToolsApplicationRequestBus.CreateNewEntity(parent) → SetName(eid, name).
+    No parent given → empty (invalid) parent EntityId is passed."""
     out = entity_create({"name": "Hero"})
     assert isinstance(out["entity_id"], str)
     assert int(out["entity_id"]) > 0
     assert out["name"] == "Hero"
     methods = [c[1] for c in fake_azlmbr.recorder.calls]
-    assert methods[0] == "CreateEditorEntity"
-    # Without parent_id, SetParent must NOT be called (clutter / safety).
-    assert "SetParent" not in methods
+    assert methods[0] == "CreateNewEntity"
+    # Name set via SetName immediately after create — required because
+    # CreateNewEntity itself doesn't take a name.
+    assert "SetName" in methods
 
 
-def test_entity_create_with_parent_calls_set_parent(fake_azlmbr):
+def test_entity_create_with_parent_passes_parent_eid_to_create(fake_azlmbr):
+    """parent_id flows directly into CreateNewEntity(parent), not via a
+    separate SetParent step."""
     out = entity_create({"name": "Child", "parent_id": "42"})
-    methods = [c[1] for c in fake_azlmbr.recorder.calls]
-    assert methods[0] == "CreateEditorEntity"
-    assert "SetParent" in methods
+    create_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "CreateNewEntity"][0]
+    parent_arg = create_call[2][0]
+    assert int(parent_arg) == 42
 
 
-def test_entity_create_with_position_calls_set_world_translation(fake_azlmbr):
+def test_entity_create_with_position_uses_at_position_variant(fake_azlmbr):
+    """When position is given, CreateNewEntityAtPosition is used — atomic
+    (no separate SetWorldTranslation needed). Saves a bus round-trip."""
     out = entity_create({"name": "Cube", "position": [1.0, 2.0, 3.0]})
     methods = [c[1] for c in fake_azlmbr.recorder.calls]
-    assert "SetWorldTranslation" in methods
-    # The Vector3 carried the right values.
-    set_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "SetWorldTranslation"][0]
-    vec = set_call[2][1]   # (eid, vec3)
-    assert (vec.x, vec.y, vec.z) == (1.0, 2.0, 3.0)
+    assert "CreateNewEntityAtPosition" in methods
+    assert "CreateNewEntity" not in methods   # mutually exclusive
+    create_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "CreateNewEntityAtPosition"][0]
+    pos_arg = create_call[2][0]
+    assert (pos_arg.x, pos_arg.y, pos_arg.z) == (1.0, 2.0, 3.0)
 
 
-def test_entity_destroy_passes_eid_to_destroy_call(fake_azlmbr):
+def test_entity_destroy_passes_eid_to_delete_call(fake_azlmbr):
     out = entity_destroy({"entity_id": "42"})
     assert out == {"entity_id": "42", "deleted": True}
-    destroy_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "DestroyEditorEntity"][0]
-    eid_arg = destroy_call[2][0]
+    delete_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "DeleteEntityById"][0]
+    eid_arg = delete_call[2][0]
     assert int(eid_arg) == 42
 
 
@@ -87,17 +91,45 @@ def test_entity_set_transform_position_only(fake_azlmbr):
     assert methods.count("SetWorldTranslation") == 1
 
 
-def test_entity_find_by_name_filters_to_matching_names(fake_azlmbr):
-    """The fake returns "fake_name" for every GetName, so a match query
-    for "fake_name" should hit if any entities exist (none do in the fake)."""
+def test_entity_find_by_name_walks_hierarchy(fake_azlmbr):
+    """Default fake: GetCurrentLevelEntityId returns root id=1, GetChildren
+    returns []. So the walk visits only the root; root's name is 'fake_name'
+    so a search for 'fake_name' matches it."""
     out = entity_find_by_name({"name": "fake_name"})
     assert out["name"] == "fake_name"
-    assert out["entity_ids"] == []   # GetAllEntities returns [] in the fake
+    assert out["entity_ids"] == ["1"]   # the synthetic root
 
 
-def test_entity_list_returns_count_and_list(fake_azlmbr):
+def test_entity_find_by_name_no_match(fake_azlmbr):
+    out = entity_find_by_name({"name": "DoesNotExist"})
+    assert out["entity_ids"] == []
+
+
+def test_entity_list_returns_root_when_no_children(fake_azlmbr):
+    """Default fake: just the root entity."""
     out = entity_list({})
-    assert out == {"count": 0, "entities": []}
+    assert out["count"] == 1
+    assert out["entities"][0]["entity_id"] == "1"
+
+
+def test_entity_list_walks_recursive_children(fake_azlmbr, monkeypatch):
+    """Custom GetChildren returning a tree → all descendants get listed."""
+    real = fake_azlmbr.recorder._record
+    EID = fake_azlmbr.entity.EntityId
+    children_map = {
+        1: [EID(2), EID(3)],
+        2: [EID(4)],
+    }
+    def patched(bus, dispatch, method, *args):
+        if method == "GetChildren":
+            parent = args[0]
+            return children_map.get(int(parent), [])
+        return real(bus, dispatch, method, *args)
+    monkeypatch.setattr(fake_azlmbr.recorder, "_record", patched)
+
+    out = entity_list({})
+    ids = sorted(int(e["entity_id"]) for e in out["entities"])
+    assert ids == [1, 2, 3, 4]   # root + 2 + 4 (depth 2) + 3
 
 
 def test_vec3_wrong_length_raises(fake_azlmbr):

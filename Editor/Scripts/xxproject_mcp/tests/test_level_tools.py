@@ -32,7 +32,7 @@ def test_entity_create_error_hints_no_level(fake_azlmbr, monkeypatch):
     # Force CreateEditorEntity to return invalid id (simulating "no context").
     real = fake_azlmbr.recorder._record
     def patched(bus, dispatch, method, *args):
-        if method == "CreateEditorEntity":
+        if method == "CreateNewEntity":
             return fake_azlmbr.entity.EntityId(0)   # invalid
         return real(bus, dispatch, method, *args)
     monkeypatch.setattr(fake_azlmbr.recorder, "_record", patched)
@@ -41,13 +41,26 @@ def test_entity_create_error_hints_no_level(fake_azlmbr, monkeypatch):
         entity_create({"name": "Doomed"})
 
 
+def test_entity_create_no_level_hint(fake_azlmbr, monkeypatch):
+    """Same scenario but ensure the hint copy mentions the menu path."""
+    fake_azlmbr.legacy.general._level_name = ""
+    real = fake_azlmbr.recorder._record
+    def patched(bus, dispatch, method, *args):
+        if method == "CreateNewEntity":
+            return fake_azlmbr.entity.EntityId(0)
+        return real(bus, dispatch, method, *args)
+    monkeypatch.setattr(fake_azlmbr.recorder, "_record", patched)
+    with pytest.raises(RuntimeError, match="File . New Level"):
+        entity_create({"name": "Doomed"})
+
+
 def test_entity_create_error_includes_level_name_when_loaded(fake_azlmbr, monkeypatch):
-    """If a level IS loaded but CreateEditorEntity STILL fails, the error
+    """If a level IS loaded but CreateNewEntity STILL fails, the error
     should mention the current level so we know the binding is the suspect."""
     fake_azlmbr.legacy.general._level_name = "MyLevel"
     real = fake_azlmbr.recorder._record
     def patched(bus, dispatch, method, *args):
-        if method == "CreateEditorEntity":
+        if method == "CreateNewEntity":
             return fake_azlmbr.entity.EntityId(0)
         return real(bus, dispatch, method, *args)
     monkeypatch.setattr(fake_azlmbr.recorder, "_record", patched)
