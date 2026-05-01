@@ -73,7 +73,24 @@ def entity_create(args: dict) -> dict:
         az.bus.Broadcast, "CreateEditorEntity", name,
     )
     if new_id is None or not new_id.IsValid():
-        raise RuntimeError(f"CreateEditorEntity({name!r}) returned invalid id")
+        # Most common cause: no level is loaded. Editor entity context
+        # requires an active level to create entities into. Probe the
+        # level state via the same shim so this stays test-friendly.
+        level_hint = ""
+        try:
+            legacy = getattr(az, "legacy", None)
+            general = getattr(legacy, "general", None) if legacy is not None else None
+            name_fn = getattr(general, "get_current_level_name", None) if general else None
+            lvl = name_fn() if name_fn else None
+            if lvl is None:
+                level_hint = " (could not query level status)"
+            elif not lvl:
+                level_hint = " (no level is currently loaded — File → New Level / Open Level)"
+            else:
+                level_hint = f" (current level: {lvl!r}; binding may have shifted)"
+        except Exception:    # noqa: BLE001
+            level_hint = " (could not query level status)"
+        raise RuntimeError(f"CreateEditorEntity({name!r}) returned invalid id{level_hint}")
 
     parent_arg = args.get("parent_id", "")
     if parent_arg:

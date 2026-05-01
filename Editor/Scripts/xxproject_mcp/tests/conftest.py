@@ -140,6 +140,15 @@ def _build_fake_azlmbr():
     class _EntityType:
         Game = "Game"
 
+    class _LegacyGeneral:
+        # Tests can monkeypatch these to simulate "level loaded" / "no level".
+        _level_name = ""
+        _level_path = ""
+        @classmethod
+        def get_current_level_name(cls) -> str: return cls._level_name
+        @classmethod
+        def get_current_level_path(cls) -> str: return cls._level_path
+
     class _Stub:
         def __init__(self) -> None:
             self.recorder = _Recorder()
@@ -160,11 +169,15 @@ def _build_fake_azlmbr():
             class components:
                 TransformBus = _TransformBus()
 
+            class legacy:
+                general = _LegacyGeneral
+
             self.entity = entity
             self.math = math
             self.bus = bus
             self.editor = editor
             self.components = components
+            self.legacy = legacy
 
     _stub = _Stub()
     return _stub
