@@ -27,3 +27,24 @@ __version__ = "0.1.0"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18722
+
+
+# Top-level convenience shortcuts so the user can drive the server from
+# Editor's Python console with three short calls — no need to remember
+# the bootstrap module path.
+def start(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> str:
+    """``import xxproject_mcp; xxproject_mcp.start()``"""
+    from . import bootstrap     # lazy: avoid circular import on package load
+    return bootstrap.start_server(host=host, port=port)
+
+
+def stop() -> str:
+    """``import xxproject_mcp; xxproject_mcp.stop()``"""
+    from . import bootstrap
+    return bootstrap.stop_server()
+
+
+def status() -> str:
+    """``import xxproject_mcp; xxproject_mcp.status()``"""
+    from . import bootstrap
+    return bootstrap.server_status()

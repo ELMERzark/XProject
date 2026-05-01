@@ -41,19 +41,34 @@ def _print(msg: str) -> None:
 def _register_via_action_manager() -> bool:
     """Newer O3DE: ``ActionManager``-based menu registration.
 
-    Returns True on success, False if the API isn't available.
+    The ActionManager surface has shifted multiple times across O3DE
+    releases (some builds have ``ActionManagerInterface``, some only
+    ``ActionManagerPythonRequestBus``, some neither). We probe defensively
+    via ``hasattr`` and bail to the manual-driver hint at the slightest
+    sign of mismatch — getting a confusing AttributeError in the Python
+    console is worse than just telling the user "drive it from here".
+
+    Returns True on success, False if any part of the wiring isn't
+    available — caller falls back to printing the manual-call hint.
     """
     try:
         import azlmbr.action    # type: ignore
-        import azlmbr.bus       # type: ignore
-    except ImportError:
+        import azlmbr.bus       # type: ignore  # noqa: F401
+    except ImportError as exc:
+        _print(f"action manager not available (import: {exc})")
         return False
 
-    am = azlmbr.action.ActionManagerInterface
+    am = getattr(azlmbr.action, "ActionManagerInterface", None)
     if am is None:
+        # Older / different builds may expose it via a bus instead.
+        _print("ActionManagerInterface not in azlmbr.action — menu install skipped")
         return False
 
-    bus = azlmbr.bus.Broadcast
+    # Probe for the methods we'd actually call. If any are missing, bail
+    # rather than crashing partway through.
+    if not (hasattr(am, "RegisterAction") and hasattr(am, "AddActionToMenu")):
+        _print("ActionManagerInterface is missing RegisterAction/AddActionToMenu")
+        return False
 
     def _do_start() -> None:
         _print(bootstrap.start_server())
@@ -64,8 +79,7 @@ def _register_via_action_manager() -> bool:
     def _do_status() -> None:
         _print(bootstrap.server_status())
 
-    # Register actions (idempotent via try/except — the API will yell
-    # if you re-register the same id in the same session).
+    any_registered = False
     for action_id, label, handler in [
         (_ACTION_START,  "Start MCP Server",  _do_start),
         (_ACTION_STOP,   "Stop MCP Server",   _do_stop),
@@ -78,25 +92,35 @@ def _register_via_action_manager() -> bool:
                 "category": _MENU_NAME,
             }, handler)
             am.AddActionToMenu(f"o3de.menu.editor.{_MENU_NAME.lower()}", action_id, 0)
+            any_registered = True
         except Exception as exc:    # noqa: BLE001
             _print(f"action register skipped ({action_id}): {exc}")
 
-    return True
+    return any_registered
 
 
 def register_menu() -> None:
-    """Best-effort menu install. On failure, prints a manual-call hint
-    so the user can still drive the server from Editor's Python console."""
-    if _register_via_action_manager():
+    """Best-effort menu install. ALWAYS prints the manual-driver hint at
+    the end so even on success the user has a fallback path; on failure
+    nothing crashes the Python console."""
+    installed = False
+    try:
+        installed = _register_via_action_manager()
+    except Exception as exc:    # noqa: BLE001 — never let menu install crash the console
+        _print(f"menu install raised; falling back to manual driver. ({type(exc).__name__}: {exc})")
+
+    if installed:
         _print(f"menu installed: {_MENU_NAME} → Start/Stop MCP Server / MCP Status")
-        return
+    else:
+        _print("menu install skipped — Action Manager API not exposed in this Editor build.")
+
+    # ALWAYS show the manual path. The console history persists, so the
+    # user can re-find these commands without re-running register_menu.
     _print(
-        "menu install skipped (ActionManager not available in this Editor build). "
-        "Drive manually:\n"
-        "  >>> import xxproject_mcp.bootstrap as b\n"
-        "  >>> b.start_server()\n"
-        "  >>> b.server_status()\n"
-        "  >>> b.stop_server()"
+        "Manual driver (always works):\n"
+        "  >>> import xxproject_mcp; xxproject_mcp.start()\n"
+        "  >>> xxproject_mcp.status()\n"
+        "  >>> xxproject_mcp.stop()"
     )
 
 
