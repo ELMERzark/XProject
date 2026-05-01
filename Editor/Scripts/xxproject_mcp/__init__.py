@@ -59,3 +59,48 @@ def probe() -> str:
     binding name to wire against."""
     from . import bootstrap
     return bootstrap.probe_azlmbr()
+
+
+def selftest(*, timeout_sec: float = 3.0) -> str:
+    """``print(xxproject_mcp.selftest())``
+
+    Runs end-to-end HTTP probes against the local server FROM the same
+    Editor process. Bypasses curl / firewall / shell quoting weirdness.
+    Returns a multi-line report:
+      - GET /health         (must always work)
+      - POST /mcp/call ping (must always work — inline tool)
+      - POST /mcp/call entity_create (probes the main-thread dispatcher
+        + actual azlmbr binding; will time out if tick handler missing)
+
+    Run after ``start()`` to confirm the server is actually serving."""
+    import json
+    import urllib.error
+    import urllib.request
+
+    lines: list[str] = []
+
+    def _http(method: str, path: str, body: dict | None = None) -> str:
+        url = f"http://{DEFAULT_HOST}:{DEFAULT_PORT}{path}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as r:
+                return f"  HTTP {r.status}: {r.read().decode('utf-8')}"
+        except urllib.error.HTTPError as exc:
+            return f"  HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')}"
+        except Exception as exc:    # noqa: BLE001
+            return f"  ERROR: {type(exc).__name__}: {exc}"
+
+    lines.append("== GET /health ==")
+    lines.append(_http("GET", "/health"))
+
+    lines.append("== POST /mcp/call ping (inline) ==")
+    lines.append(_http("POST", "/mcp/call", {"tool": "ping", "args": {"hello": "selftest"}}))
+
+    lines.append("== POST /mcp/call entity_create (main-thread dispatch) ==")
+    lines.append(_http("POST", "/mcp/call",
+                       {"tool": "entity_create", "args": {"name": "MCP_selftest"}}))
+
+    return "\n".join(lines)

@@ -71,15 +71,40 @@ def _install_tick_handler() -> Any:
             "Run `xxproject_mcp.probe()` and report — binding has shifted again."
         )
 
-    class _Tick(handler_cls):
-        def __init__(self) -> None:
-            super().__init__()
-            self.connect()
-
-        def OnTick(self, delta_time, time_point) -> None:   # noqa: N802 — engine signature
+    # O3DE's BehaviorEBusHandler-style: handler is a *factory* (TypeError if
+    # you try to subclass it), instantiate then register OnTick via
+    # add_callback. The callback receives a tuple of the underlying args
+    # (delta_time, time_point); we don't actually use them — just trigger
+    # the queue drain.
+    def _on_tick(args=None):
+        try:
             GLOBAL_DISPATCHER.drain_once()
+        except Exception:    # noqa: BLE001 — never let an exception escape into Editor tick
+            pass
 
-    return _Tick()
+    try:
+        # Subclass pattern (older / some builds expose a real Python class)
+        class _SubclassTick(handler_cls):    # type: ignore[misc, valid-type]
+            def __init__(self) -> None:
+                super().__init__()
+                self.connect()
+            def OnTick(self, delta_time, time_point) -> None:   # noqa: N802
+                _on_tick()
+        return _SubclassTick()
+    except TypeError:
+        # Factory + add_callback pattern (this O3DE build).
+        handler = handler_cls()
+        # add_callback name is consistent across builds; if not, surface as RuntimeError.
+        if not hasattr(handler, "add_callback"):
+            raise RuntimeError(
+                f"TickBusHandler instance has no add_callback method. "
+                f"dir: {sorted(x for x in dir(handler) if not x.startswith('_'))}"
+            )
+        handler.add_callback("OnTick", _on_tick)
+        # Connect AFTER registering callback to avoid losing the first tick.
+        if hasattr(handler, "connect"):
+            handler.connect()
+        return handler
 
 
 def _uninstall_tick_handler(handle: Any) -> None:
