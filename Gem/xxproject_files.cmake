@@ -25,6 +25,8 @@ set(FILES
     Source/Items/InventoryComponent.h
     Source/Items/ItemComponent.cpp
     Source/Items/ItemComponent.h
+    Source/Items/ItemPickupComponent.cpp
+    Source/Items/ItemPickupComponent.h
     Source/Stats/StaminaComponent.cpp
     Source/Stats/StaminaComponent.h
     Source/Telemetry/CombatLogComponent.cpp
