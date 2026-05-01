@@ -105,7 +105,15 @@ def selftest(*, timeout_sec: float = 5.0) -> str:
     import urllib.error
     import urllib.request
 
+    from . import server as _server
     from .dispatch import GLOBAL_DISPATCHER
+
+    if not _server.is_running():
+        return (
+            "MCP server is NOT running. Start it first:\n"
+            "  >>> import xxproject_mcp; print(xxproject_mcp.start())\n"
+            "Then re-run selftest()."
+        )
 
     lines: list[str] = []
     initial_ticks = tick_count()
