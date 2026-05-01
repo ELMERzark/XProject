@@ -45,6 +45,32 @@ def _eid_to_str(entity_id: Any) -> str:
         return entity_id.ToString()
 
 
+def _eid_is_valid(eid: Any) -> bool:
+    """Cross-binding-version validity probe.
+
+    O3DE's Python EntityId has shipped at least three IsValid surfaces:
+      - ``IsValid()`` (PascalCase, classic AzCore Python binding)
+      - ``is_valid()`` (snake_case, newer auto-generated bindings)
+      - no method at all → fall back to int() comparison
+    """
+    if eid is None:
+        return False
+    for fn_name in ("IsValid", "is_valid"):
+        fn = getattr(eid, fn_name, None)
+        if callable(fn):
+            try:
+                return bool(fn())
+            except Exception:    # noqa: BLE001
+                pass
+    try:
+        return int(eid) != 0
+    except (TypeError, ValueError):
+        # We got some object back but can't introspect it. Better to
+        # treat as valid and let downstream tooling surface the real
+        # problem than to refuse here on a binding mismatch.
+        return True
+
+
 def _vec3(values: Optional[list[float]]) -> Any:
     """``[x,y,z] -> az.math.Vector3``. None → zero vector (engine default)."""
     az = _azlmbr_shim.get()
@@ -72,7 +98,7 @@ def entity_create(args: dict) -> dict:
     new_id = az.editor.EditorEntityContextRequestBus(
         az.bus.Broadcast, "CreateEditorEntity", name,
     )
-    if new_id is None or not new_id.IsValid():
+    if not _eid_is_valid(new_id):
         # Most common cause: no level is loaded. Editor entity context
         # requires an active level to create entities into. Probe the
         # level state via the same shim so this stays test-friendly.
