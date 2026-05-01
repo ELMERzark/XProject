@@ -19,6 +19,8 @@ set(FILES
     Source/Combat/HitFXComponent.h
     Source/Combat/LocomotionComponent.cpp
     Source/Combat/LocomotionComponent.h
+    Source/Items/ItemComponent.cpp
+    Source/Items/ItemComponent.h
     Source/Stats/StaminaComponent.cpp
     Source/Stats/StaminaComponent.h
     Source/Telemetry/CombatLogComponent.cpp
