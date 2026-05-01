@@ -43,6 +43,11 @@ class VerifyContext:
     task_id: str
     project_root: Path = field(default_factory=lambda: _paths.PROJECT_ROOT)
     open_issues_on_failure: bool = True
+    # V8: when the just-applied SpecialistResult had ``mcp_batch``, the
+    # ``SceneVerifier`` reads it from here to cross-check expected entity
+    # names against the live scene. Other verifiers ignore this field.
+    # Empty tuple = no scene mutations to verify.
+    mcp_batch: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)

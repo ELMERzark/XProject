@@ -27,6 +27,7 @@ from .build_verifier import BuildVerifier
 from .design_consistency_verifier import DesignConsistencyVerifier
 from .editor_boot_verifier import EditorBootVerifier
 from .human_gate_verifier import HumanGateVerifier
+from .scene_verifier import SceneVerifier
 from .test_verifier import TestVerifier
 
 __all__ = [
@@ -34,6 +35,7 @@ __all__ = [
     "DesignConsistencyVerifier",
     "EditorBootVerifier",
     "HumanGateVerifier",
+    "SceneVerifier",
     "TestVerifier",
     "Verifier",
     "VerifyContext",

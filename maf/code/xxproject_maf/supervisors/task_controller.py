@@ -163,9 +163,15 @@ class TaskController:
                 failure_summary=apply_result.error or "apply failed",
             )
 
-        # 3. Deterministic verifier loop (build, test, editor_boot, ...).
+        # 3. Deterministic verifier loop (build, test, editor_boot, scene, ...).
         verify_outcomes: list[VerifyOutcome] = []
-        verify_ctx = VerifyContext(task_id=ctx.task_id)
+        # V8: forward the just-applied mcp_batch (if any) so SceneVerifier
+        # can cross-check expected entity names against the live scene.
+        # Other verifiers ignore the field.
+        verify_ctx = VerifyContext(
+            task_id=ctx.task_id,
+            mcp_batch=spec_result.mcp_batch,
+        )
         deterministic_failed = False
         for v in self.deterministic_verifiers:
             outcome = v.verify(verify_ctx)
