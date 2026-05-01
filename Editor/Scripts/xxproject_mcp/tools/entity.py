@@ -40,20 +40,33 @@ from ..registry import mcp_tool
 
 
 def _eid_from_str(s: str) -> Any:
-    """``"42" → az.entity.EntityId(42)``. Empty → invalid EntityId."""
+    """``"42" → az.entity.EntityId(42)``. Empty → invalid EntityId.
+
+    Tolerant of the ``"[42]"`` form too — that's what ``EntityId.ToString()``
+    returns in this O3DE binding; we strip the brackets so a value emitted
+    by ``entity_create`` round-trips cleanly back through other tools.
+    """
     az = _azlmbr_shim.get()
     if not s:
         return az.entity.EntityId()
-    return az.entity.EntityId(int(s))
+    return az.entity.EntityId(int(s.strip("[]")))
 
 
 def _eid_to_str(entity_id: Any) -> str:
-    """``EntityId → decimal string``. Engine has shipped both ``int()``
-    and ``ToString()`` paths; try both."""
+    """``EntityId → decimal string``. Engine has shipped multiple forms:
+
+      - ``int(eid)`` works in classic AzCore python binding → bare decimal
+      - ``eid.ToString()`` works in newer / this build → returns ``"[N]"``
+        with brackets that we strip for a consistent bare-decimal wire format
+
+    Stripping the brackets means downstream ``entity_destroy`` /
+    ``entity_set_parent`` / etc. don't need special handling — they
+    just call ``_eid_from_str`` and parse it back.
+    """
     try:
         return str(int(entity_id))
     except (TypeError, ValueError):
-        return entity_id.ToString()
+        return str(entity_id.ToString()).strip("[]")
 
 
 def _eid_is_valid(eid: Any) -> bool:
