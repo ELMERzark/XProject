@@ -93,6 +93,26 @@ Worked example:
        Editor recognizes the component, exposes m_moveSpeed / m_jumpForce).
     2. (optional, only if user asked for tests) add one ``test_writer`` task
        exercising movement + jump end-to-end.
+
+When to add a ``script_writer`` task (Lua + ScriptEvents):
+- The feature exposes runtime values that **designers will tweak in scripts**,
+  not in the C++ Component property tree. Examples: enemy AI behavior trees,
+  ability rotations, dialogue branching, level scripts that hook gameplay
+  events.
+- The feature defines a public *event vocabulary* (e.g. ``OnPlayerHit``,
+  ``OnQuestStarted``) that scripts will subscribe to — emit a parallel
+  ``script_writer`` task for the matching ``Assets/Scripts/<name>.scriptevents``
+  contract + a thin Lua handler stub.
+- The script_writer task ``depends_on`` the ``gameplay_programmer`` task that
+  exposes the BehaviorContext binding (otherwise the Lua side has nothing to
+  call into).
+
+When **NOT** to add ``script_writer``:
+- Pure C++ infra (memory pools, math utilities, internal state machines,
+  EBus glue) — no designer surface, no scripting hook needed.
+- The user's feature text doesn't mention scripts / Lua / designer tunability
+  AND the feature is a bag of internal Components. Don't proactively invent
+  a Lua surface just because it could exist.
 """.strip()
 
 

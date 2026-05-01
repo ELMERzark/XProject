@@ -532,3 +532,39 @@ def test_output_format_documents_depends_on():
     assert "1-based positions" in _OUTPUT_FORMAT
     # Cycle / out-of-range mentioned so LLM knows the constraints.
     assert "cycle" in _OUTPUT_FORMAT.lower()
+
+
+# --- script_writer guidance (Lua / ScriptEvents) ---
+
+
+def test_default_role_documents_when_to_emit_script_writer():
+    """Without explicit guidance the LLM never emits script_writer (zero hits
+    across 9 stress smokes). The prompt now tells it WHEN to consider it
+    so designer-tunable features actually grow a Lua surface."""
+    from xxproject_maf.supervisors.feature_supervisor import _DEFAULT_ROLE
+    assert "script_writer" in _DEFAULT_ROLE
+    # Mentions the actual triggers — designer tunability + script-facing events.
+    lower = _DEFAULT_ROLE.lower()
+    assert "designer" in lower
+    assert "lua" in lower or "scriptevents" in lower
+
+
+def test_default_role_warns_against_proactive_script_writer():
+    """The opposite failure mode: emitting Lua tasks for pure C++ infra.
+    Prompt must include a ``NOT`` clause so internal state machines /
+    memory pools / EBus glue don't grow phantom Lua tasks."""
+    from xxproject_maf.supervisors.feature_supervisor import _DEFAULT_ROLE
+    # The "NOT" guidance section exists.
+    assert "NOT" in _DEFAULT_ROLE
+    # And mentions the kind of feature where Lua should be skipped.
+    lower = _DEFAULT_ROLE.lower()
+    assert "infra" in lower or "internal" in lower
+
+
+def test_default_role_links_script_writer_to_dependency_pattern():
+    """script_writer task should depend on the C++ task that exposes
+    BehaviorContext — otherwise the Lua side has nothing to call."""
+    from xxproject_maf.supervisors.feature_supervisor import _DEFAULT_ROLE
+    assert "BehaviorContext" in _DEFAULT_ROLE
+    # And the dep relationship is spelled out.
+    assert "depends_on" in _DEFAULT_ROLE
