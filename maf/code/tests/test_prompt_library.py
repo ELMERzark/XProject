@@ -194,3 +194,62 @@ def test_real_build_domain_lead_uses_default_role_in_library():
     # If prompts/generic.md is present, default lookup should resolve.
     if "generic" in lead.known_roles():
         assert lead.default_role == "generic"
+
+
+# --- V7: role-aware max_tokens overrides ---
+
+
+def test_default_role_max_tokens_assigns_bigger_budget_to_test_writer():
+    """V7: test_writer / doc_writer / system_designer get bigger max_tokens
+    by default because their natural output bursts past 4096 (V6 stress smoke
+    saw test_writer hit cap × 3 attempts, all truncated)."""
+    from xxproject_maf.supervisors.prompt_library import DEFAULT_ROLE_MAX_TOKENS
+    prompts = {
+        "test_writer": "test_writer persona",
+        "doc_writer": "doc_writer persona",
+        "system_designer": "system_designer persona",
+        "gameplay_programmer": "gameplay_programmer persona",
+    }
+    reg = build_specialist_registry(prompts, max_tokens=4096)
+    assert reg["test_writer"].max_tokens == DEFAULT_ROLE_MAX_TOKENS["test_writer"]
+    assert reg["doc_writer"].max_tokens == DEFAULT_ROLE_MAX_TOKENS["doc_writer"]
+    assert reg["system_designer"].max_tokens == DEFAULT_ROLE_MAX_TOKENS["system_designer"]
+    assert reg["test_writer"].max_tokens > 4096   # actually bigger than default
+    # Roles with no override fall back to the global ``max_tokens``.
+    assert reg["gameplay_programmer"].max_tokens == 4096
+
+
+def test_max_tokens_by_role_caller_override_wins():
+    """Caller-provided ``max_tokens_by_role`` takes precedence over defaults."""
+    prompts = {
+        "test_writer": "test_writer persona",
+        "gameplay_programmer": "gameplay_programmer persona",
+    }
+    reg = build_specialist_registry(
+        prompts,
+        max_tokens=4096,
+        max_tokens_by_role={"gameplay_programmer": 16384, "test_writer": 2048},
+    )
+    assert reg["test_writer"].max_tokens == 2048
+    assert reg["gameplay_programmer"].max_tokens == 16384
+
+
+def test_max_tokens_by_role_empty_dict_disables_defaults():
+    """Passing ``max_tokens_by_role={}`` opts out of DEFAULT_ROLE_MAX_TOKENS
+    entirely — every specialist gets the global ``max_tokens``."""
+    prompts = {
+        "test_writer": "test_writer persona",
+        "doc_writer": "doc_writer persona",
+    }
+    reg = build_specialist_registry(prompts, max_tokens=4096, max_tokens_by_role={})
+    assert reg["test_writer"].max_tokens == 4096
+    assert reg["doc_writer"].max_tokens == 4096
+
+
+def test_build_domain_lead_propagates_role_max_tokens(tmp_path: Path):
+    (tmp_path / "test_writer.md").write_text("test_writer persona body" * 5, encoding="utf-8")
+    (tmp_path / "gameplay_programmer.md").write_text("gameplay persona body" * 5, encoding="utf-8")
+    lead = build_domain_lead(prompts_dir=tmp_path, max_tokens=4096)
+    # test_writer picked up the V7 override (8192 default), gameplay didn't.
+    assert lead.specialists["test_writer"].max_tokens > 4096
+    assert lead.specialists["gameplay_programmer"].max_tokens == 4096

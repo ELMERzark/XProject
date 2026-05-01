@@ -12,10 +12,11 @@ This module:
   - :func:`build_domain_lead`         the convenience that ties them
                                        together for ``maf run``
 
-We intentionally don't add YAML frontmatter (model / max_tokens / temperature
-overrides per role) in γ.5. All specialists in the library share one LLM
-config; differentiation is via the prompt body. If per-role parameter knobs
-become necessary later, frontmatter is the obvious extension point.
+V7 added per-role ``max_tokens`` overrides (``DEFAULT_ROLE_MAX_TOKENS``):
+test_writer / doc_writer get bigger budgets because their natural output
+(unit tests, design docs) hits 4096 cap easily and gets truncated. The
+override map is consulted at registry build time — pass
+``max_tokens_by_role`` to override or extend.
 
 Files starting with ``_`` or ``.`` are skipped — useful for ``_README.md``
 notes that document the directory itself.
@@ -66,22 +67,45 @@ def load_prompts(prompts_dir: Optional[PathLike] = None) -> dict[str, str]:
     return out
 
 
+# V7: per-role max_tokens overrides. Roles whose natural output is bigger
+# than one .h+.cpp pair (tests, design docs) need more headroom than the
+# default 4096 or they hit ``finish_reason=length`` and the JSON gets
+# truncated. Numbers tuned from the V6 stress smoke (test_writer hit
+# 4096 cap × 3 attempts on a 2-component test task).
+DEFAULT_ROLE_MAX_TOKENS: dict[str, int] = {
+    "test_writer": 8192,
+    "doc_writer": 6144,
+    "system_designer": 6144,
+}
+
+
 def build_specialist_registry(
     prompts: dict[str, str],
     *,
     model: str = DEFAULT_MODEL,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    max_tokens_by_role: Optional[dict[str, int]] = None,
     temperature: float = DEFAULT_TEMPERATURE,
     timeout_sec: float = 120.0,
     llm_client: Any = None,
     audit_dir: Optional[Path] = None,
 ) -> dict[str, LLMSpecialist]:
-    """Instantiate one :class:`LLMSpecialist` per role using its prompt body."""
+    """Instantiate one :class:`LLMSpecialist` per role using its prompt body.
+
+    Per-role ``max_tokens`` is looked up via ``max_tokens_by_role`` (caller
+    override) → :data:`DEFAULT_ROLE_MAX_TOKENS` → ``max_tokens`` (the global
+    default). Pass ``max_tokens_by_role={}`` to disable defaults entirely.
+    """
+    role_overrides = (
+        max_tokens_by_role
+        if max_tokens_by_role is not None
+        else DEFAULT_ROLE_MAX_TOKENS
+    )
     return {
         role: LLMSpecialist(
             role=prompt_text,
             model=model,
-            max_tokens=max_tokens,
+            max_tokens=role_overrides.get(role, max_tokens),
             temperature=temperature,
             timeout_sec=timeout_sec,
             llm_client=llm_client,
@@ -97,6 +121,7 @@ def build_domain_lead(
     default_role: str = "generic",
     model: str = DEFAULT_MODEL,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    max_tokens_by_role: Optional[dict[str, int]] = None,
     temperature: float = DEFAULT_TEMPERATURE,
     timeout_sec: float = 120.0,
     llm_client: Any = None,
@@ -110,14 +135,16 @@ def build_domain_lead(
     + early bootstrapping; a real ``maf run`` will fail loudly via
     :class:`DomainLead`'s "no specialist for role" refusal path.
 
-    All specialists share the same LLM config (``model`` / ``max_tokens`` /
-    ``temperature``); differentiation lives in their prompt bodies.
+    Specialists share the same model / temperature / timeout; ``max_tokens``
+    is per-role (V7) via ``max_tokens_by_role`` then
+    :data:`DEFAULT_ROLE_MAX_TOKENS`, falling back to the global ``max_tokens``.
     """
     prompts = load_prompts(prompts_dir)
     registry = build_specialist_registry(
         prompts,
         model=model,
         max_tokens=max_tokens,
+        max_tokens_by_role=max_tokens_by_role,
         temperature=temperature,
         timeout_sec=timeout_sec,
         llm_client=llm_client,

@@ -380,3 +380,155 @@ def test_default_role_caps_complexity_at_10_with_split_advice():
     assert "user" in _DEFAULT_ROLE.lower()
     # Hints at user-driven splitting.
     assert "maf add" in _DEFAULT_ROLE
+
+
+# --- V7: depends_on schema + topological sort ---
+
+
+def test_depends_on_parsed_from_llm_payload():
+    """LLM emits ``depends_on: [1]`` → blueprint exposes ``(1,)``."""
+    payload = {
+        "summary": "bus then component",
+        "tasks": [
+            {"title": "Create FooBus.h", "description": "...",
+             "specialist_role": "engine_integration", "depends_on": []},
+            {"title": "Implement FooComponent", "description": "...",
+             "specialist_role": "gameplay_programmer", "depends_on": [1]},
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    assert len(out.blueprints) == 2
+    assert out.blueprints[0].depends_on == ()
+    assert out.blueprints[1].depends_on == (1,)
+
+
+def test_topo_sort_reorders_when_llm_emits_consumer_before_producer():
+    """The LLM emits Component first, Bus second, but Component depends on Bus.
+    The sort flips them so the Bus runs first — this is the V6 snapshot
+    pre-condition (Bus must exist on disk so Component's snapshot picks it up)."""
+    payload = {
+        "summary": "out of order on purpose",
+        "tasks": [
+            # Position 1: consumer
+            {"title": "Implement FooComponent", "description": "...",
+             "specialist_role": "gameplay_programmer", "depends_on": [2]},
+            # Position 2: producer
+            {"title": "Create FooBus.h", "description": "...",
+             "specialist_role": "engine_integration", "depends_on": []},
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    titles = [bp.title for bp in out.blueprints]
+    assert titles[0].startswith("Create FooBus")
+    assert titles[1].startswith("Implement FooComponent")
+
+
+def test_topo_sort_is_stable_when_no_deps():
+    """Without any deps, original LLM emission order is preserved verbatim."""
+    payload = {
+        "summary": "three independent tasks",
+        "tasks": [
+            {"title": "Task A", "description": "..."},
+            {"title": "Task B", "description": "..."},
+            {"title": "Task C", "description": "..."},
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    assert [bp.title for bp in out.blueprints] == ["Task A", "Task B", "Task C"]
+
+
+def test_topo_sort_respects_chain_deps():
+    """A → B → C dep chain (3 → depends on 2 → depends on 1) sorts to 1, 2, 3
+    even when LLM emits in another order."""
+    payload = {
+        "summary": "chain",
+        "tasks": [
+            {"title": "C", "description": "...", "depends_on": [2]},  # pos 1
+            {"title": "B", "description": "...", "depends_on": [3]},  # pos 2
+            {"title": "A", "description": "...", "depends_on": []},   # pos 3
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    assert [bp.title for bp in out.blueprints] == ["A", "B", "C"]
+
+
+def test_cycle_in_depends_on_triggers_fallback():
+    """1 → depends on 2, 2 → depends on 1 → cycle → fallback to single-task plan."""
+    payload = {
+        "summary": "cyclic",
+        "tasks": [
+            {"title": "first", "description": "...", "depends_on": [2]},
+            {"title": "second", "description": "...", "depends_on": [1]},
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    assert out.used_fallback is True
+    assert "cycle" in (out.error or "").lower() or "depends_on" in (out.error or "").lower()
+    # Fallback always emits exactly one task.
+    assert len(out.blueprints) == 1
+
+
+def test_self_dep_triggers_fallback():
+    payload = {
+        "summary": "self-loop",
+        "tasks": [
+            {"title": "alone", "description": "...", "depends_on": [1]},
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    assert out.used_fallback is True
+
+
+def test_out_of_range_dep_triggers_fallback():
+    payload = {
+        "summary": "bad ref",
+        "tasks": [
+            {"title": "x", "description": "...", "depends_on": [99]},
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    assert out.used_fallback is True
+
+
+def test_zero_or_negative_deps_silently_dropped():
+    """LLM occasionally emits 0-based indices or strings; coerce-and-skip them
+    rather than refuse the whole decomposition for an off-by-one mistake."""
+    payload = {
+        "summary": "garbage deps",
+        "tasks": [
+            {"title": "A", "description": "...", "depends_on": [0, -3, "two", 2]},
+            {"title": "B", "description": "...", "depends_on": []},
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    # A's ``depends_on`` after coercion: just (2,) — 0/negative/string dropped.
+    assert out.blueprints[1].title == "A"  # B comes first because A still depends on B
+    # And B's depends_on stays empty.
+    assert out.blueprints[0].title == "B"
+
+
+def test_topo_sort_diamond_pattern():
+    """A produces, B and C consume A, D consumes both B and C → A first,
+    B and C in original order, D last."""
+    payload = {
+        "summary": "diamond",
+        "tasks": [
+            {"title": "A_bus", "description": "...", "depends_on": []},
+            {"title": "B_component", "description": "...", "depends_on": [1]},
+            {"title": "C_component", "description": "...", "depends_on": [1]},
+            {"title": "D_test", "description": "...", "depends_on": [2, 3]},
+        ],
+    }
+    out = FeatureSupervisor(llm_client=_client(content=json.dumps(payload))).decompose(_seed_feature())
+    titles = [bp.title for bp in out.blueprints]
+    assert titles[0] == "A_bus"
+    assert titles[3] == "D_test"
+    assert set(titles[1:3]) == {"B_component", "C_component"}
+
+
+def test_output_format_documents_depends_on():
+    from xxproject_maf.supervisors.feature_supervisor import _OUTPUT_FORMAT
+    assert "depends_on" in _OUTPUT_FORMAT
+    assert "1-based positions" in _OUTPUT_FORMAT
+    # Cycle / out-of-range mentioned so LLM knows the constraints.
+    assert "cycle" in _OUTPUT_FORMAT.lower()

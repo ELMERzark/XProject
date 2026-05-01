@@ -179,6 +179,25 @@ class LLMSpecialist(Specialist):
                 result.error or "no text",
             )
 
+        # V7: ``finish_reason == "length"`` means the model hit max_tokens before
+        # closing its JSON block. The remaining text is structurally truncated
+        # (string mid-quote, dict missing closing brace, etc.) and lenient-parse
+        # cannot reconstruct it. Return refusal early so the next attempt's
+        # prior_errors gets a clear "truncated" signal — TaskController can then
+        # tell the LLM to shrink output rather than re-parsing the same garbage.
+        if result.finish_reason == "length":
+            return (
+                SpecialistResult(
+                    ok=False,
+                    refusal_reason=(
+                        f"LLM output truncated at max_tokens={self.max_tokens} "
+                        "(finish_reason=length). Reduce scope: write fewer files "
+                        "per task, shorten comments, drop verbose examples."
+                    ),
+                ),
+                "output truncated at max_tokens",
+            )
+
         raw = extract_json_block(result.text) or result.text.strip()
         # Strict ``json.loads`` first; on failure, ``parse_json_lenient``
         # will iteratively escape stray double quotes inside string values

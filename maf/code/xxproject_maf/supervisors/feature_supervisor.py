@@ -107,14 +107,17 @@ You MUST reply with EXACTLY one fenced ```json block in this schema:
       "title": "implement PlayerControllerComponent skeleton",
       "description": "Create Gem/Source/CoreLoop/PlayerControllerComponent.h/.cpp ...",
       "specialist_role": "gameplay_programmer",
-      "requires_human_gate": false
+      "requires_human_gate": false,
+      "depends_on": []
     }
   ]
 }
 ```
 
 Strict rules:
-- ``tasks`` MUST be a non-empty list, ordered (earliest first).
+- ``tasks`` MUST be a non-empty list. Order earliest-first; the controller
+  topologically sorts by ``depends_on`` so the listed order matters only
+  when no deps are declared.
 - ``title`` <= 120 chars, no trailing periods, sentence-case.
 - ``description`` is what the specialist will read; include constraints,
   file paths if known, and acceptance criteria. Keep under 600 chars.
@@ -124,6 +127,16 @@ Strict rules:
   ``generic``. Future phases will validate against a prompt library.
 - ``requires_human_gate`` is ``true`` only for hand-feel / aesthetic / final
   release decisions that genuinely need a human; default ``false``.
+- ``depends_on`` is a list of **1-based positions** of OTHER tasks in this
+  same list that MUST run first. Use this whenever a later task consumes
+  an artifact (EBus header, design doc) the earlier task creates. Empty
+  list = "no deps". Most common pattern:
+    * an ``engine_integration`` Bus task → comes first, ``depends_on: []``
+    * each ``gameplay_programmer`` Component task that ``BusConnect``s
+      that bus → ``depends_on: [<bus_task_position>]``
+    * a ``test_writer`` task for a Component → ``depends_on: [<component_task_position>]``
+  Self-references and cycles are forbidden — the controller will reject
+  the decomposition and fall back to a 1-task plan.
 - Output the JSON BLOCK ONLY. No prose before or after.
 """.strip()
 
@@ -136,6 +149,71 @@ class TaskBlueprint:
     description: str
     specialist_role: str = "generic"
     requires_human_gate: bool = False
+    # 1-based positions in the SAME decomposition's task list that must
+    # complete before this task runs. Empty = no deps. V7: lets EBus tasks
+    # land before Component tasks consuming them. The controller does a
+    # topological sort post-parse; cycles / out-of-range refs trigger
+    # fallback to the 1-task plan.
+    depends_on: tuple[int, ...] = ()
+
+
+def _topo_sort_blueprints(
+    blueprints: list[TaskBlueprint],
+) -> tuple[list[TaskBlueprint], Optional[str]]:
+    """Return ``blueprints`` reordered so each task comes after its deps.
+
+    ``depends_on`` in each blueprint is a list of **1-based positions**
+    pointing at OTHER entries in this same list. Within an unordered group
+    we preserve the LLM's original emission order — predictability matters
+    for audit. Returns ``(sorted, None)`` on success or ``([], error_msg)``
+    on cycle / out-of-range / self-dep so the supervisor can fall back.
+    """
+    n = len(blueprints)
+    # Validate refs: 1..n, no self.
+    for i, bp in enumerate(blueprints, start=1):
+        for d in bp.depends_on:
+            if d < 1 or d > n:
+                return [], f"task {i} depends_on out-of-range position {d} (n={n})"
+            if d == i:
+                return [], f"task {i} depends on itself"
+
+    # Kahn's algorithm with stable ordering: among ready nodes, pick the
+    # smallest original index. That keeps the LLM's choice when no dep
+    # forces reordering — cleaner audit + minimal surprise.
+    indeg = [len(bp.depends_on) for bp in blueprints]
+    # Reverse adjacency: who depends on me?
+    rev: list[list[int]] = [[] for _ in range(n)]
+    for i, bp in enumerate(blueprints):
+        for d in bp.depends_on:
+            rev[d - 1].append(i)
+
+    ready = sorted(i for i in range(n) if indeg[i] == 0)
+    out: list[TaskBlueprint] = []
+    while ready:
+        i = ready.pop(0)
+        out.append(blueprints[i])
+        for j in rev[i]:
+            indeg[j] -= 1
+            if indeg[j] == 0:
+                # Insert keeping ``ready`` sorted ascending.
+                _insort(ready, j)
+
+    if len(out) != n:
+        # Some indeg > 0 still — cycle exists.
+        return [], "depends_on contains a cycle"
+    return out, None
+
+
+def _insort(arr: list[int], val: int) -> None:
+    """Tiny ascending-sorted insort — std bisect would do but adds an import."""
+    lo, hi = 0, len(arr)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if arr[mid] < val:
+            lo = mid + 1
+        else:
+            hi = mid
+    arr.insert(lo, val)
 
 
 @dataclass(frozen=True)
@@ -278,6 +356,15 @@ class FeatureSupervisor:
         if not blueprints:
             return self._fallback(feature, reason="no valid task entries after filtering")
 
+        # V7: topo-sort by depends_on. The LLM may emit tasks in arbitrary
+        # order (and historically did — see smoke #5 where Component task
+        # came before its Bus task); the controller must run them in dep
+        # order so each task's snapshot includes the artifacts it needs.
+        sorted_bps, sort_err = _topo_sort_blueprints(blueprints)
+        if sort_err is not None:
+            return self._fallback(feature, reason=f"depends_on invalid: {sort_err}")
+        blueprints = sorted_bps
+
         return (
             DecomposeResult(
                 blueprints=tuple(blueprints),
@@ -303,11 +390,23 @@ class FeatureSupervisor:
         if not role.replace("_", "").isalnum():
             role = "generic"
         requires_gate = bool(item.get("requires_human_gate"))
+        # V7: depends_on is a list of 1-based positions. Coerce ints, drop
+        # garbage silently — out-of-range / cycle validation happens later
+        # at the whole-list level where we have indices.
+        deps_raw = item.get("depends_on") or []
+        deps: list[int] = []
+        if isinstance(deps_raw, list):
+            for d in deps_raw:
+                if isinstance(d, bool):
+                    continue   # bool is an int subclass — guard explicitly
+                if isinstance(d, int) and d > 0:
+                    deps.append(d)
         return TaskBlueprint(
             title=title,
             description=description,
             specialist_role=role,
             requires_human_gate=requires_gate,
+            depends_on=tuple(deps),
         )
 
     # --- fallback ---

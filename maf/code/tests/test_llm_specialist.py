@@ -68,8 +68,15 @@ class _Completions:
         return self._response
 
 
-def _client(*, content: str = "", exc: Exception | None = None) -> Any:
-    response = _Resp(choices=[_Choice(message=_Msg(content=content))])
+def _client(
+    *,
+    content: str = "",
+    exc: Exception | None = None,
+    finish_reason: str = "stop",
+) -> Any:
+    response = _Resp(
+        choices=[_Choice(message=_Msg(content=content), finish_reason=finish_reason)]
+    )
     capture: dict = {}
     return type("C", (), {
         "chat": type("Chat", (), {
@@ -424,3 +431,38 @@ def test_chinese_content_round_trip():
     assert spec.summary == "添加玩家组件"
     assert spec.files[0][0] == "Gem/Source/CoreLoop/玩家.h"
     assert "玩家 header" in spec.files[0][1]
+
+
+# --- V7: completion-token truncation early-exit ---
+
+
+def test_truncation_finish_length_returns_refusal_not_lenient_parse():
+    """V7: ``finish_reason='length'`` means the LLM hit max_tokens mid-output.
+    The remaining text is structurally garbage; lenient parse cannot save it.
+    Specialist must return a clean refusal with an actionable hint."""
+    # Even if the partial text looks JSON-ish, length=truncated → refusal.
+    truncated_json = '{"ok": true, "summary": "...", "files": [{"path": "Gem/Source/Foo.h", "content": "// truncated mid-comment'
+    client = _client(content=truncated_json, finish_reason="length")
+    spec = LLMSpecialist(llm_client=client, max_tokens=4096).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "truncated" in spec.refusal_reason.lower()
+    assert "max_tokens=4096" in spec.refusal_reason
+    # Hint must mention scope reduction so next attempt knows what to do.
+    assert "reduce scope" in spec.refusal_reason.lower()
+    assert "fewer" in spec.refusal_reason.lower() or "shorten" in spec.refusal_reason.lower()
+
+
+def test_truncation_refusal_propagates_max_tokens_value():
+    """The ``max_tokens=N`` in the refusal reason must reflect this specialist's
+    actual budget so role-aware overrides (V7 part 2) show through."""
+    client = _client(content="garbage", finish_reason="length")
+    spec = LLMSpecialist(llm_client=client, max_tokens=8192).produce_spec(_ctx())
+    assert "max_tokens=8192" in spec.refusal_reason
+
+
+def test_finish_stop_takes_lenient_path_normally():
+    """Sanity: ``finish_reason='stop'`` keeps the existing leniency behavior."""
+    payload = {"ok": True, "summary": "ok", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload), finish_reason="stop")
+    spec = LLMSpecialist(llm_client=client).produce_spec(_ctx())
+    assert spec.ok
