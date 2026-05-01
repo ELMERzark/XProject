@@ -42,13 +42,29 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args) -> None:   # noqa: A002, N802
         pass
 
+    def handle_one_request(self) -> None:
+        """Wrap the base impl to swallow client-side disconnects so the
+        Editor console doesn't get spammed with WinError 10053 etc.
+        when stop() races an in-flight request."""
+        try:
+            super().handle_one_request()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # Client gone — see _send_json comment.
+            self.close_connection = True
+
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # Client disconnected before we finished writing (curl ^C,
+            # browser tab closed, server.stop() racing in-flight reqs).
+            # Nothing to do — swallowing keeps the Editor console clean.
+            pass
 
     def do_GET(self) -> None:    # noqa: N802 (BaseHTTPRequestHandler convention)
         if self.path == "/health":
