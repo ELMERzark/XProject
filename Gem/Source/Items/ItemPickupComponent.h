@@ -3,10 +3,14 @@
 #include <AzCore/Component/Component.h>
 #include <AzCore/Component/EntityId.h>
 #include <AzCore/Component/TickBus.h>
+#include <AzCore/Math/Vector3.h>
 #include <AzCore/std/string/string.h>
-#include <AzFramework/Physics/PhysicsSystemBus.h>
-#include <AzFramework/Physics/Common/PhysicsEvents.h>
-#include <AzFramework/Physics/Common/PhysicsTypes.h>
+#include <AzCore/std/containers/vector.h>
+
+namespace AZ
+{
+    class ReflectContext;
+}
 
 namespace XXProject
 {
@@ -17,7 +21,7 @@ namespace XXProject
         , public AZ::TickBus::Handler
     {
     public:
-        AZ_COMPONENT(ItemPickupComponent, "{E5F6A7B8-C9D0-4E1F-A2B3-C4D5E6F7A8B9}");
+        AZ_COMPONENT(ItemPickupComponent, "{E7EBF306-F432-4529-9522-F71B0869C7FD}");
 
         ItemPickupComponent() = default;
         ~ItemPickupComponent() override = default;
@@ -38,22 +42,23 @@ namespace XXProject
         // TickBus::Handler
         void OnTick(float deltaTime, AZ::ScriptTimePoint time) override;
 
-        //! Called when a physics collision event occurs.
-        void OnCollisionBegin(const AzPhysics::CollisionEvent& collisionEvent);
-
         //! The item entity ID that this pickup represents (the item to add to inventory).
         AZ::EntityId m_itemEntityId;
 
-        //! The pickup range (radius) for detection.
+        //! The entity ID of the player/inventory owner that can pick up this item.
+        AZ::EntityId m_ownerEntityId;
+
+        //! The pickup range (radius) in world units.
         float m_pickupRange = 2.0f;
 
-        //! Whether the pickup has already been collected.
-        bool m_collected = false;
+        //! Whether the item has already been picked up (to prevent double-pickup).
+        bool m_pickedUp = false;
 
-        //! Handle to the physics trigger shape.
-        AzPhysics::SimulatedBodyHandle m_triggerBodyHandle = AzPhysics::InvalidSimulatedBodyHandle;
+        //! Whether to auto-destroy the pickup entity after successful pickup.
+        bool m_destroyOnPickup = true;
 
-        //! Connection to physics collision events.
-        AzPhysics::SystemEvents::OnCollisionBeginEvent::Handler m_collisionBeginHandler;
+    private:
+        //! Perform the pickup logic: add item to owner's inventory and notify.
+        void AttemptPickup();
     };
 } // namespace XXProject
