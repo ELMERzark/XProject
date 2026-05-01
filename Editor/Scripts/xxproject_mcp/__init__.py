@@ -48,3 +48,14 @@ def status() -> str:
     """``import xxproject_mcp; xxproject_mcp.status()``"""
     from . import bootstrap
     return bootstrap.server_status()
+
+
+def probe() -> str:
+    """``import xxproject_mcp; print(xxproject_mcp.probe())``
+
+    Dumps the azlmbr surface so we can see what bus / tick / entity API
+    this Editor build exposes. Run this when ``start()`` reports a
+    "tick handler not installed" warning — the output identifies which
+    binding name to wire against."""
+    from . import bootstrap
+    return bootstrap.probe_azlmbr()

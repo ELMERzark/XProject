@@ -30,16 +30,48 @@ _tick_handler: Optional[Any] = None
 
 def _install_tick_handler() -> Any:
     """Register a tick callback so ``GLOBAL_DISPATCHER.drain_once`` runs
-    each frame. Editor's TickBus dispatches at frame rate (~60Hz typical)
-    which is plenty of throughput for map building.
+    each frame. Editor's TickBus dispatches at frame rate (~60Hz typical).
 
     Returns an opaque handle the caller stores; passing it back to
     :func:`_uninstall_tick_handler` releases the bus connection.
-    """
-    import azlmbr.bus    # type: ignore
-    import azlmbr.tick   # type: ignore
+    Raises ``RuntimeError`` if no tick API surface can be discovered —
+    caller is expected to start the server anyway with a degraded-mode
+    warning so the user can at least probe ``/health`` and pure-Python
+    tools while we figure out the right binding.
 
-    class _Tick(azlmbr.tick.TickBusHandler):
+    O3DE ships azlmbr's submodules differently across builds (sometimes
+    flat module with ``tick`` as an attribute already loaded, sometimes
+    as a real package). We try the most-common shapes and fall back
+    politely.
+    """
+    # Probe 1: ``azlmbr`` already exposes ``tick`` as an attribute (flat
+    # module shape — what newer / single-extension builds do).
+    import azlmbr   # type: ignore
+    tick_mod = getattr(azlmbr, "tick", None)
+
+    # Probe 2: try real submodule import — works when azlmbr is a package.
+    if tick_mod is None:
+        try:
+            import azlmbr.tick as _tm   # type: ignore
+            tick_mod = _tm
+        except (ImportError, ModuleNotFoundError):
+            pass
+
+    if tick_mod is None:
+        raise RuntimeError(
+            "no tick bus surface found on azlmbr. "
+            "Check `dir(azlmbr)` in the Python console and report back — "
+            "the binding name has likely shifted in this O3DE build."
+        )
+
+    handler_cls = getattr(tick_mod, "TickBusHandler", None)
+    if handler_cls is None:
+        raise RuntimeError(
+            f"azlmbr.tick exists ({tick_mod!r}) but TickBusHandler is missing. "
+            f"dir(azlmbr.tick): {sorted(x for x in dir(tick_mod) if not x.startswith('_'))}"
+        )
+
+    class _Tick(handler_cls):
         def __init__(self) -> None:
             super().__init__()
             self.connect()
@@ -61,21 +93,35 @@ def _uninstall_tick_handler(handle: Any) -> None:
 
 def start_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> str:
     """Idempotent. Returns a one-line human-readable status string for
-    the Editor menu to surface in the log panel."""
+    the Editor menu to surface in the log panel.
+
+    Two-stage failure tolerance: if the tick handler can't be installed
+    (azlmbr API surface mismatch), we STILL start the HTTP listener so
+    the user can verify ``/health`` and call inline tools (``ping``,
+    ``list_tools``). Main-thread tools will time out — clearly labeled
+    in the returned status string.
+    """
     global _tick_handler
 
     # Tools self-register at import — must happen before listener accepts.
     from . import tools    # noqa: F401
 
+    tick_msg = ""
     if _tick_handler is None:
         try:
             _tick_handler = _install_tick_handler()
-        except RuntimeError as exc:
-            # Almost always: ``azlmbr`` not importable → not running in Editor.
-            return f"MCP start FAILED: {exc}"
+        except Exception as exc:    # noqa: BLE001 — never block server boot on tick wiring
+            tick_msg = (
+                f" [WARNING: tick handler not installed ({type(exc).__name__}: {exc}); "
+                "main-thread tools (entity/component/batch) will TIME OUT, "
+                "but /health and inline tools (ping, list_tools) work]"
+            )
 
     srv = _server.start(host=host, port=port)
-    return f"MCP server listening on http://{srv.server_address[0]}:{srv.server_address[1]}"
+    return (
+        f"MCP server listening on http://{srv.server_address[0]}:{srv.server_address[1]}"
+        + tick_msg
+    )
 
 
 def stop_server() -> str:
@@ -95,3 +141,33 @@ def server_status() -> str:
     if _server.is_running():
         return f"MCP RUNNING (pending={GLOBAL_DISPATCHER.pending_count()})"
     return "MCP not running"
+
+
+def probe_azlmbr() -> str:
+    """Dump the shape of ``azlmbr`` and its expected sub-surfaces. Run
+    this when bootstrap can't find the bus / tick / entity APIs — the
+    output tells us what to wire against on this build.
+
+        >>> import xxproject_mcp.bootstrap as b
+        >>> print(b.probe_azlmbr())
+
+    Returns a multi-line string suitable for pasting into a chat /
+    issue. Doesn't touch any bus — pure introspection."""
+    lines: list[str] = []
+    try:
+        import azlmbr   # type: ignore
+    except ImportError as exc:
+        return f"azlmbr not importable: {exc}"
+
+    lines.append(f"azlmbr.__file__: {getattr(azlmbr, '__file__', '(none — built-in)')}")
+    top = sorted(x for x in dir(azlmbr) if not x.startswith("_"))
+    lines.append(f"top-level attrs ({len(top)}): {top}")
+
+    for name in ("bus", "tick", "entity", "editor", "components", "math"):
+        attr = getattr(azlmbr, name, None)
+        if attr is None:
+            lines.append(f"  azlmbr.{name}: MISSING (try `import azlmbr.{name}` separately)")
+            continue
+        sub = sorted(x for x in dir(attr) if not x.startswith("_"))
+        lines.append(f"  azlmbr.{name}: present, {len(sub)} attrs — {sub[:20]}{'...' if len(sub) > 20 else ''}")
+    return "\n".join(lines)
