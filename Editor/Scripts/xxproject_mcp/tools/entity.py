@@ -59,20 +59,28 @@ def _vec3(values: Optional[list[float]]) -> Any:
 def entity_create(args: dict) -> dict:
     """args: ``{"name": str, "parent_id"?: str, "position"?: [x,y,z]}``.
 
-    Returns ``{"entity_id": "<id>", "name": str}``."""
+    Returns ``{"entity_id": "<id>", "name": str}``.
+
+    Implementation note: O3DE's editor-side entity creation lives on
+    ``EditorEntityContextRequestBus.CreateEditorEntity(name)``. The
+    older ``ToolsApplicationRequestBus.CreateNewEntity`` is not
+    consistently bound to Python across versions; the Context bus is.
+    """
     az = _azlmbr_shim.get()
     name = str(args.get("name", "Entity"))
-    parent_id = _eid_from_str(args.get("parent_id", ""))
 
-    new_id = az.editor.ToolsApplicationRequestBus(
-        az.bus.Broadcast, "CreateNewEntity", parent_id,
+    new_id = az.editor.EditorEntityContextRequestBus(
+        az.bus.Broadcast, "CreateEditorEntity", name,
     )
     if new_id is None or not new_id.IsValid():
-        raise RuntimeError(f"CreateNewEntity returned invalid id (parent={args.get('parent_id')})")
+        raise RuntimeError(f"CreateEditorEntity({name!r}) returned invalid id")
 
-    az.editor.EditorEntityAPIBus(
-        az.bus.Event, "SetName", new_id, name,
-    )
+    parent_arg = args.get("parent_id", "")
+    if parent_arg:
+        parent_id = _eid_from_str(str(parent_arg))
+        az.editor.EditorEntityAPIBus(
+            az.bus.Event, "SetParent", new_id, parent_id,
+        )
 
     if "position" in args:
         pos = _vec3(args["position"])
@@ -89,8 +97,8 @@ def entity_create(args: dict) -> dict:
 def entity_destroy(args: dict) -> dict:
     az = _azlmbr_shim.get()
     eid = _eid_from_str(str(args["entity_id"]))
-    az.editor.ToolsApplicationRequestBus(
-        az.bus.Broadcast, "DeleteEntityById", eid,
+    az.editor.EditorEntityContextRequestBus(
+        az.bus.Broadcast, "DestroyEditorEntity", eid,
     )
     return {"entity_id": str(args["entity_id"]), "deleted": True}
 

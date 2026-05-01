@@ -44,31 +44,31 @@ def _install_tick_handler() -> Any:
     as a real package). We try the most-common shapes and fall back
     politely.
     """
-    # Probe 1: ``azlmbr`` already exposes ``tick`` as an attribute (flat
-    # module shape — what newer / single-extension builds do).
+    # Probe several known azlmbr shapes — TickBusHandler has migrated:
+    #   - This O3DE build: ``azlmbr.components.TickBusHandler``  ← prefer
+    #   - Some builds:     ``azlmbr.tick.TickBusHandler``
+    # Confirmed by ``xxproject_mcp.probe()`` against the user's Editor
+    # (``azlmbr.tick`` MISSING; ``azlmbr.components`` has TickBus + TickBusHandler).
     import azlmbr   # type: ignore
-    tick_mod = getattr(azlmbr, "tick", None)
 
-    # Probe 2: try real submodule import — works when azlmbr is a package.
-    if tick_mod is None:
+    handler_cls = None
+    probe_chain = (
+        ("azlmbr.components.TickBusHandler", lambda: getattr(getattr(azlmbr, "components", None), "TickBusHandler", None)),
+        ("azlmbr.tick.TickBusHandler",       lambda: getattr(getattr(azlmbr, "tick", None),       "TickBusHandler", None)),
+    )
+    for label, probe in probe_chain:
         try:
-            import azlmbr.tick as _tm   # type: ignore
-            tick_mod = _tm
-        except (ImportError, ModuleNotFoundError):
-            pass
+            cand = probe()
+        except Exception:    # noqa: BLE001
+            cand = None
+        if cand is not None:
+            handler_cls = cand
+            break
 
-    if tick_mod is None:
-        raise RuntimeError(
-            "no tick bus surface found on azlmbr. "
-            "Check `dir(azlmbr)` in the Python console and report back — "
-            "the binding name has likely shifted in this O3DE build."
-        )
-
-    handler_cls = getattr(tick_mod, "TickBusHandler", None)
     if handler_cls is None:
         raise RuntimeError(
-            f"azlmbr.tick exists ({tick_mod!r}) but TickBusHandler is missing. "
-            f"dir(azlmbr.tick): {sorted(x for x in dir(tick_mod) if not x.startswith('_'))}"
+            "no TickBusHandler found on azlmbr.components or azlmbr.tick. "
+            "Run `xxproject_mcp.probe()` and report — binding has shifted again."
         )
 
     class _Tick(handler_cls):

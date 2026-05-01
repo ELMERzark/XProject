@@ -81,11 +81,11 @@ def _build_fake_azlmbr():
         def _record(self, bus: str, dispatch: str, method: str, *args):
             self.calls.append((bus, method, args))
             # Synthetic returns for the calls our tools rely on:
-            if method == "CreateNewEntity":
+            if method == "CreateEditorEntity":
                 self._next_eid += 1
                 return _EntityId(self._next_eid)
             if method in ("SetName", "SetParent", "SetWorldTranslation",
-                          "DeleteEntityById", "RemoveComponents"):
+                          "DestroyEditorEntity", "RemoveComponents"):
                 return None
             if method == "GetAllEntities":
                 return []
@@ -112,10 +112,10 @@ def _build_fake_azlmbr():
                 return ["MeshComponent", "TransformComponent", "CombatComponent"]
             return None
 
-    class _ToolsApplicationBus:
+    class _EditorEntityContextBus:
         @staticmethod
         def __call__(dispatch, method, *args):
-            return _stub.recorder._record("ToolsApplicationRequestBus", dispatch, method, *args)
+            return _stub.recorder._record("EditorEntityContextRequestBus", dispatch, method, *args)
 
     class _EditorEntityAPIBus:
         @staticmethod
@@ -137,20 +137,23 @@ def _build_fake_azlmbr():
         def __call__(dispatch, method, *args):
             return _stub.recorder._record("TransformBus", dispatch, method, *args)
 
+    class _EntityType:
+        Game = "Game"
+
     class _Stub:
         def __init__(self) -> None:
             self.recorder = _Recorder()
 
             class entity:
                 EntityId = _EntityId
-                EntityType_Game = "Game"
+                EntityType = _EntityType
             class math:
                 Vector3 = _Vector3
             class bus:
                 Broadcast = _Bus.Broadcast
                 Event = _Bus.Event
             class editor:
-                ToolsApplicationRequestBus = _ToolsApplicationBus()
+                EditorEntityContextRequestBus = _EditorEntityContextBus()
                 EditorEntityAPIBus = _EditorEntityAPIBus()
                 EditorEntityInfoRequestBus = _EditorEntityInfoBus()
                 EditorComponentAPIBus = _EditorComponentAPIBus()

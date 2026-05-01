@@ -23,6 +23,26 @@ from ..registry import mcp_tool
 from .entity import _eid_from_str   # reuse the EntityId converter
 
 
+def _entity_type_game(az: Any) -> Any:
+    """Resolve the "Game" EntityType enum value across O3DE binding shapes.
+
+    Some builds expose ``azlmbr.entity.EntityType.Game`` (enum-style).
+    The flat-extension build the user is on lists ``EntityType`` as a
+    top-level attr — we probe a couple of common locations and fall
+    back to integer 0 (Game has been enum value 0 historically).
+    """
+    et_cls = getattr(az.entity, "EntityType", None)
+    if et_cls is not None:
+        for attr in ("Game", "GameEntity", "Editor"):
+            v = getattr(et_cls, attr, None)
+            if v is not None:
+                return v
+    legacy = getattr(az.entity, "EntityType_Game", None)
+    if legacy is not None:
+        return legacy
+    return 0   # historical default — Game = 0
+
+
 def _resolve_component_type_id(class_name: str) -> Any:
     """Class name string → uuid (TypeId). Raises on unknown."""
     az = _azlmbr_shim.get()
@@ -30,8 +50,7 @@ def _resolve_component_type_id(class_name: str) -> Any:
         az.bus.Broadcast,
         "FindComponentTypeIdsByEntityType",
         [class_name],
-        # 0 = entity (vs system component); we don't expose system comps yet.
-        az.entity.EntityType_Game,
+        _entity_type_game(az),
     )
     if not type_ids or not type_ids[0] or not type_ids[0].IsValid():
         raise ValueError(f"unknown component type: {class_name!r}")
@@ -148,6 +167,6 @@ def component_list_types(args: dict) -> dict:
     names: list[str] = az.editor.EditorComponentAPIBus(
         az.bus.Broadcast,
         "FindComponentTypeNames",
-        az.entity.EntityType_Game,
+        _entity_type_game(az),
     ) or []
     return {"count": len(names), "type_names": sorted(set(names))}

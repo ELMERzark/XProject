@@ -23,17 +23,25 @@ from xxproject_mcp.tools.entity import (
 )
 
 
-def test_entity_create_returns_string_id_and_calls_set_name(fake_azlmbr):
-    out = entity_create({"name": "Hero", "parent_id": "0"})
-    # ID rendered as decimal string (not python int) for JSON safety.
+def test_entity_create_returns_string_id(fake_azlmbr):
+    """CreateEditorEntity is the canonical bus call on this O3DE build.
+    No parent → no SetParent call (we only re-parent when the user
+    explicitly asks)."""
+    out = entity_create({"name": "Hero"})
     assert isinstance(out["entity_id"], str)
     assert int(out["entity_id"]) > 0
     assert out["name"] == "Hero"
-
-    # Right buses called in right order: CreateNewEntity then SetName.
     methods = [c[1] for c in fake_azlmbr.recorder.calls]
-    assert methods[0] == "CreateNewEntity"
-    assert methods[1] == "SetName"
+    assert methods[0] == "CreateEditorEntity"
+    # Without parent_id, SetParent must NOT be called (clutter / safety).
+    assert "SetParent" not in methods
+
+
+def test_entity_create_with_parent_calls_set_parent(fake_azlmbr):
+    out = entity_create({"name": "Child", "parent_id": "42"})
+    methods = [c[1] for c in fake_azlmbr.recorder.calls]
+    assert methods[0] == "CreateEditorEntity"
+    assert "SetParent" in methods
 
 
 def test_entity_create_with_position_calls_set_world_translation(fake_azlmbr):
@@ -46,11 +54,11 @@ def test_entity_create_with_position_calls_set_world_translation(fake_azlmbr):
     assert (vec.x, vec.y, vec.z) == (1.0, 2.0, 3.0)
 
 
-def test_entity_destroy_passes_eid_to_delete_call(fake_azlmbr):
+def test_entity_destroy_passes_eid_to_destroy_call(fake_azlmbr):
     out = entity_destroy({"entity_id": "42"})
     assert out == {"entity_id": "42", "deleted": True}
-    delete_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "DeleteEntityById"][0]
-    eid_arg = delete_call[2][0]
+    destroy_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "DestroyEditorEntity"][0]
+    eid_arg = destroy_call[2][0]
     assert int(eid_arg) == 42
 
 
