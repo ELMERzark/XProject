@@ -61,23 +61,54 @@ def probe() -> str:
     return bootstrap.probe_azlmbr()
 
 
-def selftest(*, timeout_sec: float = 3.0) -> str:
+def tick_count() -> int:
+    """``xxproject_mcp.tick_count()`` — number of OnTick callbacks the
+    engine has fired at us since the last ``start()``. Diagnostic for
+    when ``selftest()`` times out:
+
+      tick_count == 0  → OnTick never fires; tick handler binding is wrong
+      tick_count > 0   → OnTick fires; queue drain works; problem is elsewhere
+    """
+    from . import bootstrap
+    return bootstrap.tick_count_value()
+
+
+def drain() -> int:
+    """``xxproject_mcp.drain()`` — manually run one queue drain pass.
+    Useful for testing main-thread tools when you suspect OnTick isn't
+    firing. Returns the number of calls actually run."""
+    from .dispatch import GLOBAL_DISPATCHER
+    return GLOBAL_DISPATCHER.drain_once(max_calls_per_drain=64)
+
+
+def selftest(*, timeout_sec: float = 5.0) -> str:
     """``print(xxproject_mcp.selftest())``
 
-    Runs end-to-end HTTP probes against the local server FROM the same
-    Editor process. Bypasses curl / firewall / shell quoting weirdness.
-    Returns a multi-line report:
-      - GET /health         (must always work)
-      - POST /mcp/call ping (must always work — inline tool)
-      - POST /mcp/call entity_create (probes the main-thread dispatcher
-        + actual azlmbr binding; will time out if tick handler missing)
+    End-to-end HTTP probes against the local server. Critical wrinkle
+    for Editor Python Console: the console runs on the main thread,
+    and main-thread tools (entity / component / batch) need the main
+    thread to OnTick → drain. So we can't just block the main thread on
+    a synchronous urlopen — that deadlocks ourselves. Each HTTP call
+    runs in a worker thread and the main thread pumps drain_once() in
+    a tight loop while waiting. Outside the Editor (curl from another
+    process) this isn't an issue — the engine's tick keeps running.
 
-    Run after ``start()`` to confirm the server is actually serving."""
+    Three probes:
+      - GET /health         (must always work)
+      - POST /mcp/call ping (inline tool — no dispatch needed)
+      - POST /mcp/call entity_create (real main-thread tool — proves
+        the dispatch + azlmbr binding are alive)
+    """
     import json
+    import threading
+    import time
     import urllib.error
     import urllib.request
 
+    from .dispatch import GLOBAL_DISPATCHER
+
     lines: list[str] = []
+    initial_ticks = tick_count()
 
     def _http(method: str, path: str, body: dict | None = None) -> str:
         url = f"http://{DEFAULT_HOST}:{DEFAULT_PORT}{path}"
@@ -85,13 +116,42 @@ def selftest(*, timeout_sec: float = 3.0) -> str:
         req = urllib.request.Request(url, data=data, method=method)
         if data is not None:
             req.add_header("Content-Type", "application/json")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout_sec) as r:
-                return f"  HTTP {r.status}: {r.read().decode('utf-8')}"
-        except urllib.error.HTTPError as exc:
-            return f"  HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')}"
-        except Exception as exc:    # noqa: BLE001
-            return f"  ERROR: {type(exc).__name__}: {exc}"
+
+        # Run the request on a worker thread so the main thread (which
+        # IS this thread when called from the Python console) is free to
+        # pump drain_once for any main-thread tool the request triggers.
+        result: list = [None]
+        def worker():
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as r:
+                    result[0] = ("ok", r.status, r.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                result[0] = ("http_err", exc.code, exc.read().decode("utf-8", "replace"))
+            except Exception as exc:    # noqa: BLE001
+                result[0] = ("exc", type(exc).__name__, str(exc))
+
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        # Pump drain while waiting. If OnTick is firing in the engine
+        # the queue would also get drained from there — this is just
+        # belt-and-suspenders for when the engine isn't ticking us.
+        deadline = time.monotonic() + timeout_sec + 1.0
+        while t.is_alive() and time.monotonic() < deadline:
+            try:
+                GLOBAL_DISPATCHER.drain_once(max_calls_per_drain=8)
+            except Exception:    # noqa: BLE001
+                pass
+            time.sleep(0.01)
+        t.join(timeout=1.0)
+
+        if result[0] is None:
+            return "  ERROR: HTTP worker thread did not finish in time"
+        kind, code_or_name, body_or_msg = result[0]
+        if kind == "ok":
+            return f"  HTTP {code_or_name}: {body_or_msg}"
+        if kind == "http_err":
+            return f"  HTTP {code_or_name}: {body_or_msg}"
+        return f"  ERROR: {code_or_name}: {body_or_msg}"
 
     lines.append("== GET /health ==")
     lines.append(_http("GET", "/health"))
@@ -103,4 +163,14 @@ def selftest(*, timeout_sec: float = 3.0) -> str:
     lines.append(_http("POST", "/mcp/call",
                        {"tool": "entity_create", "args": {"name": "MCP_selftest"}}))
 
+    delta_ticks = tick_count() - initial_ticks
+    lines.append(f"== diagnostics ==")
+    lines.append(f"  OnTick callbacks during selftest: {delta_ticks}")
+    if delta_ticks == 0:
+        lines.append(
+            "  → engine never called OnTick during the test. The Python console "
+            "is blocking the main thread (this is normal). The drain pump above "
+            "kept things moving — if entity_create succeeded, you're FINE. If it "
+            "timed out, the azlmbr binding for entity creation is the next suspect."
+        )
     return "\n".join(lines)

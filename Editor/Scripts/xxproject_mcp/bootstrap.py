@@ -28,6 +28,16 @@ from .dispatch import GLOBAL_DISPATCHER
 _tick_handler: Optional[Any] = None
 
 
+# Counts every OnTick callback the engine fires AT us. Use
+# ``tick_count_value()`` to read; ``selftest()`` reads it to distinguish
+# "OnTick never fires" (binding wrong) vs "OnTick fires but drain stuck".
+_tick_count = [0]   # list-wrapped so closure can mutate from any thread
+
+
+def tick_count_value() -> int:
+    return _tick_count[0]
+
+
 def _install_tick_handler() -> Any:
     """Register a tick callback so ``GLOBAL_DISPATCHER.drain_once`` runs
     each frame. Editor's TickBus dispatches at frame rate (~60Hz typical).
@@ -74,9 +84,10 @@ def _install_tick_handler() -> Any:
     # O3DE's BehaviorEBusHandler-style: handler is a *factory* (TypeError if
     # you try to subclass it), instantiate then register OnTick via
     # add_callback. The callback receives a tuple of the underlying args
-    # (delta_time, time_point); we don't actually use them — just trigger
-    # the queue drain.
+    # (delta_time, time_point); we don't actually use them — just bump
+    # the diagnostic counter and trigger the queue drain.
     def _on_tick(args=None):
+        _tick_count[0] += 1
         try:
             GLOBAL_DISPATCHER.drain_once()
         except Exception:    # noqa: BLE001 — never let an exception escape into Editor tick
