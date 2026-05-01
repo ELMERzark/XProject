@@ -1,0 +1,15 @@
+"""Tool modules.
+
+Importing this package side-effect-registers every tool. Bootstrap.py
+calls ``import xxproject_mcp.tools`` after starting the dispatcher so
+the registry is fully populated before the listener accepts requests.
+
+Module order matters only for predictability of the initial
+``list_tools`` output (alphabetical by module name → alphabetical by
+tool name within module). Adding a new tool family = drop a new
+module here and import it below.
+"""
+from . import meta       # noqa: F401 — registers ping, list_tools
+from . import entity     # noqa: F401 — registers entity_create / destroy / etc.
+from . import component  # noqa: F401 — registers component_add / set_property / etc.
+from . import batch      # noqa: F401 — registers batch_run

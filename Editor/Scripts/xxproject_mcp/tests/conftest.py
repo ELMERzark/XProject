@@ -1,0 +1,167 @@
+"""Pytest config — adds the Editor/Scripts/ parent to sys.path so the
+``xxproject_mcp`` package imports cleanly from outside Editor.
+
+Run from the project root:
+
+    pytest Editor/Scripts/xxproject_mcp/tests/
+
+Or from anywhere if ``PYTHONPATH`` already includes
+``Editor/Scripts/`` (which it does inside Editor itself).
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+# Editor/Scripts/ → so ``import xxproject_mcp`` resolves.
+_PKG_PARENT = Path(__file__).resolve().parents[2]
+if str(_PKG_PARENT) not in sys.path:
+    sys.path.insert(0, str(_PKG_PARENT))
+
+
+import pytest
+
+from xxproject_mcp import _azlmbr_shim
+from xxproject_mcp.registry import _reset_for_tests as _reset_registry
+
+
+@pytest.fixture(autouse=True)
+def isolate_registry():
+    """Each test gets a clean tool registry. Tests that want the real
+    tool surface re-import the tool modules explicitly."""
+    _reset_registry()
+    yield
+    _reset_registry()
+
+
+@pytest.fixture
+def fake_azlmbr():
+    """Inject a stub ``azlmbr`` module so entity/component tools can run
+    without Editor. The stub records calls so tests can assert the
+    right bus + method was hit."""
+    stub = _build_fake_azlmbr()
+    _azlmbr_shim.set_for_tests(stub)
+    yield stub
+    _azlmbr_shim.reset_for_tests()
+
+
+def _build_fake_azlmbr():
+    """Tiny fake — only the bits our tools use. Each call goes through
+    a recorder so tests can introspect."""
+
+    class _Bus:
+        Broadcast = "Broadcast"
+        Event = "Event"
+
+    class _EntityId:
+        def __init__(self, value: int = 0) -> None:
+            self._v = int(value)
+        def IsValid(self) -> bool:    # noqa: N802
+            return self._v != 0
+        def ToString(self) -> str:    # noqa: N802
+            return str(self._v)
+        def __int__(self) -> int:
+            return self._v
+        def __repr__(self) -> str:
+            return f"FakeEntityId({self._v})"
+
+    class _Vector3:
+        def __init__(self, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> None:
+            self.x, self.y, self.z = float(x), float(y), float(z)
+        def __repr__(self) -> str:
+            return f"FakeVec3({self.x}, {self.y}, {self.z})"
+
+    class _Recorder:
+        """Records every (bus, method, args) call. Tests pop entries
+        to assert the underlying engine call shape."""
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str, tuple]] = []
+            self._next_eid = 100   # entity_create returns rising ids
+
+        def _record(self, bus: str, dispatch: str, method: str, *args):
+            self.calls.append((bus, method, args))
+            # Synthetic returns for the calls our tools rely on:
+            if method == "CreateNewEntity":
+                self._next_eid += 1
+                return _EntityId(self._next_eid)
+            if method in ("SetName", "SetParent", "SetWorldTranslation",
+                          "DeleteEntityById", "RemoveComponents"):
+                return None
+            if method == "GetAllEntities":
+                return []
+            if method == "GetName":
+                return "fake_name"
+            if method == "FindComponentTypeIdsByEntityType":
+                # Return one valid type id per requested name.
+                return [_EntityId(0xC0FFEE)]
+            if method in ("AddComponentsOfType", "SetComponentProperty",
+                          "GetComponentProperty"):
+                # Wrap in a fake AZ::Outcome
+                class _Outcome:
+                    def __init__(self, ok: bool, value, err: str = "") -> None:
+                        self._ok, self._v, self._err = ok, value, err
+                    def IsSuccess(self) -> bool: return self._ok    # noqa: N802
+                    def GetValue(self):    return self._v           # noqa: N802
+                    def GetError(self):    return self._err         # noqa: N802
+                if method == "AddComponentsOfType":
+                    return _Outcome(True, [_EntityId(0xCA75)])
+                return _Outcome(True, "fake_value")
+            if method == "BuildComponentPropertyList":
+                return ["Configuration.AttackDamage", "Configuration.MaxHealth"]
+            if method == "FindComponentTypeNames":
+                return ["MeshComponent", "TransformComponent", "CombatComponent"]
+            return None
+
+    class _ToolsApplicationBus:
+        @staticmethod
+        def __call__(dispatch, method, *args):
+            return _stub.recorder._record("ToolsApplicationRequestBus", dispatch, method, *args)
+
+    class _EditorEntityAPIBus:
+        @staticmethod
+        def __call__(dispatch, method, *args):
+            return _stub.recorder._record("EditorEntityAPIBus", dispatch, method, *args)
+
+    class _EditorEntityInfoBus:
+        @staticmethod
+        def __call__(dispatch, method, *args):
+            return _stub.recorder._record("EditorEntityInfoRequestBus", dispatch, method, *args)
+
+    class _EditorComponentAPIBus:
+        @staticmethod
+        def __call__(dispatch, method, *args):
+            return _stub.recorder._record("EditorComponentAPIBus", dispatch, method, *args)
+
+    class _TransformBus:
+        @staticmethod
+        def __call__(dispatch, method, *args):
+            return _stub.recorder._record("TransformBus", dispatch, method, *args)
+
+    class _Stub:
+        def __init__(self) -> None:
+            self.recorder = _Recorder()
+
+            class entity:
+                EntityId = _EntityId
+                EntityType_Game = "Game"
+            class math:
+                Vector3 = _Vector3
+            class bus:
+                Broadcast = _Bus.Broadcast
+                Event = _Bus.Event
+            class editor:
+                ToolsApplicationRequestBus = _ToolsApplicationBus()
+                EditorEntityAPIBus = _EditorEntityAPIBus()
+                EditorEntityInfoRequestBus = _EditorEntityInfoBus()
+                EditorComponentAPIBus = _EditorComponentAPIBus()
+            class components:
+                TransformBus = _TransformBus()
+
+            self.entity = entity
+            self.math = math
+            self.bus = bus
+            self.editor = editor
+            self.components = components
+
+    _stub = _Stub()
+    return _stub

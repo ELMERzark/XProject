@@ -1,12 +1,12 @@
 """HTTP client for the xxproject_mcp Editor bridge.
 
 The MCP bridge exposes Editor-side tools (entity_create, component_add,
-prefab_create, etc) over HTTP so a verifier or supervisor agent can drive
-the Editor without writing Python script files. This module is the
-*client* — the *server* lives under ``maf/mcp/`` (separate process running
-inside the Editor python interpreter).
-
-In α we only ship the client. Phase β / γ wire it into verifiers.
+prefab_instantiate, batch_run, etc) over HTTP so a verifier or
+supervisor agent can drive the live Editor without writing per-task
+Python script files. This module is the *client*; the *server* lives
+under ``Editor/Scripts/xxproject_mcp/`` and runs inside the Editor's
+embedded Python interpreter (started via the ``XXProject → Start MCP
+Server`` menu).
 
 We use ``httpx`` (already in the venv via agent-framework). Every call
 goes through :func:`mcp_call` so error shape is uniform.
