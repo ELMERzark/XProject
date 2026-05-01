@@ -13,4 +13,5 @@ from . import meta       # noqa: F401 — registers ping, list_tools
 from . import entity     # noqa: F401 — registers entity_create / destroy / etc.
 from . import component  # noqa: F401 — registers component_add / set_property / etc.
 from . import batch      # noqa: F401 — registers batch_run
-from . import level      # noqa: F401 — registers level_info
+from . import level      # noqa: F401 — registers level_info / open / save / create_new
+from . import prefab     # noqa: F401 — registers prefab_instantiate / create_from_entities / delete_entities

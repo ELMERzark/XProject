@@ -99,7 +99,9 @@ def _build_fake_azlmbr():
                 # Return one valid type id per requested name.
                 return [_EntityId(0xC0FFEE)]
             if method in ("AddComponentsOfType", "SetComponentProperty",
-                          "GetComponentProperty"):
+                          "GetComponentProperty",
+                          "InstantiatePrefab", "CreatePrefabInMemory",
+                          "DeleteEntitiesAndAllDescendantsInInstance"):
                 # Wrap in a fake AZ::Outcome
                 class _Outcome:
                     def __init__(self, ok: bool, value, err: str = "") -> None:
@@ -109,6 +111,14 @@ def _build_fake_azlmbr():
                     def GetError(self):    return self._err         # noqa: N802
                 if method == "AddComponentsOfType":
                     return _Outcome(True, [_EntityId(0xCA75)])
+                if method == "InstantiatePrefab":
+                    self._next_eid += 1
+                    return _Outcome(True, _EntityId(self._next_eid))
+                if method == "CreatePrefabInMemory":
+                    self._next_eid += 1
+                    return _Outcome(True, _EntityId(self._next_eid))
+                if method == "DeleteEntitiesAndAllDescendantsInInstance":
+                    return _Outcome(True, None)
                 return _Outcome(True, "fake_value")
             if method == "BuildComponentPropertyList":
                 return ["Configuration.AttackDamage", "Configuration.MaxHealth"]
@@ -141,6 +151,11 @@ def _build_fake_azlmbr():
         def __call__(dispatch, method, *args):
             return _stub.recorder._record("TransformBus", dispatch, method, *args)
 
+    class _PrefabPublicBus:
+        @staticmethod
+        def __call__(dispatch, method, *args):
+            return _stub.recorder._record("PrefabPublicRequestBus", dispatch, method, *args)
+
     class _EntityType:
         Game = "Game"
 
@@ -148,10 +163,25 @@ def _build_fake_azlmbr():
         # Tests can monkeypatch these to simulate "level loaded" / "no level".
         _level_name = ""
         _level_path = ""
+        # Mutation tracking — last call args (None = never called).
+        _last_open: str | None = None
+        _last_save: bool = False
+        _last_create: tuple | None = None
         @classmethod
         def get_current_level_name(cls) -> str: return cls._level_name
         @classmethod
         def get_current_level_path(cls) -> str: return cls._level_path
+        @classmethod
+        def open_level_no_prompt(cls, name: str) -> bool:
+            cls._last_open = name; cls._level_name = name; return True
+        @classmethod
+        def save_level(cls) -> bool:
+            cls._last_save = True; return True
+        @classmethod
+        def create_level_no_prompt(cls, template, name, res, unit, terrain) -> int:
+            cls._last_create = (template, name, res, unit, terrain)
+            cls._level_name = name
+            return 0   # 0 == success
 
     class _Stub:
         def __init__(self) -> None:
@@ -173,6 +203,9 @@ def _build_fake_azlmbr():
             class components:
                 TransformBus = _TransformBus()
 
+            class prefab:
+                PrefabPublicRequestBus = _PrefabPublicBus()
+
             class legacy:
                 general = _LegacyGeneral
 
@@ -181,6 +214,7 @@ def _build_fake_azlmbr():
             self.bus = bus
             self.editor = editor
             self.components = components
+            self.prefab = prefab
             self.legacy = legacy
 
     _stub = _Stub()

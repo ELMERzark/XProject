@@ -1,12 +1,17 @@
 """Level / scene tools.
 
-v0 ships only ``level_info`` — a read-only probe that returns whether
-a level is loaded + its name/path. Critical for diagnosing
-``CreateEditorEntity returned invalid id`` (which usually means no
-level → no entity context).
+Verified bindings (CryEditPy.cpp:407-411 + CryEditDoc.cpp:1534, all
+reflected onto ``azlmbr.legacy.general``):
 
-v2 will add ``level_create_new`` / ``level_save`` / ``level_open``
-once the entity / component path is fully validated.
+  - ``open_level(name)``                              → bool
+  - ``open_level_no_prompt(name)``                    → bool
+  - ``create_level(template, name, res, unitSize, useTerrain)``  → int
+  - ``create_level_no_prompt(template, name, res, unitSize, useTerrain)`` → int
+  - ``save_level()``                                  → bool
+  - ``get_current_level_name()`` / ``get_current_level_path()`` → str
+
+We default to the ``_no_prompt`` variants for everything mutating —
+MAF specialists shouldn't be triggering Editor modal dialogs.
 """
 from __future__ import annotations
 
@@ -14,6 +19,17 @@ from typing import Any
 
 from .. import _azlmbr_shim
 from ..registry import mcp_tool
+
+
+def _legacy_general(az: Any) -> Any:
+    """Return ``azlmbr.legacy.general`` or raise if not available."""
+    legacy = getattr(az, "legacy", None)
+    general = getattr(legacy, "general", None) if legacy is not None else None
+    if general is None:
+        raise RuntimeError(
+            "azlmbr.legacy.general not available — level tools need this surface"
+        )
+    return general
 
 
 @mcp_tool("level_info", summary="Report whether a level is loaded + its name / path.")
@@ -67,4 +83,53 @@ def level_info(args: dict) -> dict:
         "name": "",
         "path": "",
         "via": "(no level API surface found on this build)",
+    }
+
+
+@mcp_tool("level_open", summary="Open an existing level by name (no save-prompt). Returns success bool.")
+def level_open(args: dict) -> dict:
+    """args: ``{"name": str}`` — level name (engine resolves to .prefab path).
+
+    Uses the ``_no_prompt`` variant so this never blocks on a modal
+    "save current level?" dialog — the caller decides separately whether
+    to save first via ``level_save``."""
+    az = _azlmbr_shim.get()
+    name = str(args["name"])
+    ok = bool(_legacy_general(az).open_level_no_prompt(name))
+    return {"name": name, "opened": ok}
+
+
+@mcp_tool("level_save", summary="Save the current level. Returns success bool.")
+def level_save(args: dict) -> dict:
+    az = _azlmbr_shim.get()
+    ok = bool(_legacy_general(az).save_level())
+    return {"saved": ok}
+
+
+@mcp_tool(
+    "level_create_new",
+    summary="Create a new level (no save-prompt). Returns engine status code.",
+)
+def level_create_new(args: dict) -> dict:
+    """args: ``{"name": str, "template"?: str, "resolution"?: int,
+    "unit_size"?: int, "use_terrain"?: bool}``
+
+    Engine signature is fixed: ``create_level_no_prompt(template, name,
+    resolution, unitSize, bUseTerrain) -> int``. Status code 0 typically
+    means success (level created + opened); non-zero is an engine-defined
+    error code. Defaults (no terrain, 1024x1024 @ 1m) match the Editor's
+    "Empty Level" preset."""
+    az = _azlmbr_shim.get()
+    name = str(args["name"])
+    template = str(args.get("template", "Empty"))
+    resolution = int(args.get("resolution", 1024))
+    unit_size = int(args.get("unit_size", 1))
+    use_terrain = bool(args.get("use_terrain", False))
+    code = int(_legacy_general(az).create_level_no_prompt(
+        template, name, resolution, unit_size, use_terrain,
+    ))
+    return {
+        "name": name,
+        "status_code": code,
+        "ok": code == 0,
     }

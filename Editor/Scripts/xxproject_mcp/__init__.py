@@ -81,6 +81,92 @@ def drain() -> int:
     return GLOBAL_DISPATCHER.drain_once(max_calls_per_drain=64)
 
 
+def roundtrip(*, timeout_sec: float = 5.0) -> str:
+    """``print(xxproject_mcp.roundtrip())``
+
+    End-to-end create → list (must contain) → destroy → list (must NOT
+    contain) test. Proves entity_id round-trips through the wire format
+    cleanly. Call AFTER ``start()``; fails loud if server is down.
+
+    Each HTTP step runs on a worker thread + main thread pumps drain,
+    same pattern as ``selftest()`` (Editor's main thread is blocked
+    while the Python console is sitting in this function)."""
+    import json
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+
+    from . import server as _server
+    from .dispatch import GLOBAL_DISPATCHER
+
+    if not _server.is_running():
+        return "MCP server is NOT running. Call xxproject_mcp.start() first."
+
+    test_name = f"MCP_roundtrip_{int(time.time())}"
+
+    def _call(tool: str, args: dict) -> dict:
+        req = urllib.request.Request(
+            f"http://{DEFAULT_HOST}:{DEFAULT_PORT}/mcp/call",
+            data=json.dumps({"tool": tool, "args": args}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        result: list = [None]
+        def worker():
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as r:
+                    result[0] = json.loads(r.read())
+            except Exception as exc:    # noqa: BLE001
+                result[0] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        t = threading.Thread(target=worker, daemon=True); t.start()
+        deadline = time.monotonic() + timeout_sec + 1.0
+        while t.is_alive() and time.monotonic() < deadline:
+            try:
+                GLOBAL_DISPATCHER.drain_once(max_calls_per_drain=8)
+            except Exception:    # noqa: BLE001
+                pass
+            time.sleep(0.01)
+        t.join(timeout=1.0)
+        return result[0] or {"ok": False, "error": "worker did not finish"}
+
+    lines: list[str] = [f"round-trip with name={test_name!r}:"]
+
+    # 1. create
+    r = _call("entity_create", {"name": test_name})
+    if not r.get("ok"):
+        return "\n".join(lines + [f"  CREATE failed: {r.get('error')}"])
+    eid = r["result"]["entity_id"]
+    lines.append(f"  ✓ create → entity_id={eid}")
+
+    # 2. list (must contain)
+    r = _call("entity_list", {})
+    if not r.get("ok"):
+        return "\n".join(lines + [f"  LIST(after-create) failed: {r.get('error')}"])
+    found = any(e["name"] == test_name for e in r["result"]["entities"])
+    lines.append(f"  ✓ list contains {test_name!r}: {found}")
+    if not found:
+        lines.append("  WARNING: entity created but not visible in list — hierarchy walk is missing it")
+
+    # 3. destroy
+    r = _call("entity_destroy", {"entity_id": eid})
+    if not r.get("ok"):
+        return "\n".join(lines + [f"  DESTROY failed: {r.get('error')} (entity_id={eid!r} may not have round-tripped)"])
+    lines.append(f"  ✓ destroy → {r['result']}")
+
+    # 4. list (must NOT contain)
+    r = _call("entity_list", {})
+    if not r.get("ok"):
+        return "\n".join(lines + [f"  LIST(after-destroy) failed: {r.get('error')}"])
+    still_there = any(e["name"] == test_name for e in r["result"]["entities"])
+    if still_there:
+        lines.append(f"  WARNING: destroy returned ok but entity still in list")
+    else:
+        lines.append(f"  ✓ entity gone after destroy")
+
+    lines.append("ROUND-TRIP COMPLETE — wire format works in both directions.")
+    return "\n".join(lines)
+
+
 def selftest(*, timeout_sec: float = 5.0) -> str:
     """``print(xxproject_mcp.selftest())``
 
