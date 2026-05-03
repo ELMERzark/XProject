@@ -71,6 +71,26 @@ def _build_fake_azlmbr():
         def __repr__(self) -> str:
             return f"FakeVec3({self.x}, {self.y}, {self.z})"
 
+    # V9.8 fakes for the type-coercion path.
+    class _Quaternion:
+        def __init__(self, x: float = 0.0, y: float = 0.0, z: float = 0.0, w: float = 1.0) -> None:
+            self.x, self.y, self.z, self.w = float(x), float(y), float(z), float(w)
+        def __repr__(self) -> str:
+            return f"FakeQuat({self.x}, {self.y}, {self.z}, {self.w})"
+
+    class _Color:
+        def __init__(self, r: float = 0.0, g: float = 0.0, b: float = 0.0, a: float = 1.0) -> None:
+            self.r, self.g, self.b, self.a = float(r), float(g), float(b), float(a)
+        def __repr__(self) -> str:
+            return f"FakeColor(r={self.r}, g={self.g}, b={self.b}, a={self.a})"
+
+    class _AssetId:
+        def __init__(self, uuid_str: str = "", sub_id: int = 0) -> None:
+            self.uuid = str(uuid_str)
+            self.sub_id = int(sub_id)
+        def __repr__(self) -> str:
+            return f"FakeAssetId({{{self.uuid}}}:{self.sub_id})"
+
     class _Recorder:
         """Records every (bus, method, args) call. Tests pop entries
         to assert the underlying engine call shape."""
@@ -220,6 +240,10 @@ def _build_fake_azlmbr():
                 EntityType = _EntityType
             class math:
                 Vector3 = _Vector3
+                Quaternion = _Quaternion
+                Color = _Color
+            class asset:
+                AssetId = _AssetId
             class bus:
                 Broadcast = _Bus.Broadcast
                 Event = _Bus.Event
@@ -239,6 +263,7 @@ def _build_fake_azlmbr():
 
             self.entity = entity
             self.math = math
+            self.asset = asset
             self.bus = bus
             self.editor = editor
             self.components = components

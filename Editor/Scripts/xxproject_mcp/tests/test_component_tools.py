@@ -102,3 +102,128 @@ def test_set_property_failure_surfaces_error(fake_azlmbr, monkeypatch):
 
     with pytest.raises(RuntimeError, match="engine said no"):
         component_set_property({"component_id": "1", "path": "x", "value": 0})
+
+
+# --- V9.8 type-aware coercion ---
+
+
+def _last_set_value(stub):
+    """Grab the value passed in the most recent SetComponentProperty call."""
+    for bus, method, args in reversed(stub.recorder.calls):
+        if method == "SetComponentProperty":
+            # args = (comp_id, path, value)
+            return args[2]
+    raise AssertionError("no SetComponentProperty call recorded")
+
+
+def test_coerce_passthrough_for_primitives(fake_azlmbr):
+    """V9.7 path: primitives go straight through (no string-pattern match)."""
+    component_set_property({"component_id": "1", "path": "x", "value": 50.0})
+    assert _last_set_value(fake_azlmbr) == 50.0
+    component_set_property({"component_id": "1", "path": "x", "value": 7})
+    assert _last_set_value(fake_azlmbr) == 7
+    component_set_property({"component_id": "1", "path": "x", "value": True})
+    assert _last_set_value(fake_azlmbr) is True
+
+
+def test_coerce_passthrough_for_plain_string(fake_azlmbr):
+    """A plain string that doesn't match any complex pattern stays a string."""
+    component_set_property({"component_id": "1", "path": "x", "value": "some/path/file.txt"})
+    assert _last_set_value(fake_azlmbr) == "some/path/file.txt"
+
+
+def test_coerce_vector3_string_to_azlmbr_vector3(fake_azlmbr):
+    """V9.5-snapshot-shape ``(x=2,y=4,z=6)`` should arrive at the bus as
+    a real azlmbr.math.Vector3 (the fake's _Vector3)."""
+    component_set_property({
+        "component_id": "1", "path": "Box Dimensions",
+        "value": "(x=2.0,y=4.0,z=6.0)",
+    })
+    v = _last_set_value(fake_azlmbr)
+    assert hasattr(v, "x") and hasattr(v, "y") and hasattr(v, "z")
+    assert (v.x, v.y, v.z) == (2.0, 4.0, 6.0)
+
+
+def test_coerce_quaternion_string(fake_azlmbr):
+    component_set_property({
+        "component_id": "1", "path": "Rotation",
+        "value": "(x=0.0,y=0.0,z=0.707,w=0.707)",
+    })
+    q = _last_set_value(fake_azlmbr)
+    assert hasattr(q, "w")
+    assert (q.x, q.y, q.z, q.w) == (0.0, 0.0, 0.707, 0.707)
+
+
+def test_coerce_color_string(fake_azlmbr):
+    component_set_property({
+        "component_id": "1", "path": "Light Color",
+        "value": "(r=1.0,g=0.0,b=0.0,a=1.0)",
+    })
+    c = _last_set_value(fake_azlmbr)
+    assert hasattr(c, "r")
+    assert (c.r, c.g, c.b, c.a) == (1.0, 0.0, 0.0, 1.0)
+
+
+def test_coerce_asset_id_string(fake_azlmbr):
+    component_set_property({
+        "component_id": "1", "path": "Mesh Asset",
+        "value": "{0CD745C0-6AA8-569A-A68A-73A3270986C4}:10904372",
+    })
+    a = _last_set_value(fake_azlmbr)
+    assert hasattr(a, "uuid")
+    assert a.uuid == "0CD745C0-6AA8-569A-A68A-73A3270986C4"
+    assert a.sub_id == 10904372
+
+
+def test_coerce_quaternion_pattern_takes_precedence_over_vector3(fake_azlmbr):
+    """Vector3 pattern is a prefix of Quaternion pattern; the longer
+    (4-component) match must win or we'd lose the w component."""
+    component_set_property({
+        "component_id": "1", "path": "Q",
+        "value": "(x=1.0,y=2.0,z=3.0,w=4.0)",
+    })
+    v = _last_set_value(fake_azlmbr)
+    # Should be quaternion (has .w), not vec3 (silent w drop).
+    assert hasattr(v, "w") and v.w == 4.0
+
+
+def test_coerce_negative_and_scientific_floats(fake_azlmbr):
+    """Snapshot reader emits floats like ``-0.5000000`` and small ones in
+    scientific notation. Pattern must accept both."""
+    component_set_property({
+        "component_id": "1", "path": "Offset",
+        "value": "(x=-0.5,y=0.0,z=1.5e-3)",
+    })
+    v = _last_set_value(fake_azlmbr)
+    assert (v.x, v.y, v.z) == (-0.5, 0.0, 0.0015)
+
+
+def test_coerce_falls_back_to_string_when_construction_fails(fake_azlmbr, monkeypatch):
+    """If azlmbr.math.Vector3 isn't exposed (or constructor throws), the
+    coercer returns the original string so the engine's own error
+    surfaces instead of an opaque coercion failure."""
+    # Replace Vector3 with a constructor that always raises.
+    class _BoomVec3:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("synthetic constructor crash")
+    monkeypatch.setattr(fake_azlmbr.math, "Vector3", _BoomVec3)
+    # Should not raise at coercion time — the value stays a string.
+    component_set_property({
+        "component_id": "1", "path": "x",
+        "value": "(x=1.0,y=2.0,z=3.0)",
+    })
+    v = _last_set_value(fake_azlmbr)
+    assert v == "(x=1.0,y=2.0,z=3.0)"
+
+
+def test_component_add_with_complex_property_uses_coerced_value(fake_azlmbr):
+    """End-to-end via component_add: properties dict containing a Vec3
+    string should get coerced before the SetComponentProperty bus call."""
+    component_add({
+        "entity_id": "42",
+        "component_type": "PhysX Primitive Collider",
+        "properties": {"Box Dimensions": "(x=2.0,y=2.0,z=2.0)"},
+    })
+    v = _last_set_value(fake_azlmbr)
+    assert hasattr(v, "x")
+    assert (v.x, v.y, v.z) == (2.0, 2.0, 2.0)
