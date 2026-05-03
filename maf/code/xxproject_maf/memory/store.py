@@ -151,6 +151,19 @@ class ProjectStateStore:
                         continue
                     except FileNotFoundError:
                         continue
+                    except (PermissionError, OSError):
+                        # Windows: AV / indexer holds a handle on the dead
+                        # process's lock file, blocks unlink. PID is dead
+                        # though, so the lock is logically ours — overwrite
+                        # the file with our PID and proceed. (write_text
+                        # truncates + replaces atomically on the same name,
+                        # which Windows allows even when external readers
+                        # have a handle.)
+                        try:
+                            self.lock_path.write_text(str(my_pid), encoding="utf-8")
+                            break    # treat as acquired
+                        except (PermissionError, OSError):
+                            pass     # fall through to retry / timeout
                 if time.monotonic() >= deadline:
                     raise StateLockError(
                         f"could not acquire {self.lock_path} within {timeout_sec}s "
