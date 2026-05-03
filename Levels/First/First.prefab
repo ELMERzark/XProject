@@ -59,7 +59,8 @@
                     "Entity_[19130604042622]",
                     "Entity_[19134899009918]",
                     "Entity_[19139193977214]",
-                    "Entity_[20878655732094]"
+                    "Entity_[20878655732094]",
+                    "Entity_[1312974083878]"
                 ]
             },
             "Component_[15230859088967841193]": {
@@ -997,6 +998,76 @@
                         "Translate": [
                             -1.0,
                             0.0,
+                            0.0
+                        ]
+                    }
+                }
+            }
+        },
+        "Entity_[1312974083878]": {
+            "Id": "Entity_[1312974083878]",
+            "Name": "V10_M5_LuaEntity",
+            "Components": {
+                "EditorDisabledCompositionComponent": {
+                    "$type": "EditorDisabledCompositionComponent",
+                    "Id": 5085151028694492934
+                },
+                "EditorEntityIconComponent": {
+                    "$type": "EditorEntityIconComponent",
+                    "Id": 14628956469694136332
+                },
+                "EditorEntitySortComponent": {
+                    "$type": "EditorEntitySortComponent",
+                    "Id": 11970208192873423122
+                },
+                "EditorInspectorComponent": {
+                    "$type": "EditorInspectorComponent",
+                    "Id": 1677532935498266439
+                },
+                "EditorLockComponent": {
+                    "$type": "EditorLockComponent",
+                    "Id": 15396621715393488060
+                },
+                "EditorOnlyEntityComponent": {
+                    "$type": "EditorOnlyEntityComponent",
+                    "Id": 8124627953568688714
+                },
+                "EditorPendingCompositionComponent": {
+                    "$type": "EditorPendingCompositionComponent",
+                    "Id": 5587741395395900655
+                },
+                "EditorVisibilityComponent": {
+                    "$type": "EditorVisibilityComponent",
+                    "Id": 2424855170663136198
+                },
+                "ScriptEditorComponent": {
+                    "$type": "ScriptEditorComponent",
+                    "Id": 2357524767037865122,
+                    "ScriptComponent": {
+                        "Script": {
+                            "assetId": {
+                                "guid": "{449E957E-1C96-58DA-990E-D53282BDB5E0}",
+                                "subId": 1
+                            },
+                            "assetHint": "assets/scripts/hello3.luac"
+                        }
+                    },
+                    "ScriptAsset": {
+                        "assetId": {
+                            "guid": "{449E957E-1C96-58DA-990E-D53282BDB5E0}",
+                            "subId": 1
+                        },
+                        "assetHint": "assets/scripts/hello3.luac"
+                    }
+                },
+                "TransformComponent": {
+                    "$type": "{27F1E1A1-8D9D-4C3B-BD3A-AFB9762449C0} TransformComponent",
+                    "Id": 7457812937959040904,
+                    "Parent Entity": "Entity_[1146574390643]",
+                    "Transform Data": {
+                        "Translate": [
+                            45.0,
+                            45.0,
                             0.0
                         ]
                     }
