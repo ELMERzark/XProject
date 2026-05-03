@@ -66,8 +66,15 @@ def probe_gem_loaded() -> tuple[bool, int, str]:
     - All tool modules under ``xxproject_mcp/tools/`` import cleanly
     """
     try:
-        from . import registry
-        from .maf_pump import _ensure_tools_registered
+        # Absolute imports only. Editor invokes us via --runpython, which
+        # runs this file as a top-level script (__name__ == "__main__"),
+        # NOT as a module of xxproject_mcp — so ``from .`` relative
+        # imports raise "attempted relative import with no known parent
+        # package". Editor adds Editor/Scripts/ to sys.path during Python
+        # init (see DiscoverPythonPaths in PythonSystemComponent.cpp), so
+        # the absolute form resolves cleanly.
+        from xxproject_mcp import registry
+        from xxproject_mcp.maf_pump import _ensure_tools_registered
         _ensure_tools_registered()
         names = registry.list_tool_names()
         return (len(names) > 0, len(names), "")
