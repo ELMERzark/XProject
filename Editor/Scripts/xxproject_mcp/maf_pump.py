@@ -55,6 +55,93 @@ def _ensure_tools_registered() -> None:
 # Mismatched spec → pump writes a failure result with a clear error.
 SCHEMA_VERSION = 1
 
+# Scene snapshot version + filename. MAF reads the file at this exact
+# path before invoking the LLM (V9.1 LLM-context). MUST match
+# ``xxproject_maf.tools.scene_snapshot.SCENE_SNAPSHOT_RELATIVE_PATH``.
+SCENE_SNAPSHOT_VERSION = 1
+SCENE_SNAPSHOT_FORMAT = "scene_snapshot/v1"
+SCENE_SNAPSHOT_RELATIVE_PATH = ("user", "log", "xxproject_scene_snapshot.json")
+
+
+def default_scene_snapshot_path() -> Path:
+    """``<project>/user/log/xxproject_scene_snapshot.json`` — same project
+    root resolution as ``_default_queue_dir`` (4 parents up from this
+    file). MAF side derives the same path from its own project root."""
+    return (
+        Path(__file__).resolve().parent.parent.parent.parent
+        .joinpath(*SCENE_SNAPSHOT_RELATIVE_PATH)
+    )
+
+
+def write_scene_snapshot(*, path: Optional[Path] = None) -> dict:
+    """Run ``scene_query`` and atomic-write the snapshot to disk.
+
+    Returns a small report dict:
+      ``{"ok": bool, "path": str, "entity_count": int|None, "error": str|None}``
+
+    Defensive: never raises. If the underlying tool throws (no level
+    loaded, azlmbr binding missing, etc.), still write a marker file
+    with ``ok=false`` + the exception so MAF sees something rather than
+    a stale snapshot from minutes ago.
+    """
+    target = path or default_scene_snapshot_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    written_at = _now_iso()
+
+    error: Optional[str] = None
+    scene: Optional[dict] = None
+    try:
+        _ensure_tools_registered()
+        from .registry import get_tool
+        rec = get_tool("scene_query")
+        if rec is None:
+            error = "scene_query tool not registered"
+        else:
+            scene = rec.fn({})
+    except Exception as exc:    # noqa: BLE001
+        error = f"{type(exc).__name__}: {exc}"
+
+    payload = {
+        "version": SCENE_SNAPSHOT_VERSION,
+        "snapshot_format": SCENE_SNAPSHOT_FORMAT,
+        "written_at": written_at,
+        "writer_pid": os.getpid(),
+        "ok": error is None,
+        "error": error,
+        "scene": scene,
+    }
+    try:
+        _atomic_write_json(target, payload)
+    except Exception as exc:    # noqa: BLE001 — snapshot must never crash caller
+        return {
+            "ok": False,
+            "path": str(target),
+            "entity_count": None,
+            "error": f"snapshot write failed: {type(exc).__name__}: {exc}",
+        }
+
+    return {
+        "ok": error is None,
+        "path": str(target),
+        "entity_count": (scene or {}).get("entity_count"),
+        "error": error,
+    }
+
+
+def _safe_write_snapshot() -> None:
+    """Wrap ``write_scene_snapshot`` in a never-raises shell so a snapshot
+    bug or bus failure can't bubble out of ``pump()`` and lose all the
+    actual per-spec result info we just produced. Logs outcome."""
+    try:
+        snap = write_scene_snapshot()
+    except Exception as exc:    # noqa: BLE001
+        print(f"[pump] scene snapshot CRASHED: {type(exc).__name__}: {exc}")
+        return
+    if snap.get("ok"):
+        print(f"[pump] scene snapshot written: {snap.get('entity_count')} entities → {snap.get('path')}")
+    else:
+        print(f"[pump] scene snapshot FAILED: {snap.get('error')} (kept previous snapshot at {snap.get('path')})")
+
 
 def _default_queue_dir() -> Path:
     """Resolve maf/mcp_queue/ relative to this file.
@@ -96,6 +183,11 @@ def pump(*, queue_dir: Optional[Path] = None) -> dict:
     pending = _find_pending(qdir)
     if not pending:
         print(f"[pump] no pending tasks in {qdir}")
+        # Even with nothing to process, refresh the scene snapshot —
+        # the user may have hit pump just to do that, and writing it
+        # only on non-empty queues would force them to queue a fake
+        # task to get a refresh.
+        _safe_write_snapshot()
         return _summary(qdir, 0, 0, 0)
 
     print(f"[pump] found {len(pending)} pending task(s):")
@@ -117,6 +209,15 @@ def pump(*, queue_dir: Optional[Path] = None) -> dict:
             failed += 1
 
     print(f"[pump] done. {succeeded} succeeded, {failed} failed.")
+
+    # Write a fresh scene snapshot regardless of per-task success — MAF
+    # uses this on the next LLM call to give the level_designer
+    # context about current scene state. We're already on the main
+    # thread + already paid the Editor-bus latency, so the extra
+    # cost is negligible. _safe_write_snapshot guarantees a snapshot
+    # exception cannot bubble out of pump and lose all result info.
+    _safe_write_snapshot()
+
     return _summary(qdir, len(pending), succeeded, failed)
 
 

@@ -114,6 +114,17 @@ def pump_list():
     return maf_pump.list_pending()
 
 
+def refresh_snapshot():
+    """``import xxproject_mcp; xxproject_mcp.refresh_snapshot()``
+
+    Write a fresh ``user/log/xxproject_scene_snapshot.json`` that MAF
+    reads on the next LLM call (V9.1 LLM-context). ``pump()`` already
+    does this at its end; call this directly to refresh without
+    processing any specs (e.g. after manual scene edits)."""
+    from . import maf_pump
+    return maf_pump.write_scene_snapshot()
+
+
 def roundtrip(*, timeout_sec: float = 5.0) -> str:
     """``print(xxproject_mcp.roundtrip())``
 
