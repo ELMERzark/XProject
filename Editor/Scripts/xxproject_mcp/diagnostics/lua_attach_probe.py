@@ -42,7 +42,7 @@ import traceback
 
 
 _LOG_PATH = None
-_LUA_CATALOG_PATH = "scripts/hello.lua"
+_LUA_CATALOG_PATH = "scripts/hello.luac"    # AP-compiled product path, not source .lua
 _TEST_ENTITY_NAME = "V10_M2_LuaAttach"
 
 

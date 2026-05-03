@@ -41,11 +41,15 @@ _LOG_PATH = None
 # is NOT in any AP ScanFolder; rerouted here after the setreg-add
 # attempt triggered the shader-include-path cascade fail (commit 9e0e8ff).
 _LUA_DISK_PATH = "Gem/Assets/Scripts/Hello.lua"
-# Catalog path: AP strips the "<gemroot>/Assets/" prefix and lowercases,
-# so Gem/Assets/Scripts/Hello.lua appears in the catalog as
-# "scripts/hello.lua" (compare Gems/StartingPointInput/Assets/Scripts/Input/pressed.lua
-# -> "scripts/input/pressed.lua" in AP_GUI.log).
-_LUA_CATALOG_PATH = "scripts/hello.lua"
+# Catalog path: Lua Worker Builder compiles .lua sources into .luac
+# bytecode products. The catalog indexes the COMPILED product path,
+# not the source. Cache evidence:
+#   Source: Gem/Assets/Scripts/Hello.lua
+#   Cache:  Cache/pc/scripts/hello.luac   <- catalog form is "scripts/hello.luac"
+# AP strips "<gemroot>/Assets/" prefix, lowercases, and replaces .lua
+# with .luac. Compare: Gems/StartingPointInput/Assets/Scripts/Input/pressed.lua
+# -> "scripts/input/pressed.luac" in catalog.
+_LUA_CATALOG_PATH = "scripts/hello.luac"
 
 
 def _setup_log():
