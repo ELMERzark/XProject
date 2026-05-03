@@ -1,5 +1,5 @@
-"""V10.1 M1 — verify ``Assets/Scripts/Hello.lua`` reached the asset
-catalog after AssetProcessor scanned it.
+"""V10.1 M1 — verify ``Gem/Assets/Scripts/Hello.lua`` reached the
+asset catalog after AssetProcessor scanned it.
 
 This is the cheapest possible Lua-pipeline check: just confirm the file
 on disk became an asset the engine can reference. If this passes, the
@@ -8,7 +8,7 @@ the script to a component (M2) and running it (M3 / V10.3).
 
 Steps:
   1. Confirm the .lua file exists on disk (sanity).
-  2. ``GetAssetIdByPath("Assets/Scripts/Hello.lua")`` — should return a
+  2. ``GetAssetIdByPath("scripts/hello.lua")`` — should return a
      valid AssetId; invalid means AssetProcessor hasn't scanned yet
      OR the path scan-folder coverage doesn't include Assets/Scripts.
   3. Compare its asset type against ``GetAssetTypeByDisplayName("Lua Script")``.
@@ -35,7 +35,17 @@ import traceback
 
 
 _LOG_PATH = None
-_LUA_REL_PATH = "Assets/Scripts/Hello.lua"
+# Disk path: lives inside the project's Gem/ tree so the standard
+# gem-Assets ScanFolder convention picks it up (no setreg edit needed).
+# History: V10.1 M1 first put it under XXProject/Assets/Scripts/ which
+# is NOT in any AP ScanFolder; rerouted here after the setreg-add
+# attempt triggered the shader-include-path cascade fail (commit 9e0e8ff).
+_LUA_DISK_PATH = "Gem/Assets/Scripts/Hello.lua"
+# Catalog path: AP strips the "<gemroot>/Assets/" prefix and lowercases,
+# so Gem/Assets/Scripts/Hello.lua appears in the catalog as
+# "scripts/hello.lua" (compare Gems/StartingPointInput/Assets/Scripts/Input/pressed.lua
+# -> "scripts/input/pressed.lua" in AP_GUI.log).
+_LUA_CATALOG_PATH = "scripts/hello.lua"
 
 
 def _setup_log():
@@ -71,7 +81,7 @@ def _log(msg: str) -> None:
 
 
 def step1_file_on_disk(project_root):
-    abs_path = os.path.join(project_root, _LUA_REL_PATH)
+    abs_path = os.path.join(project_root, _LUA_DISK_PATH)
     _log(f"step1: checking {abs_path}")
     if not os.path.exists(abs_path):
         _log("step1: FAIL — file missing on disk; nothing for AP to pick up")
@@ -82,12 +92,12 @@ def step1_file_on_disk(project_root):
 
 
 def step2_path_to_asset_id(az):
-    """``GetAssetIdByPath`` for the Lua relative path. Forward-slash form
-    matches AP's normalized path index."""
-    path = _LUA_REL_PATH.replace("\\", "/").lower()    # AP normalizes lower
-    _log(f"step2: GetAssetIdByPath({path!r})...")
+    """``GetAssetIdByPath`` for the catalog form (gem-internal path
+    minus the "<gemroot>/Assets/" prefix, lowercased)."""
+    _log(f"step2: GetAssetIdByPath({_LUA_CATALOG_PATH!r})...")
     aid = az.asset.AssetCatalogRequestBus(
-        az.bus.Broadcast, "GetAssetIdByPath", path, az.math.Uuid(), False,
+        az.bus.Broadcast, "GetAssetIdByPath",
+        _LUA_CATALOG_PATH, az.math.Uuid(), False,
     )
     _log(f"step2: returned type={type(aid).__name__}; aid={aid!r}")
     is_valid = False
@@ -104,8 +114,9 @@ def step2_path_to_asset_id(az):
     else:
         _log("step2: FAIL — invalid AssetId returned. Causes:")
         _log("       - AssetProcessor hasn't scanned the new file yet (wait + retry)")
-        _log("       - Assets/Scripts/ isn't in any ScanFolder (check Registry/assetprocessor_settings.setreg)")
+        _log("       - Gem/Assets/Scripts/ isn't visible to AP (no gem ScanFolder)")
         _log("       - The file has a syntax error AP refused to process")
+        _log("       - Catalog path differs from the gem-relative form expected")
     return aid, is_valid
 
 

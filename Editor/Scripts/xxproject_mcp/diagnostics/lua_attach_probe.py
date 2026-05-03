@@ -1,5 +1,6 @@
 """V10.1 M2 — verify a Lua Script component can be attached to an
-entity and bound to ``Assets/Scripts/Hello.lua``.
+entity and bound to ``Gem/Assets/Scripts/Hello.lua`` via its catalog
+form ``scripts/hello.lua``.
 
 Two attach paths get exercised so M4 (V9.8 coercer extension for
 asset-path-form values) has a known-good baseline:
@@ -37,7 +38,11 @@ import traceback
 
 
 _LOG_PATH = None
-_LUA_REL_PATH = "assets/scripts/hello.lua"    # AP normalizes lower
+# Catalog path -- gem-internal disk path Gem/Assets/Scripts/Hello.lua
+# becomes "scripts/hello.lua" after AP strips "<gemroot>/Assets/"
+# prefix and lowercases (compare Gems/StartingPointInput/Assets/Scripts/Input/pressed.lua
+# -> "scripts/input/pressed.lua").
+_LUA_CATALOG_PATH = "scripts/hello.lua"
 _TEST_ENTITY_NAME = "V10_M2_LuaAttach"
 
 
@@ -100,11 +105,14 @@ def step2_add_lua_script_component(entity_id):
 
 
 def step3a_try_path_string(comp_id):
-    """Way A — V9.8 coercer doesn't recognize this; expected to fail."""
+    """Way A — pass the catalog-form string. V10.2 M4 coercer should
+    recognize it (after a regex update for non-Assets-prefixed forms;
+    if step3a still fails after the V10.2 M4 update, the bug is the
+    coercer being too restrictive, not Hello.lua being missing)."""
     from xxproject_mcp.tools.component import component_set_property
 
-    path_str = "Assets/Scripts/Hello.lua"
-    _log(f"step3a: component_set_property Script={path_str!r} (string form)...")
+    path_str = _LUA_CATALOG_PATH
+    _log(f"step3a: component_set_property Script={path_str!r} (catalog form)...")
     try:
         out = component_set_property({
             "component_id": comp_id,
@@ -112,8 +120,7 @@ def step3a_try_path_string(comp_id):
             "value": path_str,
         })
         _log(f"step3a: UNEXPECTED SUCCESS → {out}")
-        _log("step3a: this means V9.8 already handles path-form OR the property")
-        _log("        accepts strings directly. Either way, V10 M4 simplifies.")
+        _log("step3a: V10.2 M4 coercer worked end-to-end (path -> catalog -> AssetId).")
         return True
     except Exception as exc:    # noqa: BLE001
         _log(f"step3a: EXPECTED FAIL — {type(exc).__name__}: {exc}")
@@ -126,9 +133,9 @@ def step3b_try_constructed_asset(az, comp_id):
     unchanged since it's not a string."""
     from xxproject_mcp.tools.component import component_set_property
 
-    _log(f"step3b: GetAssetIdByPath({_LUA_REL_PATH!r})...")
+    _log(f"step3b: GetAssetIdByPath({_LUA_CATALOG_PATH!r})...")
     aid = az.asset.AssetCatalogRequestBus(
-        az.bus.Broadcast, "GetAssetIdByPath", _LUA_REL_PATH, az.math.Uuid(), False,
+        az.bus.Broadcast, "GetAssetIdByPath", _LUA_CATALOG_PATH, az.math.Uuid(), False,
     )
     _log(f"step3b: aid={aid!r}")
 
