@@ -113,17 +113,7 @@ def test_does_not_truncate_when_under_cap(fake_azlmbr):
 # --- transforms ---
 
 
-def _say_has_component(stub, value: bool = True) -> None:
-    """Make ``HasComponentOfType`` always return ``value``. Tests that
-    want transforms populated must call this — the new gate (V9.1 M4
-    fix) refuses to read transform off entities without
-    TransformComponent."""
-    _override_method(stub, "HasComponentOfType",
-                     lambda bus, dispatch, method, *args: value)
-
-
 def test_includes_transforms_by_default(fake_azlmbr):
-    _say_has_component(fake_azlmbr, True)
     out = scene_query({})
     e = out["entities"][0]
     assert "transform" in e
@@ -132,20 +122,13 @@ def test_includes_transforms_by_default(fake_azlmbr):
     assert e["transform"]["scale"] == 1.0
 
 
-def test_transform_skipped_when_no_transform_component(fake_azlmbr):
-    """V9.1 M4 live-fix: entities without TransformComponent must NOT
-    have their transform read (uninitialized values like 3.26e+34
-    would poison the LLM prompt)."""
-    # Default fake says HasComponentOfType=False → gate refuses.
-    out = scene_query({})
-    e = out["entities"][0]
-    assert e["transform"] is None
-
-
 def test_transform_skipped_for_absurd_scale(fake_azlmbr):
-    """Defense-in-depth: even if HasComponentOfType slips a false
-    positive, an out-of-range scale gates the whole transform out."""
-    _say_has_component(fake_azlmbr, True)
+    """Sanity clamp: scale outside [-1e9, 1e9] (level-root sentinel,
+    live: 3.26e+34) marks the whole transform as untrusted/None.
+    Replaces the V9.1 M4 first-fix that tried to gate on
+    HasComponentOfType — TransformComponent isn't enumerable through
+    BuildComponentTypeNameListByEntityType in this build, so the
+    gate would never trigger anyway."""
     _override_method(fake_azlmbr, "GetWorldUniformScale",
                      lambda bus, dispatch, method, *args: 3.26e+34)
     out = scene_query({})
@@ -160,8 +143,6 @@ def test_transforms_can_be_disabled(fake_azlmbr):
 
 
 def test_transforms_reflect_actual_values(fake_azlmbr):
-    _say_has_component(fake_azlmbr, True)
-    fake_eid_cls = type(fake_azlmbr.entity.EntityId(0))
     fake_v3_cls = fake_azlmbr.math.Vector3
 
     def get_pos(bus, dispatch, method, *args):
@@ -185,9 +166,8 @@ def test_transforms_reflect_actual_values(fake_azlmbr):
 
 
 def test_transform_failure_returns_none_not_crash(fake_azlmbr):
-    """If TransformBus throws AFTER passing the HasComponentOfType
-    gate, the snapshot keeps going and records ``transform: None``."""
-    _say_has_component(fake_azlmbr, True)
+    """TransformBus throw → snapshot keeps going, records
+    ``transform: None`` for the affected entity."""
     def boom(bus, dispatch, method, *args):
         raise RuntimeError("synthetic transform failure")
 
@@ -307,7 +287,15 @@ def test_tool_is_registered_under_correct_name(fake_azlmbr):
     assert rec.fn is scene_mod.scene_query
 
 
-def test_curated_list_has_transform_first(fake_azlmbr):
-    """TransformComponent is on every entity by definition; keeping it
-    at the head of INTERESTING_COMPONENT_TYPES is a sanity invariant."""
-    assert INTERESTING_COMPONENT_TYPES[0] == "TransformComponent"
+def test_curated_list_uses_friendly_names_not_class_names(fake_azlmbr):
+    """V9.1 M4 live finding: this build's EditorComponentAPI returns
+    friendly display names (``"Mesh"`` / ``"PhysX Mesh Collider"``),
+    NOT C++ class names (``"MeshComponent"``). Curated list must use
+    the friendly form or every name silently fails to resolve and
+    components stays empty."""
+    # Spot-check a few that the live diagnostic confirmed exist.
+    assert "Mesh" in INTERESTING_COMPONENT_TYPES
+    assert "PhysX Mesh Collider" in INTERESTING_COMPONENT_TYPES
+    # And the WRONG form must NOT be there.
+    assert "MeshComponent" not in INTERESTING_COMPONENT_TYPES
+    assert "TransformComponent" not in INTERESTING_COMPONENT_TYPES

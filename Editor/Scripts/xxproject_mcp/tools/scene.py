@@ -37,30 +37,40 @@ from .entity import _eid_to_str, _walk_hierarchy
 
 
 # Curated default — common gameplay / rendering / physics / audio
-# components plus the always-present TransformComponent. Anything not
-# on this list gets ignored unless the caller passes a custom filter.
-# Keep moderate (~20) so per-entity cost stays bounded.
+# components, addressed by the **friendly display name** the
+# EditorComponentAPI exposes (NOT the C++ class name). Live diagnostic
+# 2026-05-03 confirmed this build returns names like ``"Mesh"`` /
+# ``"PhysX Mesh Collider"``, not ``"MeshComponent"``. Names that don't
+# resolve in this build silently drop out — the snapshot still lists
+# any that do.
+#
+# TransformComponent is intentionally absent: it's added implicitly by
+# Editor and does NOT appear in BuildComponentTypeNameListByEntityType
+# (Game). Transform info reaches the snapshot via TransformBus reads,
+# not via the component-class enumeration.
 INTERESTING_COMPONENT_TYPES: tuple[str, ...] = (
-    "TransformComponent",
-    "MeshComponent",
-    "ActorComponent",
-    "AnimGraphComponent",
-    "LightComponent",
-    "CameraComponent",
-    "PhysicsRigidBodyComponent",
-    "RigidBodyComponent",
-    "StaticRigidBodyComponent",
-    "BoxColliderComponent",
-    "SphereColliderComponent",
-    "CapsuleColliderComponent",
-    "MeshColliderComponent",
-    "PhysicsCharacterControllerComponent",
-    "ScriptComponent",
-    "LuaScriptComponent",
-    "SpawnerComponent",
-    "TagComponent",
-    "AudioListenerComponent",
-    "AudioTriggerComponent",
+    "Mesh",
+    "Material",
+    "Light",
+    "Camera",
+    "Decal",
+    "PhysX Static Rigid Body",
+    "PhysX Dynamic Rigid Body",
+    "PhysX Character Controller",
+    "PhysX Mesh Collider",
+    "PhysX Primitive Collider",
+    "PhysX Shape Collider",
+    "Box Shape",
+    "Sphere Shape",
+    "Capsule Shape",
+    "Cylinder Shape",
+    "Lua Script",
+    "Spawner",
+    "Tag",
+    "Audio Listener",
+    "Audio Trigger",
+    "Actor",
+    "AnimGraph",
 )
 
 
@@ -71,26 +81,23 @@ def _utcnow_iso() -> str:
 def _safe_get_transform(
     az: Any,
     eid: Any,
-    transform_type_id: Optional[Any] = None,
+    transform_type_id: Optional[Any] = None,    # kept for API stability; no longer used
 ) -> Optional[dict]:
     """Pull (position, rotation, scale) for one entity. Returns None when:
     - the bus call throws (binding shifted)
     - all reads come back None (entity gone / probe failed)
-    - ``transform_type_id`` is provided and the entity has no
-      TransformComponent (verified live: bus.Event.GetWorldUniformScale
-      against an entity without TransformComponent returns wildly
-      uninitialized values like 3.26e+34, which would poison the LLM
-      prompt with bogus precision).
+    - ``scale`` lands outside any sensible range (sentinel for entities
+      with no transform — live: scale=3.26e+34 on the level root)
+
+    Earlier revisions tried to gate on ``HasComponentOfType("TransformComponent")``
+    via the EditorComponentAPI, but live diagnostic showed ``TransformComponent``
+    is NOT in ``BuildComponentTypeNameListByEntityType(EntityType().Game)`` —
+    Editor adds it implicitly outside the regular component-descriptor
+    surface. So we read the transform directly + rely on the scale
+    clamp to catch the few entities (level root) where the read is
+    meaningless.
     """
-    if transform_type_id is not None:
-        try:
-            has_tx = az.editor.EditorComponentAPIBus(
-                az.bus.Broadcast, "HasComponentOfType", eid, transform_type_id,
-            )
-        except Exception:    # noqa: BLE001
-            has_tx = True    # binding hiccup — fall through to read attempt
-        if not has_tx:
-            return None
+    _ = transform_type_id    # intentionally unused — see docstring
 
     try:
         pos = az.components.TransformBus(az.bus.Event, "GetWorldTranslation", eid)
@@ -110,11 +117,8 @@ def _safe_get_transform(
         scale_f = float(scale) if scale is not None else 1.0
     except (TypeError, ValueError):
         scale_f = 1.0
-    # Defensive sanity clamp: if the scale read came back outside any
-    # remotely sensible range, treat the entire transform as untrusted.
-    # Live snapshot showed 3.26e+34 from entities lacking TransformComponent
-    # when HasComponentOfType wasn't gating; this catches the case even if
-    # the gate above returns a false positive.
+    # Sanity clamp: scale outside [-1e9, 1e9] is the level-root sentinel
+    # (live: 3.26e+34). Treat the whole transform as untrusted.
     if not (-1e9 < scale_f < 1e9):
         return None
 
@@ -244,15 +248,6 @@ def scene_query(args: dict) -> dict:
     if include_components and type_filter:
         type_id_map = _resolve_type_id_map(az, type_filter)
 
-    # Always resolve TransformComponent's id (even when components are
-    # disabled in the output) so _safe_get_transform can gate transform
-    # reads on its presence. Otherwise entities without TransformComponent
-    # return uninitialized garbage (live: scale=3.26e+34).
-    transform_type_id: Optional[Any] = type_id_map.get("TransformComponent")
-    if include_transforms and transform_type_id is None:
-        tx_only = _resolve_type_id_map(az, ("TransformComponent",))
-        transform_type_id = tx_only.get("TransformComponent")
-
     root = az.editor.ToolsApplicationRequestBus(
         az.bus.Broadcast, "GetCurrentLevelEntityId",
     )
@@ -269,7 +264,7 @@ def scene_query(args: dict) -> dict:
             ),
         }
         if include_transforms:
-            entry["transform"] = _safe_get_transform(az, eid, transform_type_id)
+            entry["transform"] = _safe_get_transform(az, eid)
         if include_components:
             entry["components"] = _components_on_entity(az, eid, type_id_map)
         entities.append(entry)
