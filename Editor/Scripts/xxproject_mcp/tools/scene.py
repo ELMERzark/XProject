@@ -33,7 +33,7 @@ from typing import Any, Optional
 from .. import _azlmbr_shim
 from ..registry import mcp_tool
 from .component import _entity_type_game
-from .entity import _eid_to_str, _walk_hierarchy
+from .entity import _eid_is_valid, _eid_to_str, _walk_hierarchy
 
 
 # Curated default — common gameplay / rendering / physics / audio
@@ -179,10 +179,12 @@ def _safe_get_parent(az: Any, eid: Any) -> str:
     """Returns parent entity id as a decimal string, or empty string when
     the entity is the level root / has no parent / the bus call throws.
 
-    The level root reports an invalid EntityId as its parent, which we
-    serialize as ``""`` (rather than ``"0"``) so MAF-side hierarchy
-    rendering can use empty-string as the "this is a top-level node"
-    sentinel without ambiguity.
+    Top-level detection uses ``_eid_is_valid`` rather than string
+    comparison: O3DE's EntityId "invalid" sentinel is built-engine-
+    dependent — live observation shows the level root reports parent
+    id ``4294967295`` (= ``0xFFFFFFFF``, uint32 max) on this build,
+    not ``0``. ``IsValid()`` is the only reliable gate. Falls back to
+    string-comparison for the historical ``"0"`` form.
     """
     try:
         parent = az.editor.EditorEntityInfoRequestBus(
@@ -192,9 +194,15 @@ def _safe_get_parent(az: Any, eid: Any) -> str:
         return ""
     if parent is None:
         return ""
-    # _eid_to_str returns "0" for invalid; normalize to "" for clarity.
+    # IsValid() is the authoritative check — handles both 0 and
+    # 0xFFFFFFFF sentinels regardless of binding form.
+    try:
+        if not _eid_is_valid(parent):
+            return ""
+    except Exception:    # noqa: BLE001
+        pass    # fall through to string check
     s = _eid_to_str(parent)
-    if s in ("", "0"):
+    if s in ("", "0", "4294967295"):
         return ""
     return s
 

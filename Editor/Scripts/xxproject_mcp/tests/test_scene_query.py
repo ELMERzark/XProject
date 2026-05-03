@@ -150,6 +150,21 @@ def test_parent_id_empty_when_get_parent_throws(fake_azlmbr):
     assert out["entities"][0]["parent_id"] == ""
 
 
+def test_parent_id_empty_for_uint32_max_sentinel(fake_azlmbr):
+    """Live observation: this Editor build reports the level root's
+    parent as 4294967295 (= 0xFFFFFFFF, uint32 max) — the EntityId
+    "invalid" sentinel — NOT 0. IsValid() returns False for it; we
+    must serialize as "" so MAF-side tree render treats the entity
+    as top-level instead of orphaning it under id 4294967295."""
+    fake_eid_cls = type(fake_azlmbr.entity.EntityId(0))
+    _override_method(
+        fake_azlmbr, "GetParent",
+        lambda bus, dispatch, method, *args: fake_eid_cls(4294967295),
+    )
+    out = scene_query({})
+    assert out["entities"][0]["parent_id"] == ""
+
+
 # --- truncation ---
 
 
