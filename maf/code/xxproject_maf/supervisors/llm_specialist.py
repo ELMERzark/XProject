@@ -245,59 +245,12 @@ class LLMSpecialist(Specialist):
                 "ok-field-shape",
             )
 
-        # V8: a level_designer-style specialist outputs ``mcp_batch`` instead
-        # of ``files``. Apply layer detects which payload shape and routes
-        # accordingly. The two are mutually exclusive — either you mutate
-        # the Editor scene OR you write source files; never both in one task.
-        mcp_batch_raw = payload.get("mcp_batch")
-        if mcp_batch_raw is not None:
-            if not isinstance(mcp_batch_raw, list):
-                return (
-                    SpecialistResult(
-                        ok=False,
-                        refusal_reason="'mcp_batch' must be a list of {tool, args} ops",
-                    ),
-                    "mcp_batch-not-list",
-                )
-            ops: list[dict] = []
-            bad_ops: list[str] = []
-            for item in mcp_batch_raw:
-                if not isinstance(item, dict):
-                    bad_ops.append("non-dict op")
-                    continue
-                tool_name = item.get("tool")
-                args_dict = item.get("args") or {}
-                if not isinstance(tool_name, str) or not tool_name:
-                    bad_ops.append(f"missing 'tool': {item!r}"[:80])
-                    continue
-                if not isinstance(args_dict, dict):
-                    bad_ops.append(f"args not a dict: {item!r}"[:80])
-                    continue
-                ops.append({"tool": tool_name, "args": args_dict})
-            if bad_ops and not ops:
-                return (
-                    SpecialistResult(
-                        ok=False,
-                        refusal_reason=f"all mcp_batch[] entries invalid: {'; '.join(bad_ops[:3])}",
-                    ),
-                    "all-mcp_batch-invalid",
-                )
-            summary = str(payload.get("summary") or "").strip()
-            return (
-                SpecialistResult(
-                    mcp_batch=tuple(ops),
-                    summary=summary,
-                    ok=True,
-                ),
-                None,
-            )
-
         files_raw = payload.get("files")
         if not isinstance(files_raw, list):
             return (
                 SpecialistResult(
                     ok=False,
-                    refusal_reason="'files' must be a list (or use 'mcp_batch' for level_designer tasks)",
+                    refusal_reason="'files' must be a list",
                 ),
                 "files-not-list",
             )

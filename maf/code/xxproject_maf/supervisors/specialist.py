@@ -79,12 +79,6 @@ class SpecialistResult:
     summary: str = ""
     ok: bool = True
     refusal_reason: str = ""
-    # V8: scene-construction batch for level_designer-like specialists.
-    # Each entry is a ``{"tool": str, "args": dict}`` op understood by
-    # ``xxproject_mcp``. Apply layer detects this field and routes through
-    # MCP instead of write_file (the two paths are mutually exclusive in
-    # practice — a task either edits source files OR mutates Editor state).
-    mcp_batch: tuple[dict, ...] = ()
 
     @property
     def file_count(self) -> int:

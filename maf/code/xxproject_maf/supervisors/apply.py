@@ -27,9 +27,6 @@ from ..tools.git import (
     git_commit,
     git_status,
 )
-from ..tools.mcp import mcp_call
-from ..tools.scene import mcp_batch as _mcp_batch_call
-from ..tools.scene import require_mcp_alive
 
 
 # Substrings git emits when ``commit`` becomes a no-op. We only need this in
@@ -141,20 +138,6 @@ class GitApplyLayer(ApplyLayer):
                 commit_sha=None,
                 commit_message=None,
                 error=f"specialist refused: {result.refusal_reason or '(no reason given)'}",
-            )
-
-        # V8: scene-construction batch path. If the specialist emitted
-        # ``mcp_batch`` (level_designer-style task), route through MCP
-        # instead of source-file write. Source files and mcp_batch are
-        # mutually exclusive in practice — a task either edits .h/.cpp
-        # OR mutates Editor scene, never both.
-        if result.mcp_batch:
-            return self._apply_mcp_batch(
-                result,
-                task_id=task_id,
-                attempt=attempt,
-                max_attempts=max_attempts,
-                kind=kind,
             )
 
         # 0. UUID dedupe: prevent the LLM from reusing AZ_COMPONENT / AZ_RTTI
@@ -273,118 +256,6 @@ class GitApplyLayer(ApplyLayer):
             commit_message=commit.message,
             error=None,
             uuid_remap=tuple(uuid_remap),
-        )
-
-    def _apply_mcp_batch(
-        self,
-        result: SpecialistResult,
-        *,
-        task_id: str,
-        attempt: int,
-        max_attempts: int,
-        kind: str,
-    ) -> ApplyResult:
-        """V8: ship a level_designer-style mcp_batch through the live
-        Editor, then save the level + commit any changed scene files.
-
-        Failure modes:
-          - MCP server not reachable → ok=False with actionable refusal text
-          - No level loaded → ok=False (level_designer needs an active level
-            to mutate; opening one is its own task)
-          - Some op in the batch fails → ok=False with the failed op index
-            (server stops at first failure by default, see ``stop_on_error``)
-          - level_save fails → ok=False
-          - git_commit shows no changes → ok=True with no commit (rare —
-            usually a no-op batch; the cmake/uuid hard guarantees don't apply
-            to scene mutations so we don't enforce committable-changes here)
-        """
-        avail = require_mcp_alive()
-        if not avail.alive or avail.refusal_reason is not None:
-            return ApplyResult(
-                ok=False, files_written=(),
-                commit_sha=None, commit_message=None,
-                error=f"mcp_batch refused: {avail.refusal_reason}",
-            )
-
-        # 1. Run the batch through the live Editor.
-        batch = _mcp_batch_call(result.mcp_batch, stop_on_error=True)
-        if not batch.ok:
-            return ApplyResult(
-                ok=False, files_written=(),
-                commit_sha=None, commit_message=None,
-                error=f"mcp_batch failed: {batch.error}",
-            )
-
-        # 2. Save the level so the .prefab file on disk reflects the new
-        #    scene state. This makes the change visible to git + reviewable
-        #    + restorable across Editor sessions.
-        save_result = mcp_call("level_save", {})
-        if not save_result.ok:
-            return ApplyResult(
-                ok=False, files_written=(),
-                commit_sha=None, commit_message=None,
-                error=f"level_save failed after batch: {save_result.error}",
-            )
-
-        # 3. Commit whatever git_status sees changed in the scene tree.
-        #    For level_designer tasks the candidate paths are
-        #    ``Levels/**/*.prefab`` plus possibly any spawnable assets.
-        #    We trust git_status to enumerate them rather than predicting
-        #    which files the engine touched.
-        try:
-            status = git_status(cwd=self.project_root)
-        except (GitCommandError, GitForbiddenSubcommandError) as exc:
-            return ApplyResult(
-                ok=False, files_written=(),
-                commit_sha=None, commit_message=None,
-                error=f"git_status failed after level_save: {exc}",
-            )
-
-        committable = sorted(
-            set(status.staged) | set(status.modified) | set(status.untracked)
-        )
-        if not committable:
-            # Batch ran + saved but nothing changed on disk — surprising
-            # but legal (e.g. spec was a no-op). Return ok with no commit.
-            return ApplyResult(
-                ok=True, files_written=(),
-                commit_sha=None, commit_message=None, error=None,
-            )
-
-        summary = result.summary or "(no summary)"
-        try:
-            commit = git_commit(
-                summary,
-                paths=committable,
-                cwd=self.project_root,
-                task_id=task_id,
-                attempt=attempt,
-                max_attempts=max_attempts,
-                kind=kind,
-            )
-        except GitForbiddenSubcommandError as exc:
-            return ApplyResult(
-                ok=False, files_written=(),
-                commit_sha=None, commit_message=None, error=str(exc),
-            )
-        except GitCommandError as exc:
-            return ApplyResult(
-                ok=False, files_written=(),
-                commit_sha=None, commit_message=None, error=str(exc),
-            )
-
-        # ``files_written`` carries the committed level / asset paths so
-        # downstream verifiers / reports can list them like normal.
-        written = tuple(
-            SpecFile(relative_path=p, abs_path=(self.project_root / p).resolve())
-            for p in committable
-        )
-        return ApplyResult(
-            ok=True,
-            files_written=written,
-            commit_sha=commit.sha,
-            commit_message=commit.message,
-            error=None,
         )
 
     def commit_marker(
