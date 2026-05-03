@@ -45,11 +45,63 @@ def _eid_from_str(s: str) -> Any:
     Tolerant of the ``"[42]"`` form too — that's what ``EntityId.ToString()``
     returns in this O3DE binding; we strip the brackets so a value emitted
     by ``entity_create`` round-trips cleanly back through other tools.
+
+    **V9.2 fix**: live diagnostic showed this build's
+    ``EntityId(uint64)`` constructor silently truncates to uint32 →
+    high-bit ids (the real Editor entities like 11637164011240732996)
+    round to the invalid sentinel 4294967295 (= 0xFFFFFFFF). The
+    truncated EntityId fails ``IsValid()`` and any bus call (SetParent
+    / DeleteEntityById / SetWorldTranslation / ...) silently no-ops or
+    detaches the target.
+
+    Workaround: after constructing, verify the round-trip
+    (``IsValid() and _eid_to_str(eid) == s``). If it fails, fall back
+    to a hierarchy walk that compares string ids — slow (~one bus
+    call per entity in scene) but the only way to recover a valid
+    EntityId object pointing at a real entity given just its string id.
+    Constructor wins for fits-in-32-bit ids (cheap path).
     """
     az = _azlmbr_shim.get()
     if not s:
         return az.entity.EntityId()
-    return az.entity.EntityId(int(s.strip("[]")))
+    target = s.strip("[]")
+    try:
+        constructed = az.entity.EntityId(int(target))
+    except (TypeError, ValueError, OverflowError):
+        constructed = az.entity.EntityId()
+    if _eid_is_valid(constructed):
+        try:
+            roundtrip = _eid_to_str(constructed)
+        except Exception:    # noqa: BLE001
+            roundtrip = ""
+        if roundtrip == target:
+            return constructed
+    return _find_eid_by_id_string(az, target)
+
+
+def _find_eid_by_id_string(az: Any, target: str) -> Any:
+    """Walk the level hierarchy from the current level root and return
+    the EntityId whose ``ToString()`` matches ``target``. Returns an
+    invalid EntityId when no match — caller treats that the same as
+    a bad-input id.
+
+    Sub-second on typical scenes (~100 entities = ~100 GetChildren +
+    name compares + ToString compares). Heavier than constructing
+    from int, but the only working path on this build for high-bit
+    entity ids."""
+    try:
+        root = az.editor.ToolsApplicationRequestBus(
+            az.bus.Broadcast, "GetCurrentLevelEntityId",
+        )
+    except Exception:    # noqa: BLE001
+        return az.entity.EntityId()
+    for eid in _walk_hierarchy(az, root):
+        try:
+            if _eid_to_str(eid) == target:
+                return eid
+        except Exception:    # noqa: BLE001
+            continue
+    return az.entity.EntityId()
 
 
 def _eid_to_str(entity_id: Any) -> str:

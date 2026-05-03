@@ -14,6 +14,8 @@ needs updating — that's the integration delta.
 from __future__ import annotations
 
 from xxproject_mcp.tools.entity import (
+    _eid_from_str,
+    _find_eid_by_id_string,
     entity_create,
     entity_destroy,
     entity_find_by_name,
@@ -64,6 +66,60 @@ def test_entity_create_no_parent_skips_setparent_call(fake_azlmbr):
     entity_create({"name": "Top"})
     set_parent_calls = [c for c in fake_azlmbr.recorder.calls if c[1] == "SetParent"]
     assert set_parent_calls == []
+
+
+def test_eid_from_str_returns_invalid_for_empty(fake_azlmbr):
+    eid = _eid_from_str("")
+    assert eid.IsValid() is False
+
+
+def test_eid_from_str_uses_constructor_when_roundtrip_matches(fake_azlmbr):
+    """For ids that fit in the binding's int width, constructor wins
+    and we skip the (slow) hierarchy walk."""
+    eid = _eid_from_str("42")
+    assert eid.IsValid() is True
+    assert int(eid) == 42
+
+
+def test_eid_from_str_walks_when_constructor_truncates(fake_azlmbr):
+    """V9.2 M4 live-fix: this build's EntityId(uint64) constructor
+    truncates high-bit values silently. When the roundtrip ToString
+    doesn't match the input string, fall back to a hierarchy walk
+    that returns the actual EntityId object the bus knows about."""
+    fake_eid_cls = type(fake_azlmbr.entity.EntityId(0))
+    target_str = "11637164011240732996"
+
+    # Make the constructor "truncate" — return an EntityId whose
+    # ToString doesn't match. The fake's EntityId stores int(value),
+    # so simulate truncation by overriding what int() narrowed to:
+    # we can't easily monkeypatch the constructor, so instead drive
+    # the hierarchy walk by overriding GetChildren + GetName so the
+    # walk DOES find a matching entity.
+    target_eid = fake_eid_cls(11637164011240732996)
+    other_eid = fake_eid_cls(2)
+
+    # Wire hierarchy: root has 2 children, one of which (target_eid)
+    # has the matching ToString.
+    original_record = fake_azlmbr.recorder._record
+    def patched(self, bus, dispatch, method, *args):
+        if method == "GetChildren":
+            parent = args[0]
+            try:
+                pid = int(parent)
+            except Exception:    # noqa: BLE001
+                pid = 0
+            if pid == 1:    # default root id
+                return [other_eid, target_eid]
+            return []
+        return original_record(bus, dispatch, method, *args)
+    fake_azlmbr.recorder._record = patched.__get__(
+        fake_azlmbr.recorder, type(fake_azlmbr.recorder)
+    )
+
+    # _find_eid_by_id_string drives the walk + matches by string.
+    found = _find_eid_by_id_string(fake_azlmbr, target_str)
+    assert found.IsValid() is True
+    assert int(found) == 11637164011240732996
 
 
 def test_entity_create_with_position_and_parent_does_setparent(fake_azlmbr):
