@@ -35,5 +35,56 @@ def test_existing_shortcuts_still_work():
     """Sanity: the V0 shortcuts (start/stop/status/probe/...) are unchanged
     after M4. Just confirm they're still callable attributes."""
     for name in ("start", "stop", "status", "probe", "tick_count",
-                 "drain", "selftest", "roundtrip", "pump", "pump_list"):
+                 "drain", "selftest", "roundtrip", "pump", "pump_list",
+                 "refresh_snapshot", "reload_tools"):
         assert callable(getattr(xxproject_mcp, name)), f"{name} is no longer callable"
+
+
+# --- V9.3 reload_tools ---
+
+
+def test_reload_tools_returns_count_dict(fake_azlmbr):
+    out = xxproject_mcp.reload_tools()
+    assert isinstance(out, dict)
+    assert "reloaded" in out
+    assert "tool_count" in out
+    # We reload meta + entity + component + batch + level + prefab + scene
+    # + maf_pump = 8 modules
+    assert out["reloaded"] == 8
+
+
+def test_reload_tools_repopulates_registry_after_reset(fake_azlmbr):
+    """After a manual _reset_for_tests, calling reload_tools should
+    bring the registry back to a non-empty state — that's the whole
+    point of the helper (replaces the user's manual 5-line dance)."""
+    from xxproject_mcp.registry import _reset_for_tests, list_tool_names
+    _reset_for_tests()
+    assert list_tool_names() == []    # empty after reset
+    out = xxproject_mcp.reload_tools()
+    assert out["tool_count"] > 0
+    assert len(list_tool_names()) == out["tool_count"]
+
+
+def test_reload_tools_picks_up_freshly_edited_module(fake_azlmbr, tmp_path, monkeypatch):
+    """Smoke: reload_tools really calls importlib.reload on submodules.
+    We monkeypatch importlib.reload to count calls."""
+    import importlib
+    real_reload = importlib.reload
+    calls: list[str] = []
+    def counting_reload(mod):
+        calls.append(mod.__name__)
+        return real_reload(mod)
+    monkeypatch.setattr(importlib, "reload", counting_reload)
+    xxproject_mcp.reload_tools()
+    # All 7 tool submodules + maf_pump should have been reloaded.
+    expected = {
+        "xxproject_mcp.tools.meta",
+        "xxproject_mcp.tools.entity",
+        "xxproject_mcp.tools.component",
+        "xxproject_mcp.tools.batch",
+        "xxproject_mcp.tools.level",
+        "xxproject_mcp.tools.prefab",
+        "xxproject_mcp.tools.scene",
+        "xxproject_mcp.maf_pump",
+    }
+    assert expected.issubset(set(calls))

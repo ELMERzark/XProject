@@ -125,6 +125,50 @@ def refresh_snapshot():
     return maf_pump.write_scene_snapshot()
 
 
+def reload_tools():
+    """``import xxproject_mcp; xxproject_mcp.reload_tools()``
+
+    Force-reload every tool submodule + the maf_pump module + the scene
+    snapshot writer, then clear + repopulate the @mcp_tool registry.
+    Use this after editing tool source files so the running Editor
+    Python picks up the new code without restarting Editor.
+
+    What it does, in order:
+      1. ``importlib.reload`` every submodule (meta / entity / component
+         / batch / level / prefab / scene + maf_pump itself)
+      2. ``registry._reset_for_tests()`` to drop stale function refs
+      3. ``maf_pump._ensure_tools_registered()`` to re-decorate fresh
+
+    Returns a dict ``{reloaded: int, tool_count: int}`` so the user
+    sees the registry populated after the call.
+
+    Replaces this 5-line dance the user used to type:
+
+        import importlib
+        from xxproject_mcp.tools import entity, scene  # etc.
+        importlib.reload(entity); importlib.reload(scene)  # etc.
+        from xxproject_mcp.registry import _reset_for_tests
+        _reset_for_tests()
+    """
+    import importlib
+    from . import maf_pump as _pump
+    from . import registry as _registry
+    from .tools import batch, component, entity, level, meta, prefab, scene
+
+    submodules = (meta, entity, component, batch, level, prefab, scene)
+    for mod in submodules:
+        importlib.reload(mod)
+    importlib.reload(_pump)
+
+    _registry._reset_for_tests()
+    _pump._ensure_tools_registered()
+
+    return {
+        "reloaded": len(submodules) + 1,    # +1 for maf_pump
+        "tool_count": len(_registry.list_tool_names()),
+    }
+
+
 def roundtrip(*, timeout_sec: float = 5.0) -> str:
     """``print(xxproject_mcp.roundtrip())``
 

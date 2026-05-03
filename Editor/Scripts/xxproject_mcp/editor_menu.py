@@ -38,6 +38,7 @@ _ACTION_STOP      = "o3de.action.xxproject.mcp_stop"
 _ACTION_STATUS    = "o3de.action.xxproject.mcp_status"
 _ACTION_PUMP_LIST = "o3de.action.xxproject.maf_pump_list"
 _ACTION_PUMP      = "o3de.action.xxproject.maf_pump"
+_ACTION_RELOAD    = "o3de.action.xxproject.reload_tools"
 
 # Module-level so the handler outlives register_menu() — if it were a local
 # the bus would disconnect on GC and the hook callbacks would never run.
@@ -86,6 +87,14 @@ def _do_pump_list() -> None:
         _print(f"  [{it['task_id']} attempt {it['attempt']}] {it['summary']}")
 
 
+def _do_reload() -> None:
+    """V9.3 dev-loop helper — reloads every tool module so edits to
+    Editor-side mcp tool source pick up without restarting Editor."""
+    from . import reload_tools
+    out = reload_tools()
+    _print(f"reload_tools: {out['reloaded']} modules reloaded, {out['tool_count']} tools registered")
+
+
 # --- hook callbacks (called by the Editor's action manager during its
 # registration cycle, in the order declared in
 # ActionManagerRegistrationNotificationBus.h) ---
@@ -110,6 +119,7 @@ def _on_action_registration(parameters) -> None:    # noqa: ARG001
         (_ACTION_STATUS,    "MCP Status",              _do_status),
         (_ACTION_PUMP_LIST, "List MAF Scene Tasks",    _do_pump_list),
         (_ACTION_PUMP,      "Process MAF Scene Tasks", _do_pump),
+        (_ACTION_RELOAD,    "Reload Tool Modules",     _do_reload),
     )
     for action_id, label, handler in actions:
         props = azlmbr.action.ActionProperties()
@@ -136,6 +146,7 @@ def _on_menu_binding(parameters) -> None:    # noqa: ARG001
         (_ACTION_STATUS,     300),
         (_ACTION_PUMP_LIST,  500),
         (_ACTION_PUMP,       600),
+        (_ACTION_RELOAD,     800),    # V9.3 dev-loop helper, after MAF group
     )
     for action_id, sort_index in items_with_sort:
         azlmbr.action.MenuManagerPythonRequestBus(
@@ -148,6 +159,10 @@ def _on_menu_binding(parameters) -> None:    # noqa: ARG001
     # Separator between server-control group and MAF group.
     azlmbr.action.MenuManagerPythonRequestBus(
         azlmbr.bus.Broadcast, "AddSeparatorToMenu", _MENU_ID, 400
+    )
+    # Separator before the dev helper (Reload Tool Modules).
+    azlmbr.action.MenuManagerPythonRequestBus(
+        azlmbr.bus.Broadcast, "AddSeparatorToMenu", _MENU_ID, 700
     )
     # Hang the XXProject menu off the editor's main menubar.
     azlmbr.action.MenuManagerPythonRequestBus(
