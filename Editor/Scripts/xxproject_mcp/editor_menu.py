@@ -29,6 +29,8 @@ _MENU_NAME = "XXProject"
 _ACTION_START = "xxproject.mcp.start"
 _ACTION_STOP = "xxproject.mcp.stop"
 _ACTION_STATUS = "xxproject.mcp.status"
+_ACTION_PUMP = "xxproject.mcp.pump"
+_ACTION_PUMP_LIST = "xxproject.mcp.pump_list"
 
 
 def _print(msg: str) -> None:
@@ -79,11 +81,33 @@ def _register_via_action_manager() -> bool:
     def _do_status() -> None:
         _print(bootstrap.server_status())
 
+    def _do_pump() -> None:
+        # V8-hybrid: process MAF level_designer spec files. Imports
+        # lazily so menu install doesn't fail if maf_pump itself errors.
+        from . import maf_pump
+        summary = maf_pump.pump()
+        _print(
+            f"pump: {summary['succeeded']} OK, {summary['failed']} FAIL "
+            f"out of {summary['found']} pending"
+        )
+
+    def _do_pump_list() -> None:
+        from . import maf_pump
+        items = maf_pump.list_pending()
+        if not items:
+            _print("no pending MAF scene tasks")
+            return
+        _print(f"{len(items)} pending MAF scene task(s):")
+        for it in items:
+            _print(f"  [{it['task_id']} attempt {it['attempt']}] {it['summary']}")
+
     any_registered = False
     for action_id, label, handler in [
-        (_ACTION_START,  "Start MCP Server",  _do_start),
-        (_ACTION_STOP,   "Stop MCP Server",   _do_stop),
-        (_ACTION_STATUS, "MCP Status",        _do_status),
+        (_ACTION_START,     "Start MCP Server",          _do_start),
+        (_ACTION_STOP,      "Stop MCP Server",           _do_stop),
+        (_ACTION_STATUS,    "MCP Status",                _do_status),
+        (_ACTION_PUMP,      "Process MAF Scene Tasks",   _do_pump),
+        (_ACTION_PUMP_LIST, "List MAF Scene Tasks",      _do_pump_list),
     ]:
         try:
             am.RegisterAction("o3de.context.editor.mainwindow", action_id, {
@@ -110,7 +134,10 @@ def register_menu() -> None:
         _print(f"menu install raised; falling back to manual driver. ({type(exc).__name__}: {exc})")
 
     if installed:
-        _print(f"menu installed: {_MENU_NAME} → Start/Stop MCP Server / MCP Status")
+        _print(
+            f"menu installed: {_MENU_NAME} → "
+            "Start/Stop MCP Server / MCP Status / Process MAF Scene Tasks / List MAF Scene Tasks"
+        )
     else:
         _print("menu install skipped — Action Manager API not exposed in this Editor build.")
 
@@ -118,9 +145,11 @@ def register_menu() -> None:
     # user can re-find these commands without re-running register_menu.
     _print(
         "Manual driver (always works):\n"
-        "  >>> import xxproject_mcp; xxproject_mcp.start()\n"
-        "  >>> xxproject_mcp.status()\n"
-        "  >>> xxproject_mcp.stop()"
+        "  >>> import xxproject_mcp\n"
+        "  >>> xxproject_mcp.start()             # boot HTTP listener (used by selftest)\n"
+        "  >>> xxproject_mcp.pump_list()         # see what level_designer tasks MAF queued\n"
+        "  >>> xxproject_mcp.pump()              # process them all (Editor freezes briefly)\n"
+        "  >>> xxproject_mcp.status() / .stop()  # housekeeping"
     )
 
 

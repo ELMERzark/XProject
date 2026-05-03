@@ -81,6 +81,39 @@ def drain() -> int:
     return GLOBAL_DISPATCHER.drain_once(max_calls_per_drain=64)
 
 
+# --- V8-hybrid: file-queue pump for level_designer tasks ---
+
+
+def pump():
+    """``import xxproject_mcp; xxproject_mcp.pump()``
+
+    Process every pending level_designer spec file from MAF's queue
+    (``maf/mcp_queue/*.spec.json``). For each:
+      1. Run its ``mcp_batch`` ops in-process on this main thread
+      2. Save the level (if requested)
+      3. Self-verify (entity_names_present)
+      4. Atomic-write a result file MAF can poll
+
+    Editor freezes for the duration (you triggered it; it's expected).
+    Each task takes ~1-5 seconds depending on batch size.
+
+    Returns a summary dict (``found``, ``processed``, ``succeeded``,
+    ``failed``) — also printed line-by-line to console.
+    """
+    from . import maf_pump
+    return maf_pump.pump()
+
+
+def pump_list():
+    """``import xxproject_mcp; xxproject_mcp.pump_list()``
+
+    Read-only inventory of pending tasks (no processing). Returns a
+    list of ``{task_id, attempt, summary, spec_file}`` dicts so you can
+    eyeball what would happen before triggering ``pump()``."""
+    from . import maf_pump
+    return maf_pump.list_pending()
+
+
 def roundtrip(*, timeout_sec: float = 5.0) -> str:
     """``print(xxproject_mcp.roundtrip())``
 
