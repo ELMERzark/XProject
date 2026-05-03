@@ -48,7 +48,13 @@ def _setup_log():
     """Resolve ``user/log/xxproject_asset_probe.log`` and start fresh."""
     global _LOG_PATH
     # Walk up from this file to the project root.
-    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        # exec(open(...).read()) strips __file__ from globals; anchor off
+        # the xxproject_mcp package instead (always imported by this point).
+        import xxproject_mcp as _pkg
+        here = os.path.join(os.path.dirname(os.path.abspath(_pkg.__file__)), 'diagnostics')
     # Editor/Scripts/xxproject_mcp/diagnostics → project root is 4 up.
     project_root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
     log_dir = os.path.join(project_root, "user", "log")

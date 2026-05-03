@@ -40,7 +40,13 @@ _LUA_REL_PATH = "Assets/Scripts/Hello.lua"
 
 def _setup_log():
     global _LOG_PATH
-    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        # exec(open(...).read()) strips __file__ from globals; anchor off
+        # the xxproject_mcp package instead (always imported by this point).
+        import xxproject_mcp as _pkg
+        here = os.path.join(os.path.dirname(os.path.abspath(_pkg.__file__)), 'diagnostics')
     project_root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
     log_dir = os.path.join(project_root, "user", "log")
     os.makedirs(log_dir, exist_ok=True)

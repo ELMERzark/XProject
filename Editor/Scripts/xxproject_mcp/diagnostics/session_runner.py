@@ -49,8 +49,23 @@ _PROBES = (
 )
 
 
+def _resolve_here():
+    """Locate the diagnostics directory.
+
+    `exec(open(file).read())` strips __file__ from the globals, so we
+    can't rely on it. Anchor off the `xxproject_mcp` package instead
+    (it was imported by the user's reload_tools() before this runner).
+    """
+    try:
+        return os.path.dirname(os.path.abspath(__file__))    # imported path
+    except NameError:
+        pass
+    import xxproject_mcp as _pkg
+    return os.path.join(os.path.dirname(os.path.abspath(_pkg.__file__)), "diagnostics")
+
+
 def _setup():
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = _resolve_here()
     project_root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
     log_dir = os.path.join(project_root, "user", "log")
     os.makedirs(log_dir, exist_ok=True)
