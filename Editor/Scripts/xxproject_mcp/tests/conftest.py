@@ -96,8 +96,26 @@ def _build_fake_azlmbr():
             if method == "GetName":
                 return "fake_name"
             if method == "FindComponentTypeIdsByEntityType":
-                # Return one valid type id per requested name.
-                return [_EntityId(0xC0FFEE)]
+                # Return one valid type id per requested name. Tests that
+                # need per-name distinct ids monkeypatch this.
+                names = args[0] if args else []
+                return [_EntityId(0xC0FFEE) for _ in names]
+            if method == "BuildComponentTypeNameListByEntityType":
+                # Wide list — tests asserting the "all types" path see
+                # several to choose from.
+                return ["MeshComponent", "TransformComponent", "LightComponent",
+                        "ScriptComponent", "RigidBodyComponent", "CameraComponent"]
+            if method == "HasComponentOfType":
+                # Default = component not present; tests that want a
+                # specific entity to have a specific component override
+                # this via monkeypatch.
+                return False
+            if method == "GetWorldTranslation":
+                return _Vector3(0.0, 0.0, 0.0)
+            if method == "GetWorldRotation":
+                return _Vector3(0.0, 0.0, 0.0)
+            if method == "GetWorldUniformScale":
+                return 1.0
             if method in ("AddComponentsOfType", "SetComponentProperty",
                           "GetComponentProperty",
                           "InstantiatePrefab", "CreatePrefabInMemory",

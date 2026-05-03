@@ -46,8 +46,8 @@ def _ensure_tools_registered() -> None:
     if list_tool_names():
         return    # already populated (real or test-fake — caller's choice)
     import importlib
-    from .tools import batch, component, entity, level, meta, prefab
-    for mod in (meta, entity, component, batch, level, prefab):
+    from .tools import batch, component, entity, level, meta, prefab, scene
+    for mod in (meta, entity, component, batch, level, prefab, scene):
         importlib.reload(mod)
 
 
