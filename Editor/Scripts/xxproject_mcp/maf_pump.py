@@ -30,6 +30,27 @@ from . import __version__
 from .registry import get_tool
 
 
+def _ensure_tools_registered() -> None:
+    """Make sure @mcp_tool implementations are in the registry before
+    pump() dispatches. Defends against M6's smoke bug: user calls
+    ``xxproject_mcp.pump()`` without ever calling ``start()`` → tool
+    side-effect imports never fired → every batch op gets
+    'no such tool: entity_create'.
+
+    Probe: registry empty? Then reload every tool submodule.
+    Tests that register their own fakes (via @mcp_tool in test setup)
+    leave the registry non-empty after their setup, so this short-
+    circuits — fakes are preserved.
+    """
+    from .registry import list_tool_names
+    if list_tool_names():
+        return    # already populated (real or test-fake — caller's choice)
+    import importlib
+    from .tools import batch, component, entity, level, meta, prefab
+    for mod in (meta, entity, component, batch, level, prefab):
+        importlib.reload(mod)
+
+
 # Bump in lockstep with xxproject_maf.tools.scene_spec.SCHEMA_VERSION.
 # Mismatched spec → pump writes a failure result with a clear error.
 SCHEMA_VERSION = 1
@@ -65,6 +86,8 @@ def pump(*, queue_dir: Optional[Path] = None) -> dict:
       4. Run self_verify (entity_names_present)
       5. Atomic-write result JSON
     """
+    _ensure_tools_registered()
+
     qdir = queue_dir or _default_queue_dir()
     if not qdir.exists():
         print(f"[pump] no queue dir at {qdir}, nothing to do")

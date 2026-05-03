@@ -518,6 +518,25 @@ def test_list_pending_no_queue_dir(tmp_path):
     assert list_pending(queue_dir=tmp_path / "missing") == []
 
 
+def test_pump_loads_tool_registry_when_empty(tmp_path):
+    """M6 smoke caught a real bug: user calls ``xxproject_mcp.pump()``
+    without ever calling ``start()`` first → registry was empty →
+    every batch op got 'no such tool: entity_create'.
+
+    Fix: ``pump()`` calls ``_ensure_tools_registered()`` at start,
+    which re-imports tool submodules if the registry doesn't even
+    have ``ping``. Regression guard."""
+    from xxproject_mcp.registry import _reset_for_tests, get_tool
+    _reset_for_tests()
+    assert get_tool("entity_create") is None    # confirm cleared
+
+    # No specs to process — pump returns immediately, but ensure_registered
+    # MUST still run before the early return so a follow-up call has tools.
+    pump(queue_dir=tmp_path)
+    for name in ("entity_create", "entity_destroy", "level_save", "entity_list", "ping"):
+        assert get_tool(name) is not None, f"{name} missing from registry after pump()"
+
+
 # --- cross-sync with MAF-side scene_spec ---
 
 
