@@ -130,6 +130,35 @@ def test_registry_audit_dir_propagates(tmp_path: Path):
     assert registry["a"].audit_dir == custom
 
 
+# --- V9.1 scene_snapshot_roles ---
+
+
+def test_registry_default_enables_snapshot_for_level_designer():
+    registry = build_specialist_registry({
+        "level_designer": "ld persona",
+        "cpp_writer": "cpp persona",
+    })
+    assert registry["level_designer"].inject_scene_snapshot is True
+    assert registry["cpp_writer"].inject_scene_snapshot is False
+
+
+def test_registry_explicit_snapshot_roles_override_default():
+    registry = build_specialist_registry(
+        {"level_designer": "ld", "doc_writer": "doc"},
+        scene_snapshot_roles=("doc_writer",),
+    )
+    assert registry["level_designer"].inject_scene_snapshot is False
+    assert registry["doc_writer"].inject_scene_snapshot is True
+
+
+def test_registry_empty_snapshot_roles_disables_for_all():
+    registry = build_specialist_registry(
+        {"level_designer": "ld"},
+        scene_snapshot_roles=(),
+    )
+    assert registry["level_designer"].inject_scene_snapshot is False
+
+
 # --- build_domain_lead ---
 
 

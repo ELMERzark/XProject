@@ -98,6 +98,13 @@ class LLMSpecialist(Specialist):
     timeout_sec: float = 120.0
     llm_client: Any = None
     audit_dir: Optional[Path] = None
+    # V9.1: when True, this specialist reads
+    # ``user/log/xxproject_scene_snapshot.json`` and injects a compact
+    # text rendering of current scene state into the user prompt. Set
+    # by build_specialist_registry for the level_designer role only —
+    # cpp-writer / test_writer / doc_writer ignore it (scene state has
+    # no bearing on those).
+    inject_scene_snapshot: bool = False
 
     def produce_spec(self, ctx: AttemptContext) -> SpecialistResult:
         prompt = self._build_user_prompt(ctx)
@@ -139,6 +146,16 @@ class LLMSpecialist(Specialist):
         if ctx.public_api_snapshot:
             sections.append("\n" + ctx.public_api_snapshot.rstrip())
 
+        # V9.1: scene context injection for level_designer (and any other
+        # role whose specialist was built with inject_scene_snapshot=True).
+        # Reads the snapshot Editor wrote at last pump; renders to compact
+        # text. None / empty = silent fallback to "blind" prompt — no
+        # error or stub text, the LLM simply sees nothing about the scene.
+        if self.inject_scene_snapshot:
+            scene_text = self._scene_context_text()
+            if scene_text:
+                sections.append("\n" + scene_text)
+
         if ctx.prior_errors:
             sections.append(
                 "\nThe previous attempt FAILED. Errors to fix in this round:\n"
@@ -162,6 +179,34 @@ class LLMSpecialist(Specialist):
             "  - reply with the JSON block ONLY"
         )
         return "\n".join(sections)
+
+    def _scene_context_text(self) -> str:
+        """Read scene snapshot + render for prompt. Returns "" on any
+        error so injection silently degrades to no-context."""
+        try:
+            from ..tools.scene_snapshot import (
+                is_snapshot_stale,
+                read_snapshot,
+                summarize_for_prompt,
+            )
+            snap = read_snapshot()
+            if snap is None:
+                return ""
+            text = summarize_for_prompt(snap)
+            if not text:
+                return ""
+            stale_hint = ""
+            try:
+                if is_snapshot_stale(snap):
+                    stale_hint = (
+                        " (NOTE: snapshot is older than 1 hour — scene may "
+                        "have changed; treat positions as approximate)"
+                    )
+            except Exception:    # noqa: BLE001
+                pass
+            return text + stale_hint
+        except Exception:    # noqa: BLE001
+            return ""
 
     # --- parsing ---
 

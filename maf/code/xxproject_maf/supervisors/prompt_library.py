@@ -79,12 +79,21 @@ DEFAULT_ROLE_MAX_TOKENS: dict[str, int] = {
 }
 
 
+# V9.1: roles whose specialist gets the scene-snapshot injection
+# (`inject_scene_snapshot=True`). Today only level_designer benefits —
+# its task is "build / arrange entities" which directly references
+# scene state. Cpp-writer / test_writer / doc_writer ignore scene
+# state regardless, so adding them here would just bloat their prompt.
+DEFAULT_SCENE_SNAPSHOT_ROLES: tuple[str, ...] = ("level_designer",)
+
+
 def build_specialist_registry(
     prompts: dict[str, str],
     *,
     model: str = DEFAULT_MODEL,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     max_tokens_by_role: Optional[dict[str, int]] = None,
+    scene_snapshot_roles: Optional[tuple[str, ...]] = None,
     temperature: float = DEFAULT_TEMPERATURE,
     timeout_sec: float = 120.0,
     llm_client: Any = None,
@@ -95,11 +104,21 @@ def build_specialist_registry(
     Per-role ``max_tokens`` is looked up via ``max_tokens_by_role`` (caller
     override) → :data:`DEFAULT_ROLE_MAX_TOKENS` → ``max_tokens`` (the global
     default). Pass ``max_tokens_by_role={}`` to disable defaults entirely.
+
+    ``scene_snapshot_roles`` (V9.1) controls which roles read the Editor-
+    side scene snapshot at prompt-build time. Defaults to
+    :data:`DEFAULT_SCENE_SNAPSHOT_ROLES` (= ``("level_designer",)``).
+    Pass ``()`` to disable for all roles.
     """
     role_overrides = (
         max_tokens_by_role
         if max_tokens_by_role is not None
         else DEFAULT_ROLE_MAX_TOKENS
+    )
+    snapshot_roles = (
+        scene_snapshot_roles
+        if scene_snapshot_roles is not None
+        else DEFAULT_SCENE_SNAPSHOT_ROLES
     )
     return {
         role: LLMSpecialist(
@@ -110,6 +129,7 @@ def build_specialist_registry(
             timeout_sec=timeout_sec,
             llm_client=llm_client,
             audit_dir=audit_dir,
+            inject_scene_snapshot=(role in snapshot_roles),
         )
         for role, prompt_text in prompts.items()
     }
@@ -122,6 +142,7 @@ def build_domain_lead(
     model: str = DEFAULT_MODEL,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     max_tokens_by_role: Optional[dict[str, int]] = None,
+    scene_snapshot_roles: Optional[tuple[str, ...]] = None,
     temperature: float = DEFAULT_TEMPERATURE,
     timeout_sec: float = 120.0,
     llm_client: Any = None,
@@ -145,6 +166,7 @@ def build_domain_lead(
         model=model,
         max_tokens=max_tokens,
         max_tokens_by_role=max_tokens_by_role,
+        scene_snapshot_roles=scene_snapshot_roles,
         temperature=temperature,
         timeout_sec=timeout_sec,
         llm_client=llm_client,

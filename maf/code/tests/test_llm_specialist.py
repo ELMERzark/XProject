@@ -322,6 +322,147 @@ def test_user_prompt_omits_snapshot_section_when_empty():
     assert "Existing public API headers" not in user_msg["content"]
 
 
+# --- V9.1 scene snapshot injection ---
+
+
+def _write_snapshot_for_inject(tmp_path):
+    """Drop a valid scene snapshot at the project-relative path the
+    reader will look for. ``tmp_path`` is the (mocked) project root."""
+    import json
+    from xxproject_maf.tools.scene_snapshot import SCENE_SNAPSHOT_RELATIVE_PATH
+    target = tmp_path.joinpath(*SCENE_SNAPSHOT_RELATIVE_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": 1,
+        "snapshot_format": "scene_snapshot/v1",
+        "written_at": __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc,
+        ).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "writer_pid": 1,
+        "ok": True,
+        "error": None,
+        "scene": {
+            "snapshot_at": "...",
+            "level": {"name": "First", "path": "Levels/First"},
+            "entity_count": 1,
+            "truncated": False,
+            "entities": [{
+                "entity_id": "10",
+                "name": "M6c_Spawn",
+                "transform": {"position": [0, 0, 0], "rotation_euler": [0, 0, 0], "scale": 1.0},
+                "components": ["TransformComponent", "MeshComponent"],
+            }],
+        },
+    }
+    target.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_user_prompt_inject_disabled_by_default(tmp_path, monkeypatch):
+    """Default LLMSpecialist (no inject_scene_snapshot=True) ignores the
+    snapshot file even if it exists."""
+    monkeypatch.setenv("MAF_PROJECT_ROOT", str(tmp_path))
+    from xxproject_maf import paths as p
+    p.reload_from_env()
+    _write_snapshot_for_inject(tmp_path)
+
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(llm_client=client).produce_spec(_ctx())
+    user_msg = next(m for m in client._capture["messages"] if m["role"] == "user")
+    assert "Scene snapshot" not in user_msg["content"]
+    assert "M6c_Spawn" not in user_msg["content"]
+
+
+def test_user_prompt_includes_scene_snapshot_when_enabled(tmp_path, monkeypatch):
+    """LLMSpecialist with inject_scene_snapshot=True reads the snapshot
+    file and adds rendered entity list to user prompt."""
+    monkeypatch.setenv("MAF_PROJECT_ROOT", str(tmp_path))
+    from xxproject_maf import paths as p
+    p.reload_from_env()
+    _write_snapshot_for_inject(tmp_path)
+
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(
+        llm_client=client, inject_scene_snapshot=True,
+    ).produce_spec(_ctx())
+    user_msg = next(m for m in client._capture["messages"] if m["role"] == "user")
+    assert "Scene snapshot" in user_msg["content"]
+    assert "M6c_Spawn" in user_msg["content"]
+    assert "TransformComponent" in user_msg["content"]
+
+
+def test_user_prompt_silent_when_snapshot_missing(tmp_path, monkeypatch):
+    """inject_scene_snapshot=True but no snapshot file → silent fallback,
+    NO stub text or error in the prompt."""
+    monkeypatch.setenv("MAF_PROJECT_ROOT", str(tmp_path))
+    from xxproject_maf import paths as p
+    p.reload_from_env()
+    # No _write_snapshot_for_inject call → no snapshot exists.
+
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(
+        llm_client=client, inject_scene_snapshot=True,
+    ).produce_spec(_ctx())
+    user_msg = next(m for m in client._capture["messages"] if m["role"] == "user")
+    assert "Scene snapshot" not in user_msg["content"]
+
+
+def test_user_prompt_silent_when_snapshot_corrupt(tmp_path, monkeypatch):
+    """Corrupt snapshot JSON → silent fallback (read_snapshot returns None
+    → injection adds nothing)."""
+    monkeypatch.setenv("MAF_PROJECT_ROOT", str(tmp_path))
+    from xxproject_maf import paths as p
+    p.reload_from_env()
+    from xxproject_maf.tools.scene_snapshot import SCENE_SNAPSHOT_RELATIVE_PATH
+    target = tmp_path.joinpath(*SCENE_SNAPSHOT_RELATIVE_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("not json {{", encoding="utf-8")
+
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(
+        llm_client=client, inject_scene_snapshot=True,
+    ).produce_spec(_ctx())
+    user_msg = next(m for m in client._capture["messages"] if m["role"] == "user")
+    assert "Scene snapshot" not in user_msg["content"]
+
+
+def test_user_prompt_includes_stale_warning_for_old_snapshot(tmp_path, monkeypatch):
+    """Snapshot more than 1 hour old → warning hint appended so the LLM
+    knows positions might have drifted."""
+    import datetime as _dt
+    monkeypatch.setenv("MAF_PROJECT_ROOT", str(tmp_path))
+    from xxproject_maf import paths as p
+    p.reload_from_env()
+
+    from xxproject_maf.tools.scene_snapshot import SCENE_SNAPSHOT_RELATIVE_PATH
+    target = tmp_path.joinpath(*SCENE_SNAPSHOT_RELATIVE_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    old_ts = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=2)).strftime(
+        "%Y-%m-%dT%H:%M:%S.%fZ"
+    )
+    target.write_text(json.dumps({
+        "version": 1, "snapshot_format": "scene_snapshot/v1",
+        "written_at": old_ts, "writer_pid": 1, "ok": True, "error": None,
+        "scene": {
+            "level": {"name": "L"}, "entity_count": 1, "truncated": False,
+            "entities": [{"entity_id": "1", "name": "X",
+                          "transform": {"position": [0, 0, 0], "rotation_euler": [0, 0, 0], "scale": 1.0},
+                          "components": []}],
+        },
+    }), encoding="utf-8")
+
+    payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
+    client = _client(content=json.dumps(payload))
+    LLMSpecialist(
+        llm_client=client, inject_scene_snapshot=True,
+    ).produce_spec(_ctx())
+    user_msg = next(m for m in client._capture["messages"] if m["role"] == "user")
+    assert "snapshot is older than 1 hour" in user_msg["content"]
+
+
 def test_user_prompt_includes_prior_errors():
     payload = {"ok": True, "summary": "s", "files": [{"path": "a", "content": "b"}]}
     client = _client(content=json.dumps(payload))
