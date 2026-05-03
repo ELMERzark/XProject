@@ -1,0 +1,22 @@
+# V8-hybrid MAF ↔ Editor file queue.
+#
+# This directory holds spec / result JSON files passed between MAF
+# subprocess and the Editor pump:
+#
+#     {task_id}.attempt{N}.spec.json     — written by MAF (apply layer)
+#     {task_id}.attempt{N}.result.json   — written by Editor (xxproject_mcp.pump())
+#     done/                              — (optional) processed pairs moved here
+#
+# Schema is owned by maf/code/xxproject_maf/tools/scene_spec.py
+# (MAF side) + Editor/Scripts/xxproject_mcp/maf_pump.py (Editor side).
+#
+# v0 status: spec / result files are KEPT under git so we can audit
+# every full round-trip during the bring-up smoke + fix bugs from
+# real production data. After the V8-hybrid path is proven stable
+# end-to-end, uncomment the two rules below to ignore them.
+#
+# # *.spec.json
+# # *.result.json
+#
+# (Always keep this .gitignore file tracked so the empty queue dir
+# itself stays in git.)
