@@ -1,0 +1,20 @@
+# O3DE asset files — keep line endings as the engine writes them.
+# Editor writes .prefab / .scriptcanvas / .scriptevents with LF on all
+# platforms; git autocrlf would otherwise want to convert to CRLF on
+# Windows and core.safecrlf=warn rejects the commit. Tell git these
+# files are LF text and don't touch them.
+*.prefab        text eol=lf
+*.scriptcanvas  text eol=lf
+*.scriptevents  text eol=lf
+
+# Asset files that ARE truly binary
+*.fbx           binary
+*.png           binary
+*.tga           binary
+*.dds           binary
+*.exr           binary
+*.tif           binary
+*.tiff          binary
+*.wav           binary
+*.ogg           binary
+*.mp3           binary
