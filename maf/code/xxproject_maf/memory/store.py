@@ -164,6 +164,14 @@ class ProjectStateStore:
                 self.lock_path.unlink()
             except FileNotFoundError:
                 pass
+            except (PermissionError, OSError):
+                # Windows: AV / file indexer / OneDrive can hold a transient
+                # handle on the just-created lock file, blocking unlink.
+                # The transaction body already returned (state was saved on
+                # line 181 above), so we're not at risk of losing data —
+                # we just leave a stale lock file. Next ``_lock`` call sees
+                # the PID, finds it dead, and reaps via line 147-150.
+                pass
 
     # ----- transactions -----
 
