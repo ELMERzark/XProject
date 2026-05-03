@@ -1,159 +1,194 @@
-"""Editor menu hooks — adds ``XXProject → Start MCP Server`` /
-``Stop MCP Server`` / ``MCP Status`` to the Editor menubar.
+"""Editor menu install — adds an ``XXProject`` menu to the Editor menubar
+with five items (Start MCP Server / Stop MCP Server / MCP Status /
+List MAF Scene Tasks / Process MAF Scene Tasks).
 
-Loaded by Editor's Python startup if this module's filename matches
-``Editor/Scripts/`` auto-loaded patterns (varies by O3DE version). If
-auto-load doesn't pick it up, you can run it manually from the
-**Tools → Other → Edit Python Console** panel:
+API used: ``ActionManagerPythonRequestBus`` + ``MenuManagerPythonRequestBus``
+via ``azlmbr.bus.Broadcast``, with action / menu / menu-binding work split
+across the three ``ActionManagerRegistrationNotifications`` hook phases —
+the order required by ``ActionManagerRegistrationNotificationBus.h``:
 
-    >>> import xxproject_mcp.editor_menu as m
-    >>> m.register_menu()
+    OnMenuRegistrationHook   → RegisterMenu(menu_id, MenuProperties)
+    OnActionRegistrationHook → RegisterAction(context, action_id, ActionProperties, callback)
+    OnMenuBindingHook        → AddActionToMenu / AddMenuToMenuBar
 
-Then click the menu items.
+This is the model the engine itself uses — see
+``Gems/AtomLyIntegration/TechnicalArt/DccScriptingInterface/Editor/Scripts/bootstrap.py``
+``hook_on_menu_registration`` / ``hook_on_menu_binding`` for the canonical
+template. Hooks fire once during Editor's action-manager init; for them to
+run, ``register_menu()`` must be called **before** that init completes,
+which is why the production entry point is ``Editor/Scripts/bootstrap.py``
+(O3DE's auto-loaded project bootstrap, runs early enough).
 
-The actual menu API in O3DE has migrated across versions (PythonMenu,
-ActionManager, EditorMainWindowAPI). We try the most stable path
-(``azlmbr.editor.EditorMainWindowRequestBus`` actions registered via
-the action manager) and fall back to a printed instruction set if the
-bus isn't available — letting an early-version Editor still drive the
-server through the Python console.
+The handler returned by ``ActionManagerRegistrationNotificationBusHandler()``
+is kept alive in a module-level variable — if it's GC'd, the bus
+disconnects and our callbacks never fire.
 """
 from __future__ import annotations
 
-from typing import Any
+# Editor-side predefined slugs — these are the identifiers the Editor itself
+# already registered for its main window's action context and top menubar.
+_EDITOR_CONTEXT = "o3de.context.editor.mainwindow"
+_EDITOR_MENUBAR = "o3de.menubar.editor.mainwindow"
 
-from . import bootstrap
+# Our action / menu identifiers. Path-style ``o3de.action.<owner>.<name>``
+# is the convention every stock gem follows.
+_MENU_ID          = "o3de.menu.xxproject"
+_ACTION_START     = "o3de.action.xxproject.mcp_start"
+_ACTION_STOP      = "o3de.action.xxproject.mcp_stop"
+_ACTION_STATUS    = "o3de.action.xxproject.mcp_status"
+_ACTION_PUMP_LIST = "o3de.action.xxproject.maf_pump_list"
+_ACTION_PUMP      = "o3de.action.xxproject.maf_pump"
 
-
-_MENU_NAME = "XXProject"
-_ACTION_START = "xxproject.mcp.start"
-_ACTION_STOP = "xxproject.mcp.stop"
-_ACTION_STATUS = "xxproject.mcp.status"
-_ACTION_PUMP = "xxproject.mcp.pump"
-_ACTION_PUMP_LIST = "xxproject.mcp.pump_list"
+# Module-level so the handler outlives register_menu() — if it were a local
+# the bus would disconnect on GC and the hook callbacks would never run.
+_handler = None
 
 
 def _print(msg: str) -> None:
-    """Echo to wherever Editor's python console listens. ``print`` is the
-    common-denominator path; the engine routes it through to the log
-    panel automatically."""
     print(f"[xxproject_mcp] {msg}")
 
 
-def _register_via_action_manager() -> bool:
-    """Newer O3DE: ``ActionManager``-based menu registration.
-
-    The ActionManager surface has shifted multiple times across O3DE
-    releases (some builds have ``ActionManagerInterface``, some only
-    ``ActionManagerPythonRequestBus``, some neither). We probe defensively
-    via ``hasattr`` and bail to the manual-driver hint at the slightest
-    sign of mismatch — getting a confusing AttributeError in the Python
-    console is worse than just telling the user "drive it from here".
-
-    Returns True on success, False if any part of the wiring isn't
-    available — caller falls back to printing the manual-call hint.
-    """
-    try:
-        import azlmbr.action    # type: ignore
-        import azlmbr.bus       # type: ignore  # noqa: F401
-    except ImportError as exc:
-        _print(f"action manager not available (import: {exc})")
-        return False
-
-    am = getattr(azlmbr.action, "ActionManagerInterface", None)
-    if am is None:
-        # Older / different builds may expose it via a bus instead.
-        _print("ActionManagerInterface not in azlmbr.action — menu install skipped")
-        return False
-
-    # Probe for the methods we'd actually call. If any are missing, bail
-    # rather than crashing partway through.
-    if not (hasattr(am, "RegisterAction") and hasattr(am, "AddActionToMenu")):
-        _print("ActionManagerInterface is missing RegisterAction/AddActionToMenu")
-        return False
-
-    def _do_start() -> None:
-        _print(bootstrap.start_server())
-
-    def _do_stop() -> None:
-        _print(bootstrap.stop_server())
-
-    def _do_status() -> None:
-        _print(bootstrap.server_status())
-
-    def _do_pump() -> None:
-        # V8-hybrid: process MAF level_designer spec files. Imports
-        # lazily so menu install doesn't fail if maf_pump itself errors.
-        from . import maf_pump
-        summary = maf_pump.pump()
-        _print(
-            f"pump: {summary['succeeded']} OK, {summary['failed']} FAIL "
-            f"out of {summary['found']} pending"
-        )
-
-    def _do_pump_list() -> None:
-        from . import maf_pump
-        items = maf_pump.list_pending()
-        if not items:
-            _print("no pending MAF scene tasks")
-            return
-        _print(f"{len(items)} pending MAF scene task(s):")
-        for it in items:
-            _print(f"  [{it['task_id']} attempt {it['attempt']}] {it['summary']}")
-
-    any_registered = False
-    for action_id, label, handler in [
-        (_ACTION_START,     "Start MCP Server",          _do_start),
-        (_ACTION_STOP,      "Stop MCP Server",           _do_stop),
-        (_ACTION_STATUS,    "MCP Status",                _do_status),
-        (_ACTION_PUMP,      "Process MAF Scene Tasks",   _do_pump),
-        (_ACTION_PUMP_LIST, "List MAF Scene Tasks",      _do_pump_list),
-    ]:
-        try:
-            am.RegisterAction("o3de.context.editor.mainwindow", action_id, {
-                "name": label,
-                "description": f"xxproject_mcp: {label}",
-                "category": _MENU_NAME,
-            }, handler)
-            am.AddActionToMenu(f"o3de.menu.editor.{_MENU_NAME.lower()}", action_id, 0)
-            any_registered = True
-        except Exception as exc:    # noqa: BLE001
-            _print(f"action register skipped ({action_id}): {exc}")
-
-    return any_registered
+# --- click handlers (run on the Editor main thread when user clicks) ---
 
 
-def register_menu() -> None:
-    """Best-effort menu install. ALWAYS prints the manual-driver hint at
-    the end so even on success the user has a fallback path; on failure
-    nothing crashes the Python console."""
-    installed = False
-    try:
-        installed = _register_via_action_manager()
-    except Exception as exc:    # noqa: BLE001 — never let menu install crash the console
-        _print(f"menu install raised; falling back to manual driver. ({type(exc).__name__}: {exc})")
+def _do_start() -> None:
+    from . import bootstrap
+    _print(bootstrap.start_server())
 
-    if installed:
-        _print(
-            f"menu installed: {_MENU_NAME} → "
-            "Start/Stop MCP Server / MCP Status / Process MAF Scene Tasks / List MAF Scene Tasks"
-        )
-    else:
-        _print("menu install skipped — Action Manager API not exposed in this Editor build.")
 
-    # ALWAYS show the manual path. The console history persists, so the
-    # user can re-find these commands without re-running register_menu.
+def _do_stop() -> None:
+    from . import bootstrap
+    _print(bootstrap.stop_server())
+
+
+def _do_status() -> None:
+    from . import bootstrap
+    _print(bootstrap.server_status())
+
+
+def _do_pump() -> None:
+    from . import maf_pump
+    summary = maf_pump.pump()
     _print(
-        "Manual driver (always works):\n"
-        "  >>> import xxproject_mcp\n"
-        "  >>> xxproject_mcp.start()             # boot HTTP listener (used by selftest)\n"
-        "  >>> xxproject_mcp.pump_list()         # see what level_designer tasks MAF queued\n"
-        "  >>> xxproject_mcp.pump()              # process them all (Editor freezes briefly)\n"
-        "  >>> xxproject_mcp.status() / .stop()  # housekeeping"
+        f"pump: {summary['succeeded']} OK, {summary['failed']} FAIL "
+        f"out of {summary['found']} pending"
     )
 
 
-# If you want auto-install on Editor boot, uncomment the next line. Per
-# user preference this is OFF by default — menu registration only runs
-# when the user explicitly calls register_menu() from the Python console.
-# register_menu()
+def _do_pump_list() -> None:
+    from . import maf_pump
+    items = maf_pump.list_pending()
+    if not items:
+        _print("no pending MAF scene tasks")
+        return
+    _print(f"{len(items)} pending MAF scene task(s):")
+    for it in items:
+        _print(f"  [{it['task_id']} attempt {it['attempt']}] {it['summary']}")
+
+
+# --- hook callbacks (called by the Editor's action manager during its
+# registration cycle, in the order declared in
+# ActionManagerRegistrationNotificationBus.h) ---
+
+
+def _on_menu_registration(parameters) -> None:    # noqa: ARG001 — engine signature
+    import azlmbr.action
+    import azlmbr.bus
+    props = azlmbr.action.MenuProperties()
+    props.name = "XXProject"
+    azlmbr.action.MenuManagerPythonRequestBus(
+        azlmbr.bus.Broadcast, "RegisterMenu", _MENU_ID, props
+    )
+
+
+def _on_action_registration(parameters) -> None:    # noqa: ARG001
+    import azlmbr.action
+    import azlmbr.bus
+    actions = (
+        (_ACTION_START,     "Start MCP Server",        _do_start),
+        (_ACTION_STOP,      "Stop MCP Server",         _do_stop),
+        (_ACTION_STATUS,    "MCP Status",              _do_status),
+        (_ACTION_PUMP_LIST, "List MAF Scene Tasks",    _do_pump_list),
+        (_ACTION_PUMP,      "Process MAF Scene Tasks", _do_pump),
+    )
+    for action_id, label, handler in actions:
+        props = azlmbr.action.ActionProperties()
+        props.name = label
+        props.description = f"xxproject_mcp: {label}"
+        props.category = "XXProject"
+        azlmbr.action.ActionManagerPythonRequestBus(
+            azlmbr.bus.Broadcast,
+            "RegisterAction",
+            _EDITOR_CONTEXT,
+            action_id,
+            props,
+            handler,
+        )
+
+
+def _on_menu_binding(parameters) -> None:    # noqa: ARG001
+    import azlmbr.action
+    import azlmbr.bus
+    # Group server-control actions, separator, then MAF actions.
+    items_with_sort = (
+        (_ACTION_START,      100),
+        (_ACTION_STOP,       200),
+        (_ACTION_STATUS,     300),
+        (_ACTION_PUMP_LIST,  500),
+        (_ACTION_PUMP,       600),
+    )
+    for action_id, sort_index in items_with_sort:
+        azlmbr.action.MenuManagerPythonRequestBus(
+            azlmbr.bus.Broadcast,
+            "AddActionToMenu",
+            _MENU_ID,
+            action_id,
+            sort_index,
+        )
+    # Separator between server-control group and MAF group.
+    azlmbr.action.MenuManagerPythonRequestBus(
+        azlmbr.bus.Broadcast, "AddSeparatorToMenu", _MENU_ID, 400
+    )
+    # Hang the XXProject menu off the editor's main menubar.
+    azlmbr.action.MenuManagerPythonRequestBus(
+        azlmbr.bus.Broadcast,
+        "AddMenuToMenuBar",
+        _EDITOR_MENUBAR,
+        _MENU_ID,
+        1000,
+    )
+
+
+def register_menu() -> None:
+    """Idempotent install. Connects an ActionManager registration handler
+    and routes our menu/action wiring through the engine's three hook
+    phases. Safe to call multiple times — second call is a no-op since
+    we keep the handler alive in ``_handler``."""
+    global _handler
+    if _handler is not None:
+        _print("register_menu: handler already connected, skipping")
+        return
+
+    try:
+        import azlmbr.action
+    except ImportError as exc:
+        _print(f"register_menu: azlmbr.action import failed ({exc}); menu cannot install")
+        return
+
+    handler_cls = getattr(
+        azlmbr.action, "ActionManagerRegistrationNotificationBusHandler", None
+    )
+    if handler_cls is None:
+        _print(
+            "register_menu: ActionManagerRegistrationNotificationBusHandler "
+            "not exposed by this Editor build; menu cannot install"
+        )
+        return
+
+    h = handler_cls()
+    h.connect()
+    h.add_callback("OnMenuRegistrationHook", _on_menu_registration)
+    h.add_callback("OnActionRegistrationHook", _on_action_registration)
+    h.add_callback("OnMenuBindingHook", _on_menu_binding)
+    _handler = h    # KEEP ALIVE — losing this ref disconnects the bus
+    _print("register_menu: hooks connected for XXProject menu")
