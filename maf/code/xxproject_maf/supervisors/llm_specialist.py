@@ -182,17 +182,25 @@ class LLMSpecialist(Specialist):
 
     def _scene_context_text(self) -> str:
         """Read scene snapshot + render for prompt. Returns "" on any
-        error so injection silently degrades to no-context."""
+        error so injection silently degrades to no-context.
+
+        V9.9: uses ``summarize_with_diff`` so the LLM sees a delta
+        instead of the full snapshot when prior call already showed
+        the baseline. Cuts repeat-render token cost dramatically on
+        multi-task features. Auto fall-back to full render when:
+          - no cache exists (first-ever level_designer call)
+          - cache is stale / corrupt
+          - more than 30% of entities changed (diff bigger than full)"""
         try:
             from ..tools.scene_snapshot import (
                 is_snapshot_stale,
                 read_snapshot,
-                summarize_for_prompt,
+                summarize_with_diff,
             )
             snap = read_snapshot()
             if snap is None:
                 return ""
-            text = summarize_for_prompt(snap)
+            text = summarize_with_diff(snap)
             if not text:
                 return ""
             stale_hint = ""

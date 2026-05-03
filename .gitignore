@@ -12,3 +12,6 @@ __pycache__/
 
 # MAF secret — DeepSeek API key, never commit
 /maf/KEY.txt
+
+# MAF runtime cache (V9.9 snapshot diff baseline)
+/maf/.cache/

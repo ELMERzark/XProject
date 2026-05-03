@@ -28,10 +28,22 @@ SCENE_SNAPSHOT_RELATIVE_PATH: tuple[str, ...] = (
     "user", "log", "xxproject_scene_snapshot.json"
 )
 
+# V9.9: cache of "the snapshot we last fed the LLM" — used as the
+# baseline for diff-render. Lives under maf/ (not user/log/) because
+# it's MAF state, not engine state. Gitignored via maf/.gitignore.
+SNAPSHOT_CACHE_RELATIVE_PATH: tuple[str, ...] = (
+    "maf", ".cache", "scene_snapshot_prev.json"
+)
+
 
 def default_snapshot_path() -> Path:
     """``<project>/user/log/xxproject_scene_snapshot.json``."""
     return _paths.PROJECT_ROOT.joinpath(*SCENE_SNAPSHOT_RELATIVE_PATH)
+
+
+def default_snapshot_cache_path() -> Path:
+    """``<project>/maf/.cache/scene_snapshot_prev.json`` — V9.9 diff baseline."""
+    return _paths.PROJECT_ROOT.joinpath(*SNAPSHOT_CACHE_RELATIVE_PATH)
 
 
 def read_snapshot(path: Optional[Path] = None) -> Optional[dict]:
@@ -317,3 +329,241 @@ def is_snapshot_stale(snapshot: dict, *, max_age_sec: float = 3600.0) -> bool:
         return True
     age = (datetime.now(timezone.utc) - when).total_seconds()
     return age > max_age_sec
+
+
+# ============================================================
+# V9.9: snapshot diff render + cache
+# ============================================================
+#
+# Motivation: V9.5 component_properties bloated per-entity prompt to ~50
+# lines for richly-configured entities (Ground in First level had 48
+# property paths after noise filter). Multi-task features re-send the
+# same scene description on every LLM call. Diff-render replaces the
+# repeat with a delta.
+
+
+def read_cached_snapshot(path: Optional[Path] = None) -> Optional[dict]:
+    """Load the snapshot we fed to the LLM on the previous call. Returns
+    None on missing / corrupt / version-mismatch (same semantics as
+    ``read_snapshot``). Caller decides whether to fall back to full
+    render."""
+    target = path if path is not None else default_snapshot_cache_path()
+    if not target.exists():
+        return None
+    try:
+        text = target.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("version") != SCENE_SNAPSHOT_VERSION:
+        return None
+    return data
+
+
+def write_cached_snapshot(snapshot: dict, path: Optional[Path] = None) -> None:
+    """Persist ``snapshot`` so the NEXT LLM call can diff against it.
+    Atomic via .tmp + rename. Errors swallowed (cache is nice-to-have;
+    breaking the LLM call to log a cache failure would be the wrong
+    trade-off)."""
+    target = path if path is not None else default_snapshot_cache_path()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+        import os as _os
+        _os.replace(tmp, target)
+    except Exception:    # noqa: BLE001
+        return
+
+
+def _index_entities(snapshot: dict) -> dict[str, dict]:
+    """``{entity_id: entity_dict}`` lookup over a snapshot's entities list."""
+    out: dict[str, dict] = {}
+    scene = snapshot.get("scene") if isinstance(snapshot, dict) else None
+    if not isinstance(scene, dict):
+        return out
+    for ent in scene.get("entities") or []:
+        eid = ent.get("entity_id")
+        if isinstance(eid, str) and eid:
+            out[eid] = ent
+    return out
+
+
+def _entity_changes(prev: dict, curr: dict) -> list[str]:
+    """Compare two entity records (both with the same id) and return a
+    list of human-readable change strings. Empty list = unchanged.
+
+    Compares: name, parent_id, transform, components list, and
+    component_properties dict. Property diffs report only the changed
+    keys (not the full dict)."""
+    changes: list[str] = []
+
+    if prev.get("name") != curr.get("name"):
+        changes.append(f"name {prev.get('name')!r} → {curr.get('name')!r}")
+
+    p_par = prev.get("parent_id") or ""
+    c_par = curr.get("parent_id") or ""
+    if p_par != c_par:
+        changes.append(f"parent {p_par!r} → {c_par!r}")
+
+    p_tx = prev.get("transform") or {}
+    c_tx = curr.get("transform") or {}
+    if p_tx != c_tx:
+        # Compact transform diff: only the dimension that changed.
+        if (p_tx.get("position") or [0, 0, 0]) != (c_tx.get("position") or [0, 0, 0]):
+            changes.append(
+                f"pos {tuple(p_tx.get('position') or [0, 0, 0])} "
+                f"→ {tuple(c_tx.get('position') or [0, 0, 0])}"
+            )
+        if (p_tx.get("rotation_euler") or [0, 0, 0]) != (c_tx.get("rotation_euler") or [0, 0, 0]):
+            changes.append("rotation changed")
+        if (p_tx.get("scale") or 1.0) != (c_tx.get("scale") or 1.0):
+            changes.append(f"scale {p_tx.get('scale', 1)} → {c_tx.get('scale', 1)}")
+
+    p_comps = set(prev.get("components") or [])
+    c_comps = set(curr.get("components") or [])
+    added_comps = sorted(c_comps - p_comps)
+    removed_comps = sorted(p_comps - c_comps)
+    if added_comps:
+        changes.append(f"+ components: {added_comps}")
+    if removed_comps:
+        changes.append(f"- components: {removed_comps}")
+
+    p_props = prev.get("component_properties") or {}
+    c_props = curr.get("component_properties") or {}
+    if isinstance(p_props, dict) and isinstance(c_props, dict):
+        # Per-component diff: which property keys changed value
+        for comp_name in (set(p_props.keys()) | set(c_props.keys())):
+            p_pp = p_props.get(comp_name) or {}
+            c_pp = c_props.get(comp_name) or {}
+            if not isinstance(p_pp, dict) or not isinstance(c_pp, dict):
+                continue
+            changed_paths: list[str] = []
+            for path in (set(p_pp.keys()) | set(c_pp.keys())):
+                if p_pp.get(path) != c_pp.get(path):
+                    changed_paths.append(path)
+            if changed_paths:
+                changes.append(
+                    f"{comp_name}: {len(changed_paths)} property change(s)"
+                )
+
+    return changes
+
+
+def summarize_for_prompt_diff(
+    current: dict,
+    previous: dict,
+    *,
+    max_full_render_threshold: float = 0.30,
+) -> str:
+    """Render only what's changed between ``previous`` and ``current``.
+
+    Output format:
+
+        # Scene snapshot DIFF (level=First, as of ..., 2 added / 1 removed / 3 changed)
+        + V99_New (id=...): pos=(...) [Mesh]
+            (full headline so the LLM can see the new entity properly)
+        + V99_New2 (id=...): ...
+        - OldFoo (id=42): removed
+        ~ M6_Spawn (id=...): pos (0, 0, 0) → (5, 0, 0)
+        ~ Ground (id=...): + components: ['Material']
+
+    Falls back to the **full** ``summarize_for_prompt(current)`` render
+    when the change ratio exceeds ``max_full_render_threshold`` (30% by
+    default) — at that point the diff is bigger than the original and
+    less readable. Returns "" when neither snapshot has a usable scene.
+    """
+    if not isinstance(current, dict):
+        return ""
+    curr_entities = _index_entities(current)
+    prev_entities = _index_entities(previous) if isinstance(previous, dict) else {}
+
+    if not curr_entities:
+        return summarize_for_prompt(current)
+
+    added_ids = set(curr_entities.keys()) - set(prev_entities.keys())
+    removed_ids = set(prev_entities.keys()) - set(curr_entities.keys())
+    common_ids = set(curr_entities.keys()) & set(prev_entities.keys())
+
+    changed_records: list[tuple[str, list[str]]] = []
+    for eid in common_ids:
+        change_list = _entity_changes(prev_entities[eid], curr_entities[eid])
+        if change_list:
+            changed_records.append((eid, change_list))
+
+    total_changes = len(added_ids) + len(removed_ids) + len(changed_records)
+    total_curr = len(curr_entities)
+    if total_curr > 0 and (total_changes / total_curr) > max_full_render_threshold:
+        # Too much changed — full render is clearer.
+        return summarize_for_prompt(current)
+
+    if total_changes == 0:
+        # Nothing changed since last render.
+        scene = current.get("scene") or {}
+        level_name = (scene.get("level") or {}).get("name") or "?"
+        written_at = current.get("written_at", "?")
+        return (
+            f"# Scene snapshot DIFF (level={level_name}, as of {written_at}, "
+            f"{total_curr} entities — NO CHANGE since previous render)"
+        )
+
+    scene = current.get("scene") or {}
+    level_name = (scene.get("level") or {}).get("name") or "?"
+    written_at = current.get("written_at", "?")
+    lines: list[str] = []
+    lines.append(
+        f"# Scene snapshot DIFF (level={level_name}, as of {written_at}, "
+        f"{len(added_ids)} added / {len(removed_ids)} removed / "
+        f"{len(changed_records)} changed; {total_curr} entities total)"
+    )
+
+    # Added: full headline (LLM needs the new info)
+    for eid in sorted(added_ids):
+        ent = curr_entities[eid]
+        for ln in _render_entity(ent, include_transform=True, include_components=True):
+            lines.append("+ " + ln if ln == _render_entity(ent, True, True)[0] else "    " + ln)
+
+    # Removed: just one line per
+    for eid in sorted(removed_ids):
+        ent = prev_entities[eid]
+        lines.append(f"- {ent.get('name', '?') or '?'} (id={eid}): removed")
+
+    # Changed: per-entity short bullet list
+    for eid, change_list in sorted(changed_records, key=lambda x: x[0]):
+        ent = curr_entities[eid]
+        lines.append(f"~ {ent.get('name', '?') or '?'} (id={eid}):")
+        for c in change_list:
+            lines.append(f"    {c}")
+
+    return "\n".join(lines)
+
+
+def summarize_with_diff(
+    snapshot: dict,
+    *,
+    cache_path: Optional[Path] = None,
+    max_full_render_threshold: float = 0.30,
+    update_cache: bool = True,
+) -> str:
+    """Convenience wrapper: load cached previous snapshot, render diff if
+    cache exists, else full render. Update cache so the NEXT call diffs
+    against this one.
+
+    Set ``update_cache=False`` to render without persisting (useful for
+    "preview what the LLM would see" diagnostics)."""
+    previous = read_cached_snapshot(cache_path)
+    if previous is None:
+        text = summarize_for_prompt(snapshot)
+    else:
+        text = summarize_for_prompt_diff(
+            snapshot, previous,
+            max_full_render_threshold=max_full_render_threshold,
+        )
+    if update_cache:
+        write_cached_snapshot(snapshot, cache_path)
+    return text

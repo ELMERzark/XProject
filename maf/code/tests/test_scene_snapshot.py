@@ -449,6 +449,248 @@ def test_property_rendering_silent_when_field_missing(tmp_path) -> None:
     assert detail_lines == []
 
 
+# --- V9.9 snapshot diff render + cache ---
+
+
+def _hier_with_full_data(*entities) -> dict:
+    """``entities`` = list of (id, parent_id, name, components, props_dict).
+    Builds a snapshot with full transform + components + properties."""
+    return {
+        "version": SCENE_SNAPSHOT_VERSION,
+        "snapshot_format": SCENE_SNAPSHOT_FORMAT,
+        "written_at": "2026-05-03T08:00:00.000Z",
+        "writer_pid": 1,
+        "ok": True,
+        "error": None,
+        "scene": {
+            "snapshot_at": "...",
+            "level": {"name": "L", "path": ""},
+            "entity_count": len(entities),
+            "truncated": False,
+            "entities": [
+                {
+                    "entity_id": eid,
+                    "parent_id": pid,
+                    "name": name,
+                    "transform": {"position": [0, 0, 0], "rotation_euler": [0, 0, 0], "scale": 1.0},
+                    "components": comps,
+                    "component_properties": props,
+                }
+                for (eid, pid, name, comps, props) in entities
+            ],
+        },
+    }
+
+
+def test_diff_no_change_renders_compact_no_change_line():
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    snap = _hier_with_full_data(("10", "", "A", [], {}))
+    text = summarize_for_prompt_diff(snap, snap)
+    assert "NO CHANGE" in text
+    assert "DIFF" in text
+
+
+def _bulk_unchanged(*tuples):
+    """Make a list of (id, parent_id, name, comps, props) tuples for
+    'background' entities that don't change between prev and curr —
+    needed to keep diff ratio under the 30% fallback threshold."""
+    return list(tuples)
+
+
+_BACKGROUND_10 = _bulk_unchanged(*[(str(i), "", f"Bg{i}", [], {}) for i in range(50, 60)])
+
+
+def test_diff_added_entity_renders_full_headline():
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    prev = _hier_with_full_data(*_BACKGROUND_10)
+    curr = _hier_with_full_data(
+        *_BACKGROUND_10,
+        ("20", "", "NewBee", ["Mesh"], {"Mesh": {"path": "x"}}),
+    )
+    text = summarize_for_prompt_diff(curr, prev)
+    assert "1 added" in text
+    assert "+ NewBee (id=20)" in text
+
+
+def test_diff_removed_entity_renders_one_liner():
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    doomed = ("20", "", "Doomed", [], {})
+    prev = _hier_with_full_data(*_BACKGROUND_10, doomed)
+    curr = _hier_with_full_data(*_BACKGROUND_10)
+    text = summarize_for_prompt_diff(curr, prev)
+    assert "1 removed" in text
+    assert "- Doomed (id=20): removed" in text
+
+
+def test_diff_position_change_shows_old_and_new():
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    prev = _hier_with_full_data(*_BACKGROUND_10, ("99", "", "Mover", [], {}))
+    curr = _hier_with_full_data(*_BACKGROUND_10, ("99", "", "Mover", [], {}))
+    # Mover is the last entity in curr — change its position.
+    curr["scene"]["entities"][-1]["transform"]["position"] = [5.0, 0.0, 0.0]
+    text = summarize_for_prompt_diff(curr, prev)
+    assert "1 changed" in text
+    assert "~ Mover (id=99)" in text
+    assert "pos" in text and "5" in text
+
+
+def test_diff_added_component_listed():
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    prev = _hier_with_full_data(*_BACKGROUND_10, ("99", "", "X", ["Mesh"], {}))
+    curr = _hier_with_full_data(*_BACKGROUND_10, ("99", "", "X", ["Mesh", "Material"], {}))
+    text = summarize_for_prompt_diff(curr, prev)
+    assert "+ components: ['Material']" in text
+
+
+def test_diff_removed_component_listed():
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    prev = _hier_with_full_data(*_BACKGROUND_10, ("99", "", "X", ["Mesh", "Material"], {}))
+    curr = _hier_with_full_data(*_BACKGROUND_10, ("99", "", "X", ["Mesh"], {}))
+    text = summarize_for_prompt_diff(curr, prev)
+    assert "- components: ['Material']" in text
+
+
+def test_diff_property_change_summarized():
+    """Per-component property diff: count of changed paths, not full
+    dict (full prop list would defeat the diff savings)."""
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    prev = _hier_with_full_data(*_BACKGROUND_10, ("99", "", "X", ["Mesh"], {"Mesh": {"a": "1", "b": "2"}}))
+    curr = _hier_with_full_data(*_BACKGROUND_10, ("99", "", "X", ["Mesh"], {"Mesh": {"a": "1", "b": "999"}}))
+    text = summarize_for_prompt_diff(curr, prev)
+    assert "Mesh: 1 property change" in text
+
+
+def test_diff_falls_back_to_full_when_too_much_changed():
+    """Threshold default 30% — if more changed, full render is clearer."""
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    prev = _hier_with_full_data(*[(str(i), "", f"E{i}", [], {}) for i in range(10)])
+    # Add 5 new entities (50% increase) → exceeds 30% threshold
+    curr_entities = list(prev["scene"]["entities"])
+    for j in range(100, 105):
+        curr_entities.append({
+            "entity_id": str(j), "parent_id": "", "name": f"N{j}",
+            "transform": {"position": [0, 0, 0], "rotation_euler": [0, 0, 0], "scale": 1.0},
+            "components": [], "component_properties": {},
+        })
+    curr = dict(prev)
+    curr["scene"] = dict(prev["scene"])
+    curr["scene"]["entities"] = curr_entities
+    text = summarize_for_prompt_diff(curr, prev)
+    # Falls back to FULL: no DIFF marker, the new entities render as headlines.
+    assert "DIFF" not in text
+    # Every entity (including N100..N104) should be in the output
+    assert "N100" in text
+    assert "N104" in text
+
+
+def test_diff_threshold_configurable():
+    """Caller can lower the threshold to force diff even on big changes."""
+    from xxproject_maf.tools.scene_snapshot import summarize_for_prompt_diff
+    prev = _hier_with_full_data(*[(str(i), "", f"E{i}", [], {}) for i in range(10)])
+    curr_entities = list(prev["scene"]["entities"])
+    for j in range(100, 105):
+        curr_entities.append({
+            "entity_id": str(j), "parent_id": "", "name": f"N{j}",
+            "transform": {"position": [0, 0, 0], "rotation_euler": [0, 0, 0], "scale": 1.0},
+            "components": [], "component_properties": {},
+        })
+    curr = dict(prev)
+    curr["scene"] = dict(prev["scene"])
+    curr["scene"]["entities"] = curr_entities
+    # Set threshold very high → force diff
+    text = summarize_for_prompt_diff(curr, prev, max_full_render_threshold=0.99)
+    assert "DIFF" in text
+    assert "5 added" in text
+
+
+# --- cache helpers ---
+
+
+def test_cache_roundtrip(tmp_path):
+    from xxproject_maf.tools.scene_snapshot import (
+        read_cached_snapshot, write_cached_snapshot,
+    )
+    snap = _hier_with_full_data(("10", "", "X", [], {}))
+    cache = tmp_path / "cache.json"
+    write_cached_snapshot(snap, cache)
+    loaded = read_cached_snapshot(cache)
+    assert loaded is not None
+    assert loaded["scene"]["entities"][0]["name"] == "X"
+
+
+def test_cache_read_returns_none_when_missing(tmp_path):
+    from xxproject_maf.tools.scene_snapshot import read_cached_snapshot
+    assert read_cached_snapshot(tmp_path / "nope.json") is None
+
+
+def test_cache_read_returns_none_for_corrupt():
+    from xxproject_maf.tools.scene_snapshot import read_cached_snapshot
+    import tempfile, pathlib
+    with tempfile.NamedTemporaryFile("w", delete=False, suffix=".json", encoding="utf-8") as f:
+        f.write("not json{")
+        p = pathlib.Path(f.name)
+    try:
+        assert read_cached_snapshot(p) is None
+    finally:
+        p.unlink()
+
+
+def test_cache_write_swallows_errors_silently():
+    """write_cached_snapshot must NEVER raise — cache failure should
+    not propagate up and break an LLM call."""
+    from xxproject_maf.tools.scene_snapshot import write_cached_snapshot
+    # Pass an unwritable path (deep nested under read-only dir would
+    # require platform-specific setup; using an empty Path object
+    # crashes mkdir gracefully which we want to swallow).
+    snap = _hier_with_full_data(("10", "", "X", [], {}))
+    # We just call it with a path that mkdir can't satisfy and assert
+    # no exception. On Windows, paths with NUL bytes always fail.
+    from pathlib import Path
+    write_cached_snapshot(snap, Path("\x00invalid\x00"))    # no exception expected
+
+
+# --- summarize_with_diff convenience ---
+
+
+def test_summarize_with_diff_falls_back_to_full_on_first_run(tmp_path):
+    """First time (no cache) → full render."""
+    from xxproject_maf.tools.scene_snapshot import summarize_with_diff
+    snap = _hier_with_full_data(("10", "", "FirstEver", [], {}))
+    text = summarize_with_diff(snap, cache_path=tmp_path / "c.json")
+    assert "FirstEver" in text
+    assert "DIFF" not in text    # full render, not diff
+
+
+def test_summarize_with_diff_uses_cache_on_second_run(tmp_path):
+    """Second call sees cache → diff render. Use enough background
+    entities that adding 1 more stays under the 30% fallback threshold."""
+    from xxproject_maf.tools.scene_snapshot import summarize_with_diff
+    cache = tmp_path / "c.json"
+
+    snap1 = _hier_with_full_data(*_BACKGROUND_10)    # 10 entities baseline
+    summarize_with_diff(snap1, cache_path=cache)    # warms cache
+
+    snap2 = _hier_with_full_data(
+        *_BACKGROUND_10,
+        ("99", "", "Second", [], {}),    # 1 add of 11 = 9% < threshold
+    )
+    text = summarize_with_diff(snap2, cache_path=cache)
+    assert "DIFF" in text
+    assert "Second" in text
+
+
+def test_summarize_with_diff_update_cache_false_does_not_persist(tmp_path):
+    """Diagnostic mode — preview without overwriting cache."""
+    from xxproject_maf.tools.scene_snapshot import (
+        read_cached_snapshot, summarize_with_diff,
+    )
+    cache = tmp_path / "c.json"
+    snap = _hier_with_full_data(("10", "", "X", [], {}))
+    summarize_with_diff(snap, cache_path=cache, update_cache=False)
+    # Cache file does NOT exist after this.
+    assert not cache.exists()
+
+
 # --- is_snapshot_stale ---
 
 
