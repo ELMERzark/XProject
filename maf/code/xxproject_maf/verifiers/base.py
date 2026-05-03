@@ -38,11 +38,23 @@ class VerifyContext:
     pytest filter, log_to override) lives on the verifier instance, not
     in this struct. Adding fields here means EVERY verifier has to
     consider them, so we keep it tight.
+
+    ``feature_id`` and ``feature_baseline_ref`` are populated when a
+    verifier runs at *feature-end* (after every task in the feature
+    finished); ``MainLoop`` snapshots ``git rev-parse HEAD`` before
+    processing the feature into ``feature_baseline_ref`` so verifiers
+    that want a "did anything cpp-shaped change in this whole feature"
+    gate (EditorBootVerifier in particular) can do
+    ``git diff <ref>..HEAD --name-only`` without the supervisor having
+    to track per-task diffs. Both default to ``None`` so per-task
+    callers (TaskController) don't have to think about them.
     """
 
     task_id: str
     project_root: Path = field(default_factory=lambda: _paths.PROJECT_ROOT)
     open_issues_on_failure: bool = True
+    feature_id: Optional[str] = None
+    feature_baseline_ref: Optional[str] = None
 
 
 @dataclass(frozen=True)

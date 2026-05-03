@@ -6,13 +6,15 @@ Wires every Phase α/β/γ component together:
     │
     └─ FeatureSupervisor     (γ.3, LLM, decompose feature → task tree)
        │
-       └─ TaskController     (γ.1, 5-attempt loop)
-          ├─ DomainLead      (γ.4, route by specialist_role)
-          │  └─ LLMSpecialist per role  (γ.2 + γ.5 prompt library)
-          ├─ ApplyLayer      (GitApplyLayer real git, FakeApplyLayer for --dry-run)
-          ├─ BuildVerifier   (β.1, deterministic cmake)
-          ├─ EditorBootVerifier (β.2, deterministic Editor boot)
-          └─ TestVerifier    (β.1, optional via --with-test)
+       └─ MainLoop
+          ├─ per task: TaskController (γ.1, 5-attempt loop)
+          │   ├─ DomainLead (γ.4, route by specialist_role)
+          │   │   └─ LLMSpecialist per role  (γ.2 + γ.5 prompt library)
+          │   ├─ ApplyLayer (GitApplyLayer real git, FakeApplyLayer for --dry-run)
+          │   ├─ BuildVerifier   (β.1, deterministic cmake)
+          │   └─ TestVerifier    (β.1, optional via --with-test)
+          └─ per feature-end: feature_end_verifiers
+              └─ EditorBootVerifier (β.2, smoke, cpp-gated)
 
 Design notes:
   - DesignConsistencyVerifier is NOT auto-attached in γ.6 because it needs
@@ -123,14 +125,18 @@ def _cmd_run(args: argparse.Namespace) -> int:
     else:
         apply_layer = GitApplyLayer()
 
-    # 3. Verifier list (deterministic only in γ.6).
-    deterministic: list[Verifier] = _build_deterministic_verifiers(args)
+    # 3. Verifier lists. Per-task (Build / Test) run inside TaskController;
+    # feature-end (EditorBoot) runs once after all tasks of a feature
+    # complete, so a 9-task feature with cpp changes only burns one ~30s
+    # Editor boot instead of nine.
+    per_task_verifiers: list[Verifier] = _build_per_task_verifiers(args)
+    feature_end_verifiers: list[Verifier] = _build_feature_end_verifiers(args)
 
     # 4. TaskController (5-attempt loop).
     controller = TaskController(
         specialist=domain_lead,
         apply=apply_layer,
-        deterministic_verifiers=deterministic,
+        deterministic_verifiers=per_task_verifiers,
         design_verifier=None,        # γ.7 will wire this
         human_gate_verifier=None,    # answered via `maf gate` CLI
         max_attempts=args.max_attempts,
@@ -150,6 +156,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         store=store,
         feature_supervisor=feature_supervisor,
         max_features_per_run=args.max_features_per_run,
+        feature_end_verifiers=feature_end_verifiers,
     )
 
     summary = loop.run_until_idle()
@@ -159,17 +166,30 @@ def _cmd_run(args: argparse.Namespace) -> int:
 # --- helpers ---
 
 
-def _build_deterministic_verifiers(args: argparse.Namespace) -> list[Verifier]:
-    """Choose which deterministic verifiers to attach for this run."""
+def _build_per_task_verifiers(args: argparse.Namespace) -> list[Verifier]:
+    """Per-task verifiers run inside TaskController on every task attempt.
+    Build + Test belong here because they're cheap relative to Editor boot
+    and per-task feedback helps the 5-attempt retry loop."""
     if args.dry_run:
         return []
     out: list[Verifier] = []
     if not args.no_build:
         out.append(BuildVerifier())
-    if not args.no_editor_boot:
-        out.append(EditorBootVerifier())
     if args.with_test:
         out.append(TestVerifier())
+    return out
+
+
+def _build_feature_end_verifiers(args: argparse.Namespace) -> list[Verifier]:
+    """Feature-end verifiers run once after every task of a feature
+    completes successfully. EditorBootVerifier lives here so a 9-task
+    feature only pays for one ~30s smoke (and skips it entirely when no
+    boot-affecting file changed across the feature, via cpp-gate)."""
+    if args.dry_run:
+        return []
+    out: list[Verifier] = []
+    if not args.no_editor_boot:
+        out.append(EditorBootVerifier())
     return out
 
 

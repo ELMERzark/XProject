@@ -271,6 +271,170 @@ def test_errors_are_trimmed_to_10_with_more_marker(monkeypatch):
     assert "more" in out.errors[-1]
 
 
+# --- cpp-gate (M3) ---
+
+
+def _git_init_with_commit(tmp_path: Path):
+    """Tiny helper: initialize a git repo at tmp_path with an initial
+    commit so we can test diff-against-HEAD logic."""
+    import subprocess
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path, check=True)
+    (tmp_path / "README").write_text("initial\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path,
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    return head
+
+
+def _git_commit_files(tmp_path: Path, *files_with_content) -> None:
+    import subprocess
+    for path, content in files_with_content:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "task commit"], cwd=tmp_path, check=True)
+
+
+def test_cpp_gate_skips_when_no_boot_affecting_change(monkeypatch, tmp_path):
+    task_id = _seed_task()
+    baseline = _git_init_with_commit(tmp_path)
+    # Add a level + a doc — neither affects boot.
+    _git_commit_files(
+        tmp_path,
+        ("Levels/First/foo.prefab", "{}\n"),
+        ("docs/notes.md", "stuff\n"),
+    )
+    # Verifier should short-circuit; we monkeypatch run_editor_smoke to
+    # raise so any accidental call is loud.
+    def _explode(**_):
+        raise AssertionError("run_editor_smoke must NOT be invoked when cpp-gate skips")
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.run_editor_smoke", _explode
+    )
+    out = EditorBootVerifier().verify(VerifyContext(
+        task_id=task_id, project_root=tmp_path, feature_baseline_ref=baseline,
+    ))
+    assert out.ok is True
+    assert "SKIPPED" in out.summary
+    assert "0 of 2" in out.summary
+
+
+def test_cpp_gate_runs_when_cpp_changed(monkeypatch, tmp_path):
+    task_id = _seed_task()
+    baseline = _git_init_with_commit(tmp_path)
+    _git_commit_files(
+        tmp_path,
+        ("Gem/Source/Foo.cpp", "// new code\n"),
+    )
+    smoke_called: list[bool] = []
+    def _spy(**_):
+        smoke_called.append(True)
+        return _fake_smoke()
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.run_editor_smoke", _spy
+    )
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.parse_editor_log",
+        lambda *a, **kw: _fake_log(),
+    )
+    out = EditorBootVerifier().verify(VerifyContext(
+        task_id=task_id, project_root=tmp_path, feature_baseline_ref=baseline,
+    ))
+    assert smoke_called == [True]
+    assert out.ok is True
+
+
+def test_cpp_gate_runs_when_cmakelists_changed(monkeypatch, tmp_path):
+    """CMakeLists.txt changes are treated as boot-affecting (broken
+    AZ_DECLARE_MODULE_CLASS / dropped Activate hook in build files can
+    silently break gem activation)."""
+    task_id = _seed_task()
+    baseline = _git_init_with_commit(tmp_path)
+    _git_commit_files(
+        tmp_path,
+        ("Gem/CMakeLists.txt", "# updated\n"),
+    )
+    smoke_called: list[bool] = []
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.run_editor_smoke",
+        lambda **_: (smoke_called.append(True), _fake_smoke())[1],
+    )
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.parse_editor_log",
+        lambda *a, **kw: _fake_log(),
+    )
+    EditorBootVerifier().verify(VerifyContext(
+        task_id=task_id, project_root=tmp_path, feature_baseline_ref=baseline,
+    ))
+    assert smoke_called == [True]
+
+
+def test_cpp_gate_fails_open_when_baseline_is_unknown_ref(monkeypatch, tmp_path):
+    """git diff against an unknown ref returns non-zero — verifier must
+    fail open (run smoke) rather than silently skip a real regression."""
+    task_id = _seed_task()
+    _git_init_with_commit(tmp_path)
+    smoke_called: list[bool] = []
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.run_editor_smoke",
+        lambda **_: (smoke_called.append(True), _fake_smoke())[1],
+    )
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.parse_editor_log",
+        lambda *a, **kw: _fake_log(),
+    )
+    EditorBootVerifier().verify(VerifyContext(
+        task_id=task_id,
+        project_root=tmp_path,
+        feature_baseline_ref="0000000000000000000000000000000000000000",
+    ))
+    assert smoke_called == [True]
+
+
+def test_cpp_gate_disabled_when_no_baseline_ref(monkeypatch, tmp_path):
+    """When ``feature_baseline_ref`` is None (per-task callers, or non-git
+    project_root), the gate is silent — verifier always runs smoke. Old
+    per-task callers must keep working unchanged."""
+    task_id = _seed_task()
+    smoke_called: list[bool] = []
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.run_editor_smoke",
+        lambda **_: (smoke_called.append(True), _fake_smoke())[1],
+    )
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.parse_editor_log",
+        lambda *a, **kw: _fake_log(),
+    )
+    EditorBootVerifier().verify(VerifyContext(
+        task_id=task_id, project_root=tmp_path, feature_baseline_ref=None,
+    ))
+    assert smoke_called == [True]
+
+
+def test_cpp_gate_skip_records_verify_run(monkeypatch, tmp_path):
+    """A skip must still create a verify_run record so the audit trail
+    shows the smoke was considered."""
+    task_id = _seed_task()
+    baseline = _git_init_with_commit(tmp_path)
+    _git_commit_files(tmp_path, ("Levels/foo.prefab", "{}\n"))
+    monkeypatch.setattr(
+        "xxproject_maf.verifiers.editor_boot_verifier.run_editor_smoke",
+        lambda **_: (_ for _ in ()).throw(AssertionError("must not run")),
+    )
+    EditorBootVerifier().verify(VerifyContext(
+        task_id=task_id, project_root=tmp_path, feature_baseline_ref=baseline,
+    ))
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    runs = s.load().verify_runs
+    assert any(r.kind is VerifyKind.EDITOR_BOOT and r.ok for r in runs)
+
+
 # --- KIND ---
 
 

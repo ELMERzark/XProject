@@ -14,8 +14,10 @@ The loop sequences; supervisors + controller decide what to do.
 """
 from __future__ import annotations
 
+import subprocess
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 from .. import paths as _paths
@@ -26,8 +28,29 @@ from ..memory import (
     Task,
     TaskState,
 )
+from ..verifiers import Verifier, VerifyContext
 from .feature_supervisor import FeatureSupervisor
 from .task_controller import TaskController, TaskExecutionResult
+
+
+def _git_head_ref(project_root: Path) -> Optional[str]:
+    """Snapshot ``git rev-parse HEAD`` for cpp-gate baseline. Returns None
+    when git is unavailable / repo is detached / fails — verifiers must
+    treat None as "no gate, run unconditionally"."""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(project_root),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (FileNotFoundError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    ref = proc.stdout.strip()
+    return ref or None
 
 
 @dataclass(frozen=True)
@@ -60,10 +83,14 @@ class MainLoop:
     feature_supervisor: Optional[FeatureSupervisor] = None
     max_features_per_run: Optional[int] = None
     max_iterations: int = 1000   # absolute safety cap on the outer while
+    feature_end_verifiers: list[Verifier] = field(default_factory=list)
+    project_root: Optional[Path] = None    # git-baseline cwd; defaults to paths.PROJECT_ROOT
 
     def __post_init__(self) -> None:
         if self.store is None:
             self.store = ProjectStateStore(_paths.MEMORY_FILE)
+        if self.project_root is None:
+            self.project_root = _paths.PROJECT_ROOT
 
     # --- public entry ---
 
@@ -85,18 +112,41 @@ class MainLoop:
                 break
 
             features_seen += 1
+            # Snapshot HEAD before any task in this feature commits — feature_end
+            # verifiers diff against this to scope their work to "what changed
+            # in this feature" rather than "every commit ever".
+            feature_baseline_ref = _git_head_ref(self.project_root)
+
             tasks = self._ensure_tasks_for_feature(feature)
+            any_blocked = False
+            last_executed_task_id: Optional[str] = None
             for task in tasks:
                 # Skip tasks that already finished (idempotent re-runs).
                 if task.state is TaskState.VERIFIED:
                     continue
                 result = self.task_controller.run_one_task(task.id)
                 results.append(result)
+                last_executed_task_id = task.id
                 # Stop processing remaining tasks under this feature once one
                 # is blocked / escalated — the supervisor likely needs to look
                 # at it before later tasks make sense. Saves wasted attempts.
                 if not result.verified:
+                    any_blocked = True
                     break
+
+            # Feature-end verifiers run only when every task verified, so we
+            # don't run an expensive Editor smoke against a feature that's
+            # already known to be broken at an earlier task.
+            if (
+                self.feature_end_verifiers
+                and not any_blocked
+                and last_executed_task_id is not None
+            ):
+                self._run_feature_end_verifiers(
+                    feature_id=feature.id,
+                    last_task_id=last_executed_task_id,
+                    feature_baseline_ref=feature_baseline_ref,
+                )
 
             # Update feature state based on its tasks.
             self._update_feature_state(feature.id)
@@ -151,6 +201,34 @@ class MainLoop:
             owner_layer="MainLoop_gamma1",
             specialist_role="generic",
         )
+
+    def _run_feature_end_verifiers(
+        self,
+        *,
+        feature_id: str,
+        last_task_id: str,
+        feature_baseline_ref: Optional[str],
+    ) -> None:
+        """Invoke each feature_end verifier with a context carrying the
+        feature_id + the pre-feature HEAD ref. The ``task_id`` is the last
+        task that ran in this feature — verifiers attach their verify_run
+        record + any new issues to it (the schema currently keys both on
+        task_id; bumping that to a feature-level scope is a γ.7+ change)."""
+        ctx = VerifyContext(
+            task_id=last_task_id,
+            feature_id=feature_id,
+            feature_baseline_ref=feature_baseline_ref,
+        )
+        for v in self.feature_end_verifiers:
+            try:
+                v.verify(ctx)
+            except Exception:    # noqa: BLE001
+                # Verifier crashes must not abort the outer loop — they're
+                # report-only by contract. The verifier is expected to have
+                # written a failure verify_run before raising; if not, the
+                # loss is acceptable for now (logged via the supervisor's
+                # higher-level summary).
+                pass
 
     def _update_feature_state(self, feature_id: str) -> None:
         """If all tasks under feature are VERIFIED, mark feature VERIFIED.

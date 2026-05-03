@@ -399,6 +399,152 @@ def test_no_supervisor_falls_back_to_single_task():
     assert summary.tasks_executed == 1
 
 
+# --- feature_end_verifiers ---
+
+
+class _RecordingEnd(Verifier):
+    """Feature-end verifier that records every VerifyContext it sees."""
+
+    KIND = VerifyKind.EDITOR_BOOT
+
+    def __init__(self) -> None:
+        super().__init__(store=None)
+        self.calls: list[VerifyContext] = []
+
+    def verify(self, ctx: VerifyContext) -> VerifyOutcome:
+        self.calls.append(ctx)
+        run = self.store.record_verify_run(ctx.task_id, self.KIND, True, errors=[])
+        return VerifyOutcome(
+            ok=True, kind=self.KIND, verify_run_id=run.id,
+            errors=(), artifacts_dir=None, summary="end-pass", elapsed_sec=0.0,
+        )
+
+
+def test_feature_end_verifiers_run_after_all_tasks_verified():
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    s.append_feature("F end-verifier")
+    end_v = _RecordingEnd()
+    loop, _ = _build_loop()
+    loop.feature_end_verifiers = [end_v]
+    summary = loop.run_until_idle()
+    assert summary.tasks_verified >= 1
+    assert len(end_v.calls) == 1
+    ctx = end_v.calls[0]
+    assert ctx.feature_id is not None
+    # task_id is the last task that ran in the feature.
+    assert ctx.task_id
+
+
+def test_feature_end_verifiers_skipped_when_a_task_blocked():
+    """If any task in a feature blocks (escalates), feature-end verifiers
+    must NOT run — the feature is known broken at an earlier point and
+    we'd waste an Editor boot."""
+    class _AlwaysFail(Verifier):
+        KIND = VerifyKind.BUILD
+        def __init__(self):
+            super().__init__(store=None)
+        def verify(self, ctx):
+            run = self.store.record_verify_run(ctx.task_id, self.KIND, False, errors=["nope"])
+            return VerifyOutcome(
+                ok=False, kind=self.KIND, verify_run_id=run.id,
+                errors=("nope",), artifacts_dir=None, summary="FAIL", elapsed_sec=0.0,
+            )
+
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    s.append_feature("F end-skipped")
+    end_v = _RecordingEnd()
+    spec_pool = [SpecialistResult(files=(("Gem/Source/A.h", "x"),), summary="A")]
+    fake = FakeSpecialist(spec_pool, on_extra_call="repeat_last")
+    controller = TaskController(
+        specialist=fake,
+        apply=FakeApplyLayer(),
+        deterministic_verifiers=[_AlwaysFail()],
+    )
+    loop = MainLoop(
+        task_controller=controller,
+        feature_end_verifiers=[end_v],
+    )
+    loop.run_until_idle()
+    assert end_v.calls == []   # task blocked → end verifier skipped
+
+
+def test_feature_end_verifiers_get_baseline_ref_when_in_git_repo(tmp_path):
+    """When project_root is a real git repo, MainLoop snapshots HEAD and
+    forwards it to the feature_end VerifyContext. (When NOT a git repo,
+    baseline_ref is None and the verifier must treat that as 'no gate'.)"""
+    import subprocess
+    # Initialize a tiny repo + first commit so HEAD exists.
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path, check=True)
+    (tmp_path / "README").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
+
+    # Re-point _paths to the new repo so MainLoop uses it as project_root.
+    import os
+    monkeypatch_env = {"MAF_PROJECT_ROOT": str(tmp_path)}
+    old = {k: os.environ.get(k) for k in monkeypatch_env}
+    os.environ.update(monkeypatch_env)
+    try:
+        _paths.reload_from_env()
+        _paths.MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+        _paths.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+        s = ProjectStateStore(_paths.MEMORY_FILE)
+        s.append_feature("F baseline-ref")
+        end_v = _RecordingEnd()
+        loop, _ = _build_loop()
+        loop.feature_end_verifiers = [end_v]
+        loop.project_root = tmp_path
+        loop.run_until_idle()
+
+        assert len(end_v.calls) == 1
+        ref = end_v.calls[0].feature_baseline_ref
+        assert ref is not None and len(ref) == 40   # full SHA-1
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        _paths.reload_from_env()
+
+
+def test_feature_end_verifiers_get_none_baseline_outside_git(tmp_path):
+    """Non-git project_root → baseline_ref is None; verifier must cope."""
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    s.append_feature("F no-git")
+    end_v = _RecordingEnd()
+    loop, _ = _build_loop()
+    loop.feature_end_verifiers = [end_v]
+    loop.project_root = tmp_path / "not_a_repo"
+    (tmp_path / "not_a_repo").mkdir()
+    loop.run_until_idle()
+    assert len(end_v.calls) == 1
+    assert end_v.calls[0].feature_baseline_ref is None
+
+
+def test_feature_end_verifier_crash_does_not_abort_loop():
+    """Verifiers are report-only; if one raises the outer loop must keep
+    going. Otherwise a buggy verifier could halt every feature."""
+    class _Crashy(Verifier):
+        KIND = VerifyKind.EDITOR_BOOT
+        def __init__(self):
+            super().__init__(store=None)
+        def verify(self, ctx):
+            raise RuntimeError("boom")
+
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    s.append_feature("F crashy")
+    s.append_feature("F second")
+    loop, _ = _build_loop()
+    loop.feature_end_verifiers = [_Crashy()]
+    summary = loop.run_until_idle()
+    # Both features got processed despite the crash on the first.
+    assert summary.features_seen == 2
+
+
 def test_feature_supervisor_fallback_on_llm_failure_yields_one_task():
     """LLM transport failure → fallback to single-task; loop still progresses."""
     import socket

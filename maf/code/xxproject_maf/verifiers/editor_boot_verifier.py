@@ -36,6 +36,7 @@ the marker.
 """
 from __future__ import annotations
 
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +53,26 @@ from ..tools.editor import (
     summarize_for_prompt,
 )
 from .base import VerifyContext, VerifyOutcome, Verifier, trim_errors
+
+
+# Files whose changes can plausibly affect Editor boot. .cpp/.h/.hpp/.inl
+# are the obvious cases. CMakeLists.txt and *.cmake also count because
+# build-system changes can subtly break gem activate (e.g. dropped
+# AZ_DECLARE_MODULE_CLASS). Asset / level / prefab changes can't break
+# boot — we explicitly exclude them.
+_BOOT_AFFECTING_SUFFIXES = (".cpp", ".h", ".hpp", ".inl", ".cmake")
+_BOOT_AFFECTING_FILENAMES = ("CMakeLists.txt",)
+
+
+def _path_can_affect_boot(path_str: str) -> bool:
+    """True if a changed file at ``path_str`` could plausibly affect Editor
+    boot. Conservative — false positives waste a smoke run, false
+    negatives hide a regression."""
+    p = path_str.lower()
+    if p.endswith(_BOOT_AFFECTING_SUFFIXES):
+        return True
+    name = path_str.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    return name in _BOOT_AFFECTING_FILENAMES
 
 
 @dataclass
@@ -76,6 +97,18 @@ class EditorBootVerifier(Verifier):
     def verify(self, ctx: VerifyContext) -> VerifyOutcome:
         started = time.monotonic()
         log_to = _paths.REPORTS_DIR / "editor_boot"
+
+        # Feature-end cpp gate: when MainLoop hands us a baseline ref, query
+        # git for files changed since it. Skip the (slow) Editor boot if no
+        # plausibly-boot-affecting file changed — saves ~30-60s per feature
+        # of pure level/doc/script_writer work.
+        if ctx.feature_baseline_ref:
+            should_run, gate_summary = self._cpp_gate(
+                project_root=ctx.project_root,
+                baseline_ref=ctx.feature_baseline_ref,
+            )
+            if not should_run:
+                return self._record_skipped(ctx, gate_summary, started)
 
         run = run_editor_smoke(
             build_dir=_paths.BUILD_DIR,
@@ -248,6 +281,71 @@ class EditorBootVerifier(Verifier):
                     task_id=task_id,
                 )
                 opened += 1
+
+    # --- cpp-gate ---
+
+    def _cpp_gate(
+        self,
+        *,
+        project_root: Path,
+        baseline_ref: str,
+    ) -> tuple[bool, str]:
+        """Returns ``(should_run, summary)``. ``should_run`` is True when at
+        least one boot-affecting file changed since ``baseline_ref``, False
+        when nothing did (or when git itself errored — fail open: better
+        to run a wasted smoke than to silently skip a real regression)."""
+        try:
+            proc = subprocess.run(
+                ["git", "diff", "--name-only", f"{baseline_ref}..HEAD"],
+                cwd=str(project_root),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (FileNotFoundError, subprocess.SubprocessError) as exc:
+            # git absent / hung — fail open.
+            return True, f"cpp-gate failed open ({type(exc).__name__}: {exc}); running smoke"
+        if proc.returncode != 0:
+            stderr = (proc.stderr or "").strip()
+            return True, f"cpp-gate git diff returned {proc.returncode}: {stderr[:200]}; running smoke"
+
+        changed = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        affecting = [p for p in changed if _path_can_affect_boot(p)]
+        if affecting:
+            return True, (
+                f"cpp-gate: {len(affecting)} boot-affecting file(s) changed since "
+                f"{baseline_ref[:8]} → running smoke"
+            )
+        return False, (
+            f"cpp-gate: 0 of {len(changed)} changed file(s) can affect boot since "
+            f"{baseline_ref[:8]} → skipping smoke (treated as pass)"
+        )
+
+    def _record_skipped(
+        self,
+        ctx: VerifyContext,
+        gate_summary: str,
+        started: float,
+    ) -> VerifyOutcome:
+        """Persist a verify_run with ok=True so the audit trail shows the
+        smoke was considered + skipped (not silently absent)."""
+        verify_run = self.store.record_verify_run(
+            task_id=ctx.task_id,
+            kind=self.KIND,
+            ok=True,
+            errors=[],
+            artifacts_dir=None,
+        )
+        summary = f"[editor_boot] SKIPPED  {gate_summary}"
+        return VerifyOutcome(
+            ok=True,
+            kind=self.KIND,
+            verify_run_id=verify_run.id,
+            errors=(),
+            artifacts_dir=None,
+            summary=summary,
+            elapsed_sec=time.monotonic() - started,
+        )
 
     def _format_summary(
         self,
