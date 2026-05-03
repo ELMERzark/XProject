@@ -87,45 +87,51 @@
 
 **Property 路径用 `|` 分隔**（snapshot 里 `component_properties` 长这样）。
 
-**只能 set primitive 类型** (V9.7 限制)：int / float / bool / 简单字符串。**不能** set Vector3 / Asset / Color RGBA / Quaternion 等 complex C++ 类型——`SetComponentProperty` 收 string 不会 auto-convert（V9.8 候选）。要新 entity 用现有 mesh / 颜色 / 维度等，先 `component_add` 不带 properties (用引擎默认)，summary 里说明你想用的 asset / 配置，user 后面手工调；或者用 `prefab_instantiate` 直接复制现有结构。
+**所有常见 property 类型现在都 set 得了**（V9.8 type-aware coercion）：
 
-可 set 的常见 primitive property：
+| 类型 | 写 property dict 的形式 | 例 |
+|---|---|---|
+| int / float / bool / 简单字符串 | 原生 JSON 值 | `5` / `200.0` / `true` |
+| Vector3 (维度 / offset / scale) | string `"(x=...,y=...,z=...)"` | `"(x=2.0,y=2.0,z=2.0)"` |
+| Quaternion (rotation) | string `"(x=...,y=...,z=...,w=...)"` | `"(x=0,y=0,z=0.707,w=0.707)"` |
+| Color RGBA | string `"(r=...,g=...,b=...,a=...)"` | `"(r=1.0,g=0.0,b=0.0,a=1.0)"` (red) |
+| Asset 引用 (Mesh Asset / Material Asset) | string `"{UUID}:sub_id"` | `"{0CD745C0-6AA8-569A-A68A-73A3270986C4}:10904372"` |
 
-| Component | 关键 primitive property | 类型 | 示例值 |
-|---|---|---|---|
-| `Light` | `Controller\|Configuration\|Intensity` | float | `100.0` |
-| `Light` | `Controller\|Configuration\|Use Shadows` | bool | `true` |
-| `Mesh` | `Controller\|Configuration\|Sort Key` | int | `5` |
-| `Mesh` | `Controller\|Configuration\|Use ray tracing` | bool | `true` |
-| `PhysX Primitive Collider` | `Collider Configuration\|Trigger` | bool | `true` |
+**注意**：`{UUID}:sub_id` / `(x=,y=,z=)` 等格式跟 snapshot 里 `component_properties` 显示的格式**完全一致**——直接抄就行。LLM 不需要自己构造 azlmbr 对象，pump 端会按字符串形态自动转换。
 
-**Vector / Asset / Color 不能写 properties dict**（实测 fail "value type cannot be converted"）：
-- ❌ `"Mesh Asset": "{UUID}:N"` → 不工作
-- ❌ `"Box Dimensions": "(x=2,y=2,z=2)"` → 不工作
-- ❌ `"Color": "(r=1,g=0,b=0,a=1)"` → 不工作
+可 set 的常见 property 路径：
 
-**典型 batch**（forward-ref + component_add 组合）—— **一个 task** 造 entity + Light 配 Intensity：
+| Component | property | 例 |
+|---|---|---|
+| `Light` | `Controller\|Configuration\|Intensity` | `100.0` |
+| `Light` | `Controller\|Configuration\|Color` | `"(r=1.0,g=0.0,b=0.0,a=1.0)"` (red) |
+| `Mesh` | `Controller\|Configuration\|Mesh Asset` | `"{<uuid 从 snapshot 抄>}:<sub_id>"` |
+| `PhysX Primitive Collider` | `Shape Configuration\|Box\|Dimensions` | `"(x=2.0,y=2.0,z=2.0)"` |
+| `PhysX Primitive Collider` | `Collider Configuration\|Rotation` | `"(x=0,y=0,z=0,w=1)"` (identity) |
+| `PhysX Primitive Collider` | `Collider Configuration\|Trigger` | `true` |
+
+**典型 batch — 用 Ground 的 Mesh 做新地面 entity**（一个 task 完成）：
 
 ```json
 {
-  "summary": "spotlight at intensity 200",
+  "summary": "create new ground using Ground's mesh asset",
   "ok": true,
   "mcp_batch": [
-    {"tool": "entity_create", "args": {"name": "MySpot", "position": [10, 10, 5]}},
+    {"tool": "entity_create", "args": {"name": "NewGround", "position": [50, 0, 0]}},
     {"tool": "component_add", "args": {
       "entity_id": "{{op[0].entity_id}}",
-      "component_type": "Light",
+      "component_type": "Mesh",
       "properties": {
-        "Controller|Configuration|Intensity": 200.0
+        "Controller|Configuration|Mesh Asset": "{0CD745C0-6AA8-569A-A68A-73A3270986C4}:10904372"
       }
     }}
   ]
 }
 ```
 
-**没 properties 也行**：只加 component 用默认配置，省略 `properties`。要让 entity 真有 mesh 但用默认 cube 资产：
+**没 properties 也行**：只加 component 用默认配置：
 ```json
-{"tool": "component_add", "args": {"entity_id": "...", "component_type": "Mesh"}}
+{"tool": "component_add", "args": {"entity_id": "...", "component_type": "Light"}}
 ```
 
 # Batch 顺序
@@ -139,7 +145,7 @@ apply 层按数组顺序串行执行。所以：
 
 - ``no level loaded`` → MCP 拒收。如果你的 task 是新建 level，应该是 ``system_designer`` 角色，不是你
 - ``unknown component type: '...'`` → 名字拼错；用 friendly display name (`Mesh` 不是 `MeshComponent`)
-- ``SetComponentProperty failed`` → property path 拼错或 value 类型不对；snapshot 里 component_properties 字典里的 key 是 truth source，照抄
+- ``SetComponentProperty failed`` → property path 拼错（snapshot `component_properties` 里 key 是 truth source 照抄）；或 value 形态错（V9.8: Vector3 必须 `"(x=,y=,z=)"` 不是 `"[x,y,z]"`）
 - 总数过大撞 ``finish_reason=length`` → 一个 task 别试图建整个关卡，分几个 task
 
 # 不要做的事
