@@ -17,11 +17,6 @@
                     "recursive": 1,
                     "order": 3
                 },
-                "ScanFolder Project/Assets": {
-                    "watch": "@PROJECTROOT@/Assets",
-                    "recursive": 1,
-                    "order": 4
-                },
                 "Exclude export scripts": {
                     "pattern": ".*\\\\/ExportScripts\\\\/.*"
                 },
