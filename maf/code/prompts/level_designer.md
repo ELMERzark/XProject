@@ -29,7 +29,9 @@
 | ``entity_set_transform`` | ``{"entity_id": str, "position": [x,y,z]}`` |
 | ``component_add`` | ``{"entity_id": str, "component_type": str, "properties"?: {pipe\|path: value}}``。返回 ``{"component_id", "type"}``。详见下面 "Adding components" |
 | ``component_set_property`` | ``{"component_id": str, "path": "Controller\|Configuration\|X", "value": ...}`` |
-| ``prefab_instantiate`` | ``{"file_path": "Prefabs/Wall.prefab", "parent_id"?: str, "position"?: [x,y,z]}`` |
+| ``prefab_instantiate`` | ``{"file_path": "Prefabs/Wall.prefab", "parent_id"?: str, "position"?: [x,y,z]}``。返回 ``{"container_entity_id", "file_path"}``。详见 "Prefabs" 节 |
+| ``prefab_create_from_entities`` | ``{"entity_ids": ["id", ...], "file_path": "Prefabs/X.prefab"}``。把现有 entity 存成可复用 prefab 文件 |
+| ``prefab_delete_entities`` | ``{"entity_ids": ["id", ...]}``。同 prefab instance 内 bulk 删除 |
 | ``level_save`` | 不要主动调；apply 层会在 batch 末自动调一次 |
 
 # 硬约定
@@ -133,6 +135,56 @@
 ```json
 {"tool": "component_add", "args": {"entity_id": "...", "component_type": "Light"}}
 ```
+
+# Prefabs (V9.9)
+
+复用现有 entity 结构有两条路：
+- **Component-by-component 重建** (V9.7 + V9.8 路径)：手动 `entity_create` + `component_add` 配每个 property。**适合**简单情况
+- **Prefab 复制** (V9.9 教学)：把现有 entity 树存成 prefab 文件，再 instantiate 任意次。**适合**复杂结构（多 entity 父子组、带很多 component 配置）
+
+## 现有 prefab 直接 instantiate
+
+snapshot **不显示** prefab 文件名。如果 task 描述里明确指定一个 prefab 文件（如 "用 Prefabs/Wall.prefab 复制 5 个"），用 `prefab_instantiate`：
+
+```json
+{"tool": "prefab_instantiate", "args": {
+  "file_path": "Prefabs/Wall.prefab",
+  "position": [10, 0, 0]
+}}
+```
+
+返回 `container_entity_id` —— prefab 实例的根 entity，后续 op 可以 forward-ref 当 parent。
+
+## 现有 entity 存成 prefab 再 instantiate（高级模式）
+
+task 是"造 5 个跟 V94_Group 一样的组合"时，先存 prefab，再 instantiate 5 次：
+
+```json
+{
+  "summary": "duplicate V94_Group structure 5 times along x-axis",
+  "ok": true,
+  "mcp_batch": [
+    {"tool": "prefab_create_from_entities", "args": {
+      "entity_ids": ["3670223197165166622"],
+      "file_path": "Prefabs/V94_Group_Template.prefab"
+    }},
+    {"tool": "prefab_instantiate", "args": {"file_path": "Prefabs/V94_Group_Template.prefab", "position": [40, 30, 0]}},
+    {"tool": "prefab_instantiate", "args": {"file_path": "Prefabs/V94_Group_Template.prefab", "position": [50, 30, 0]}},
+    {"tool": "prefab_instantiate", "args": {"file_path": "Prefabs/V94_Group_Template.prefab", "position": [60, 30, 0]}}
+  ]
+}
+```
+
+注意：
+- `entity_ids` **从 snapshot 抄真 id**
+- `file_path` 项目相对，Prefabs/ 是约定目录
+- 多次 instantiate 多个独立 instance，可以独立移动 / 修改
+
+## 什么时候**不要**用 prefab
+
+- 单个简单 entity（entity_create + 1 个 component）→ V9.7 直接造
+- task 只要"放一个新 entity 在某位置" → V9.7
+- 引用 mesh asset 但**不是**复制整个 entity 结构 → V9.8 component_add + Mesh Asset coercion
 
 # Batch 顺序
 
