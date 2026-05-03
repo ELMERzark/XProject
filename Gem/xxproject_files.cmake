@@ -19,7 +19,6 @@ set(FILES
     Source/Combat/HitFXComponent.h
     Source/Combat/LocomotionComponent.cpp
     Source/Combat/LocomotionComponent.h
-    Source/CoreLoop/FirstLevel.cpp
     Source/Items/EquipmentComponent.cpp
     Source/Items/EquipmentComponent.h
     Source/Items/InventoryComponent.cpp
