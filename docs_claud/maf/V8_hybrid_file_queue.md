@@ -168,6 +168,24 @@ Editor/Scripts/xxproject_mcp/
 | Pump crash 中途 | Top-level `BaseException` catch，写 minimal crash result | ✓ |
 | Windows AV 锁 lock 文件 | `store.py` swallow PermissionError；stale-lock 走 PID-overwrite fallback | ✓ |
 | `.prefab` LF→CRLF 被 git 拒绝 | `.gitattributes` `*.prefab text eol=lf` | ✓ |
+| Editor 菜单不出且无报错 | `editor_menu.py` 用 `*PythonRequestBus` + 三阶段 hook（详见 §6.5）；handler 模块级保活 | ✓ |
+
+## 6.5 Editor 顶栏菜单自动安装（M6 后补）
+
+M6 跑通后发现：用户每次重启 Editor 都得手动在 Python Console 跑 `xxproject_mcp.editor_menu.register_menu()` 才能装菜单 —— 不可接受。落地了 O3DE 官方 bootstrap discovery 机制 + 重写菜单注册路径。
+
+**两个要点踩了坑**（commit `4bde81a`）：
+
+1. **API 形态选错**：第一版 `editor_menu.py` 探测 `azlmbr.action.ActionManagerInterface` —— 这个 build 的 `dir(azlmbr.action)` 实际暴露的是 `ActionManagerPythonRequestBus` / `MenuManagerPythonRequestBus`（bus form），没有 Interface form。explore agent 报告里把两者混了，我没核就抄上去 → 静默 bail，菜单不出，console 也没报错（bootstrap 时机早于 console panel 打开，print 看不到）。诊断方式：在 bootstrap 写一个 trace 文件 `user/log/xxproject_bootstrap.trace.log`，dump `dir(azlmbr.action)` 看真实 attrs
+
+2. **必须走三阶段 hook**：菜单注册不能直接调，要 `ActionManagerRegistrationNotificationBusHandler` connect + add_callback 三个阶段
+   - `OnMenuRegistrationHook` → `MenuManagerPythonRequestBus.RegisterMenu`
+   - `OnActionRegistrationHook` → `ActionManagerPythonRequestBus.RegisterAction`
+   - `OnMenuBindingHook` → `AddActionToMenu` / `AddSeparatorToMenu` / `AddMenuToMenuBar`
+   - 顺序由 `Code/Framework/AzToolsFramework/.../ActionManagerRegistrationNotificationBus.h` 强制
+   - **handler 必须存模块级变量保活**，被 GC 掉 = bus 断连 = hook 不触发 = 看起来"成功"但菜单不出
+
+**入口**：`Editor/Scripts/bootstrap.py`（commit `465da19`）—— O3DE `PythonSystemComponent::ExecuteBootstrapScripts` 在 Editor 启动时自动跑，文件在 python-path stack（`<project>/Editor/Scripts/`）里。`__main__` 守门 + try/except 兜底，照 stock `DccScriptingInterface` gem bootstrap 模式。
 
 ## 7. 这个版本能 / 不能做什么
 
@@ -243,6 +261,9 @@ d9b3ea1  v8-hybrid: pump auto-loads tool registry when empty
 c5fedad  store: PID-overwrite when stale-lock unlink blocked
 816e0a0  .gitattributes: stop git mangling .prefab line endings
 92563a9  [maf-task: T60dZXc attempt 1/1] Create 3 M6c test entities  ← 第一次端到端 PASS
+76bfdf3  v8-hybrid M7: docs/V8_hybrid_file_queue.md
+465da19  v8-hybrid: auto-install XXProject menu via Editor/Scripts/bootstrap.py
+4bde81a  v8-hybrid: rewrite menu install on bus + hook API actually exposed (§6.5)
 ```
 
-11 个 commit 落地 V8-hybrid，其中 4 个是 M6 smoke 暴露的 bug 修复 — 不是预先想到的，是真跑 + 真坏 + 真修出来的。
+13 个 commit 落地 V8-hybrid，其中 4 个是 M6 smoke 暴露的 bug 修复 + 1 个是菜单 install 形态选错（§6.5）—— 不是预先想到的，是真跑 + 真坏 + 真修出来的。
