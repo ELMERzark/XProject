@@ -23,7 +23,7 @@ MAF prompt 渲染改成**缩进树**（缩进 2 空格 per depth）。LLM 一眼
 
 **最大胜利**：LLM 现在能写"在 M6_Spawn 下挂 child M9_SpawnChild"
 这种**hierarchy task**，且**真挂上去**（不是挂到 Level container 上
-冒充成功）。M4 live 验证 commit `8fd0248` + `96e055e` 落地。
+冒充成功）。M4 live 验证 commit `eeab034` + `3873d7d` 落地。
 
 ## 1. 总体架构
 
@@ -186,11 +186,11 @@ maf/code/xxproject_maf/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | `scene_query` 加 `parent_id` field + `_safe_get_parent` | +4 | `be652bc` |
-| M2 | `summarize_for_prompt` 缩进 tree 渲染 (DFS + orphan) | +7 | `da52aca` |
-| M3 live-fix | 0xFFFFFFFF (uint32 max) 也是 EntityId invalid sentinel | +1 | `f6c65f5` |
-| M4 live-fix #1 | `entity_create` 加显式 SetParent fallback | +3 | `8fd0248` |
-| M4 live-fix #2 | `_eid_from_str` 加 hierarchy walk fallback for truncating constructor | +3 | `96e055e` |
+| M1 | `scene_query` 加 `parent_id` field + `_safe_get_parent` | +4 | `a573b88` |
+| M2 | `summarize_for_prompt` 缩进 tree 渲染 (DFS + orphan) | +7 | `922c7c0` |
+| M3 live-fix | 0xFFFFFFFF (uint32 max) 也是 EntityId invalid sentinel | +1 | `82d6591` |
+| M4 live-fix #1 | `entity_create` 加显式 SetParent fallback | +3 | `eeab034` |
+| M4 live-fix #2 | `_eid_from_str` 加 hierarchy walk fallback for truncating constructor | +3 | `3873d7d` |
 | M5 | 本文档 + memory | — | (本 commit) |
 
 ### M3 + M4 暴露的 3 个 live bug
@@ -214,7 +214,7 @@ maf/code/xxproject_maf/
    hierarchy walk fallback：constructor 失败（roundtrip mismatch）就
    walk scene 比对每个 entity 的 ToString 找真 EntityId 对象
 
-**最终验证**（commit `96e055e` 之后 console direct test）：
+**最终验证**（commit `3873d7d` 之后 console direct test）：
 ```
 returned: {entity_id: '9772848735632359647', name: 'M9_FixedTest',
            parent_id: '11637164011240732996'}
@@ -293,7 +293,7 @@ M4 SetParent + EntityId resolve +6 tests (Editor 端)
    返 IsValid=False / ToString=4294967295）找到真 EntityId →
    SetParent 用真 EntityId 工作
 
-5. **直接验证（commit `96e055e` 之后）** ——
+5. **直接验证（commit `3873d7d` 之后）** ——
    ```
    M9_FixedTest 真挂在 M6_Spawn 下
    parent: 11637164011240732996  match? True
@@ -325,11 +325,11 @@ position / EntityId truncate 没修 —— 链就断。每一步都有 commit
 ## 11. 关键 commit 时间线
 
 ```
-be652bc  v9.2 M1: scene_query gains parent_id field
-da52aca  v9.2 M2: summarize_for_prompt renders snapshot as indented tree
-f6c65f5  v9.2 M3 live-fix: handle EntityId 0xFFFFFFFF sentinel
-8fd0248  v9.2 M4 live-fix #1: entity_create explicit SetParent fallback
-96e055e  v9.2 M4 live-fix #2: walk hierarchy when EntityId(uint64) constructor truncates
+a573b88  v9.2 M1: scene_query gains parent_id field
+922c7c0  v9.2 M2: summarize_for_prompt renders snapshot as indented tree
+82d6591  v9.2 M3 live-fix: handle EntityId 0xFFFFFFFF sentinel
+eeab034  v9.2 M4 live-fix #1: entity_create explicit SetParent fallback
+3873d7d  v9.2 M4 live-fix #2: walk hierarchy when EntityId(uint64) constructor truncates
 ```
 
 5 个 commit 落地 V9.2，3 个是 live 暴露的 binding bug fix（V9.2 之

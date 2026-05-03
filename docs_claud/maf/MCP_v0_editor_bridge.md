@@ -1,6 +1,6 @@
 # MCP v0 — Editor-side bridge for live scene construction
 
-> 状态：v0 服务端骨架已落地（commit `dde6153` → `0293bba`），Editor 内
+> 状态：v0 服务端骨架已落地（commit `e9b9b9a` → `9f3a74a`），Editor 内
 > selftest 全 3 段过；prefab + level 工具补完（本次）。下一步：wire
 > 进 MAF specialist。
 
@@ -180,13 +180,13 @@ v0 的 server **完全独立可用**，不依赖 MAF。MAF 接它需要：
 
 | commit | 说明 |
 |---|---|
-| `66a6715` | xxproject_mcp v0: server skeleton |
-| `6b28a50` | menu 防御性 fallback + top-level shortcuts |
-| `91ddee0` | bootstrap 不 fail-fast on tick install + probe() |
-| `575d3f0` | TickBusHandler factory pattern + selftest() |
-| `e1b3a3a` | swallow client-disconnect tracebacks |
-| `fce4e79` | selftest pump-on-wait 解决 main-thread 死锁 + tick_count() |
-| `dde6153` | wire to actual azlmbr surface (TickBusHandler / EditorEntityContextRequestBus 改 ToolsApplicationRequestBus 等) |
-| `bd6decd` | rewrite entity.py against verified O3DE bindings — 不再瞎猜 |
-| `0293bba` | strip [N] brackets from EntityId.ToString() round-trip 修复 |
+| `2c2714f` | xxproject_mcp v0: server skeleton |
+| `6919b43` | menu 防御性 fallback + top-level shortcuts |
+| `4bd4372` | bootstrap 不 fail-fast on tick install + probe() |
+| `0a59c33` | TickBusHandler factory pattern + selftest() |
+| `5e026e6` | swallow client-disconnect tracebacks |
+| `5711ac8` | selftest pump-on-wait 解决 main-thread 死锁 + tick_count() |
+| `e9b9b9a` | wire to actual azlmbr surface (TickBusHandler / EditorEntityContextRequestBus 改 ToolsApplicationRequestBus 等) |
+| `01be67c` | rewrite entity.py against verified O3DE bindings — 不再瞎猜 |
+| `9f3a74a` | strip [N] brackets from EntityId.ToString() round-trip 修复 |
 | (本次) | prefab tools + level open/save/create + roundtrip() helper |

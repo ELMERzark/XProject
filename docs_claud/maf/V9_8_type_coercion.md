@@ -4,7 +4,7 @@
 > spec `Mesh Asset = "{0CD745C0-...}:10904372"`（Ground 的 UUID），
 > pump 端 coercer 转成 `azlmbr.asset.AssetId(uuid, 10904372)` →
 > SetComponentProperty 接收，V98_NewGround 真有跟 Ground 一模一样的
-> mesh 几何。Single attempt + auto-commit `0c233aa` + 53s elapsed。
+> mesh 几何。Single attempt + auto-commit `f083351` + 53s elapsed。
 > 配套读 V9.5 (snapshot 读 properties) + V9.7 (component_add) +
 > V9.4 (forward-refs)。
 
@@ -151,10 +151,10 @@ maf/code/prompts/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | `_coerce_value_for_set` + 4 constructor wrapper + tests | +10 | `2260c5d` |
+| M1 | `_coerce_value_for_set` + 4 constructor wrapper + tests | +10 | `5845625` |
 | M2 | live preheat: 8-op spec 测 4 类型 → 全 OK | — | (no code) |
-| M3 | (合并 M2): zero binding bug, prompt 改 unlock | (text only, 713 仍过) | `651445a` |
-| M4 | live B：LLM 用 Ground UUID 做 V98_NewGround，single attempt + auto-commit | — | `0c233aa` (auto) |
+| M3 | (合并 M2): zero binding bug, prompt 改 unlock | (text only, 713 仍过) | `bc67a50` |
+| M4 | live B：LLM 用 Ground UUID 做 V98_NewGround，single attempt + auto-commit | — | `f083351` (auto) |
 | M5 | 本文档 + memory | — | (本 commit) |
 
 **Live bug count: 0** —— V9.x 第三个零 bug 版本（V9.3 / V9.6 / V9.8）。
@@ -181,7 +181,7 @@ LLM spec (TVw0ZLT)：
 
 Pump 处理：2/2 ops + verify 1/1 + level_save OK。
 
-MAF auto-commit `0c233aa`。Snapshot 后：
+MAF auto-commit `f083351`。Snapshot 后：
 ```
 Ground.Mesh Asset:        {0CD745C0-6AA8-569A-A68A-73A3270986C4}:10904372
 V98_NewGround.Mesh Asset: {0CD745C0-6AA8-569A-A68A-73A3270986C4}:a66334
@@ -236,7 +236,7 @@ V9.6 auto-recovery 持续起作用。
 ```
 M1 V9.8 coercion              +10 tests (test_component_tools.py)
 M2-M3 live preheat            (no test code, real Editor evidence)
-M4 LLM-driven full B          (no test code, commit 0c233aa is evidence)
+M4 LLM-driven full B          (no test code, commit f083351 is evidence)
 
 xxproject_mcp suite           186 → 196 (+10)
 maf suite                     713 (unchanged)
@@ -269,9 +269,9 @@ V9.x 系列在功能覆盖上**没有明显缺口**了——下个 V9.9 候选�
 ## 12. 关键 commit
 
 ```
-2260c5d  v9.8 M1: type-aware property coercion in _set_property + tests
-651445a  v9.8 M2+M3 live: ALL 4 complex types coerce successfully
-0c233aa  [maf-task: TVw0ZLT attempt 1/5] V98_NewGround with Ground's Mesh Asset
+5845625  v9.8 M1: type-aware property coercion in _set_property + tests
+bc67a50  v9.8 M2+M3 live: ALL 4 complex types coerce successfully
+f083351  [maf-task: TVw0ZLT attempt 1/5] V98_NewGround with Ground's Mesh Asset
 (本)     v9.8 M5: docs/V9_8_type_coercion.md
 ```
 

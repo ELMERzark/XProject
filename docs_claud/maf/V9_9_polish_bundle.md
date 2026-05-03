@@ -180,10 +180,10 @@ maf/code/tests/test_scene_snapshot.py       ← M4: +16 diff/cache tests
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | level_designer.md + Prefabs (V9.9) section | (text only) | `bf4d923` |
-| M2 | asset_lookup tool + 13 tests + conftest extension | +13 | `58bcdda` |
+| M1 | level_designer.md + Prefabs (V9.9) section | (text only) | `d7ee7d0` |
+| M2 | asset_lookup tool + 13 tests + conftest extension | +13 | `6193a50` |
 | M3 | (deferred V9.10) live verify crashed Editor — too aggressive | — | — |
-| M4 | snapshot diff render + cache + LLMSpecialist 集成 + 16 tests | +16 | `6d616db` |
+| M4 | snapshot diff render + cache + LLMSpecialist 集成 + 16 tests | +16 | `2a63c7e` |
 | M5 | M5 simulated diff (12 entity, 1+1+1 = 65% smaller); cache real verified | — | (no code) |
 | M6 | 本文档 + memory | — | (本 commit) |
 
@@ -256,9 +256,9 @@ cache real path)，1 个 deferred (M3 asset_lookup crashed).
 ## 10. 关键 commit
 
 ```
-bf4d923  v9.9 M1: prefab_instantiate prompt teaching
-58bcdda  v9.9 M2: asset_lookup mcp tool — query asset path/type/size
-6d616db  v9.9 M4: snapshot diff render + cache
+d7ee7d0  v9.9 M1: prefab_instantiate prompt teaching
+6193a50  v9.9 M2: asset_lookup mcp tool — query asset path/type/size
+2a63c7e  v9.9 M4: snapshot diff render + cache
 (本)     v9.9 M6: docs/V9_9_polish_bundle.md
 ```
 

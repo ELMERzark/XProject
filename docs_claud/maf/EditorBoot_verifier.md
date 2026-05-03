@@ -1,6 +1,6 @@
 # EditorBoot verifier — marker-file smoke + cpp-gate
 
-> 状态：M1-M4 全部完成 + live smoke 双向通过（commit `e5955a8`）。
+> 状态：M1-M4 全部完成 + live smoke 双向通过（commit `bd13014`）。
 > 取代 V2 ADR-003 设计（`--server` flag 不存在于这个 Editor build）。
 > 配套读 `V8_hybrid_file_queue.md`（marker file 模式的姊妹应用）。
 
@@ -133,10 +133,10 @@ maf/code/tests/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | `editor_boot_smoke.py` Editor 端探针 + marker 写出 + os._exit | +16 | `a0c4f62` |
-| M2 | `tools/editor.py::run_editor_smoke` 重写 + `EditorBootVerifier` 重写 | +31 | `b660165` |
-| M3 | feature-end wiring + cpp-gate + crash isolation | +11 | `29b6bee` |
-| M4 | live smoke：Editor 真启动 + marker 真写出 + verifier 真判 ok | — | `e5955a8` |
+| M1 | `editor_boot_smoke.py` Editor 端探针 + marker 写出 + os._exit | +16 | `09e1131` |
+| M2 | `tools/editor.py::run_editor_smoke` 重写 + `EditorBootVerifier` 重写 | +31 | `45a6c54` |
+| M3 | feature-end wiring + cpp-gate + crash isolation | +11 | `99afc47` |
+| M4 | live smoke：Editor 真启动 + marker 真写出 + verifier 真判 ok | — | `bd13014` |
 | M5 | 本文档 + memory | — | (本 commit) |
 
 ### M4 暴露的 bug
@@ -148,7 +148,7 @@ ImportError: attempted relative import with no known parent package
 
 `editor_boot_smoke.py` 用了 `from . import registry` 这种相对导入。Editor 用 `--runpython` 是把脚本当**顶层 script** 跑（`__name__ == "__main__"`），**不**当模块——相对导入炸。Unit tests 用 `from xxproject_mcp.editor_boot_smoke import ...` 当模块跑，所以测不到。
 
-修复（commit `e5955a8`）：改成绝对导入 `from xxproject_mcp import registry`。Editor 把 `Editor/Scripts/` 加进 sys.path（`PythonSystemComponent.cpp::DiscoverPythonPaths`），所以绝对形式两边都跑。
+修复（commit `bd13014`）：改成绝对导入 `from xxproject_mcp import registry`。Editor 把 `Editor/Scripts/` 加进 sys.path（`PythonSystemComponent.cpp::DiscoverPythonPaths`），所以绝对形式两边都跑。
 
 第 2 次 live smoke：`ok=True, gem_loaded=True, tool_count=21`，~38s 首次 / ~11s 第二次（AP cache 暖）。
 
@@ -231,10 +231,10 @@ V8-hybrid（marker file 模式）解决了 1+2+3：
 ## 11. 关键 commit 时间线
 
 ```
-a0c4f62  editor-boot M1: editor_boot_smoke.py + 16 tests
-b660165  editor-boot M2: replace --server design with --runpython + marker file
-29b6bee  editor-boot M3: wire EditorBootVerifier as feature-end + cpp-gate
-e5955a8  editor-boot: switch smoke probe to absolute imports (M4 live-run fix)
+09e1131  editor-boot M1: editor_boot_smoke.py + 16 tests
+45a6c54  editor-boot M2: replace --server design with --runpython + marker file
+99afc47  editor-boot M3: wire EditorBootVerifier as feature-end + cpp-gate
+bd13014  editor-boot: switch smoke probe to absolute imports (M4 live-run fix)
 ```
 
 5 个 commit 落地 EditorBoot verifier，1 个 fix-up（绝对导入）由 M4 live smoke 暴露——单测因为 import 上下文不同没抓到。再次验证 V8-hybrid 教训：**unit test 通过 ≠ 真环境通过，每个新通路必须有一次 live smoke 收口**。

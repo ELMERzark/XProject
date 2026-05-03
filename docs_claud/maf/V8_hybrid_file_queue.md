@@ -1,6 +1,6 @@
 # V8-hybrid — file-queue MCP integration (V8 redo)
 
-> 状态：M1-M6 全部完成；M6 stress smoke 端到端 PASS（commit `92563a9`）。
+> 状态：M1-M6 全部完成；M6 stress smoke 端到端 PASS（commit `288576b`）。
 > 配套读 [`MCP_v0_editor_bridge.md`](MCP_v0_editor_bridge.md)（v0 server 骨架）+
 > 本文最后的 V8 第一版 postmortem。
 
@@ -137,9 +137,9 @@ Editor/Scripts/xxproject_mcp/
 |---|---|---|---|
 | M1 | `tools/scene_spec.py` schema 层 | +39 | `7b88b34` |
 | M2 | `Editor/Scripts/xxproject_mcp/maf_pump.py` Editor 端 | +25 | `1d8a25d` |
-| M3 | `apply.py._apply_mcp_batch_via_file_queue` + LLMSpecialist mcp_batch parser | +13 | `8b1355a` |
-| M4 | `__init__.py` `pump() / pump_list()` shortcut + 菜单 hook | +3 | `cd2b853` |
-| M5 | `maf/mcp_queue/.gitignore`（注释状态） | — | `e8bc86c` |
+| M3 | `apply.py._apply_mcp_batch_via_file_queue` + LLMSpecialist mcp_batch parser | +13 | `a1c0c20` |
+| M4 | `__init__.py` `pump() / pump_list()` shortcut + 菜单 hook | +3 | `8a1e803` |
+| M5 | `maf/mcp_queue/.gitignore`（注释状态） | — | `ac2e204` |
 | M6 | live Editor smoke | — | (4 修复 + 1 verify commit) |
 | M7 | 本文档 | — | (本 commit) |
 
@@ -147,11 +147,11 @@ Editor/Scripts/xxproject_mcp/
 
 诚实记录：M6 不是一次跑通，每次失败带回一个 bug：
 
-1. **第 1 次跑** — LLM 输出 `files`（C++）而不是 `mcp_batch`，因为 V8 revert 把 prompt 也带回去了 → fix `prompts/level_designer.md` 重新教 mcp_batch 输出（`225026d`）
-2. **第 2 次跑** — Editor pump 报"no such tool: entity_create"，registry 是空的，因为用户没 `start()` 过 → fix `maf_pump._ensure_tools_registered()` 自动 reload tool 模块（`d9b3ea1`）
-3. **第 3 次跑** — Editor 端 5/5 verified，但 MAF 撞 `PermissionError` on lock-file unlink → fix `store.py` swallow PermissionError（`98db9b9`）
-4. **第 4 次跑** — Editor 端 5/5 verified，MAF 撞 stale-lock + reap unlink 又被 AV 锁住 → fix `store.py` PID-overwrite fallback（`c5fedad`）+ `.gitattributes` 处理 .prefab LF→CRLF 错（`816e0a0`）
-5. **第 5 次跑** — `verified=1, blocked=0, 62s`，commit `92563a9` 是 MAF 自动 commit 3 个 entity 到 `Levels/First/First.prefab`
+1. **第 1 次跑** — LLM 输出 `files`（C++）而不是 `mcp_batch`，因为 V8 revert 把 prompt 也带回去了 → fix `prompts/level_designer.md` 重新教 mcp_batch 输出（`623b27a`）
+2. **第 2 次跑** — Editor pump 报"no such tool: entity_create"，registry 是空的，因为用户没 `start()` 过 → fix `maf_pump._ensure_tools_registered()` 自动 reload tool 模块（`c00a67c`）
+3. **第 3 次跑** — Editor 端 5/5 verified，但 MAF 撞 `PermissionError` on lock-file unlink → fix `store.py` swallow PermissionError（`0e1d0b5`）
+4. **第 4 次跑** — Editor 端 5/5 verified，MAF 撞 stale-lock + reap unlink 又被 AV 锁住 → fix `store.py` PID-overwrite fallback（`e23b638`）+ `.gitattributes` 处理 .prefab LF→CRLF 错（`4c3af07`）
+5. **第 5 次跑** — `verified=1, blocked=0, 62s`，commit `288576b` 是 MAF 自动 commit 3 个 entity 到 `Levels/First/First.prefab`
 
 ## 6. 失败模式 cheat sheet
 
@@ -174,7 +174,7 @@ Editor/Scripts/xxproject_mcp/
 
 M6 跑通后发现：用户每次重启 Editor 都得手动在 Python Console 跑 `xxproject_mcp.editor_menu.register_menu()` 才能装菜单 —— 不可接受。落地了 O3DE 官方 bootstrap discovery 机制 + 重写菜单注册路径。
 
-**两个要点踩了坑**（commit `4bde81a`）：
+**两个要点踩了坑**（commit `62ad66f`）：
 
 1. **API 形态选错**：第一版 `editor_menu.py` 探测 `azlmbr.action.ActionManagerInterface` —— 这个 build 的 `dir(azlmbr.action)` 实际暴露的是 `ActionManagerPythonRequestBus` / `MenuManagerPythonRequestBus`（bus form），没有 Interface form。explore agent 报告里把两者混了，我没核就抄上去 → 静默 bail，菜单不出，console 也没报错（bootstrap 时机早于 console panel 打开，print 看不到）。诊断方式：在 bootstrap 写一个 trace 文件 `user/log/xxproject_bootstrap.trace.log`，dump `dir(azlmbr.action)` 看真实 attrs
 
@@ -185,7 +185,7 @@ M6 跑通后发现：用户每次重启 Editor 都得手动在 Python Console �
    - 顺序由 `Code/Framework/AzToolsFramework/.../ActionManagerRegistrationNotificationBus.h` 强制
    - **handler 必须存模块级变量保活**，被 GC 掉 = bus 断连 = hook 不触发 = 看起来"成功"但菜单不出
 
-**入口**：`Editor/Scripts/bootstrap.py`（commit `465da19`）—— O3DE `PythonSystemComponent::ExecuteBootstrapScripts` 在 Editor 启动时自动跑，文件在 python-path stack（`<project>/Editor/Scripts/`）里。`__main__` 守门 + try/except 兜底，照 stock `DccScriptingInterface` gem bootstrap 模式。
+**入口**：`Editor/Scripts/bootstrap.py`（commit `03e71eb`）—— O3DE `PythonSystemComponent::ExecuteBootstrapScripts` 在 Editor 启动时自动跑，文件在 python-path stack（`<project>/Editor/Scripts/`）里。`__main__` 守门 + try/except 兜底，照 stock `DccScriptingInterface` gem bootstrap 模式。
 
 ## 7. 这个版本能 / 不能做什么
 
@@ -220,7 +220,7 @@ __init__ shortcuts    +3 tests (M4)
 
 ## 9. V8 第一版 postmortem (HTTP 路线为何失败)
 
-V8 commit `725ce00`（已 revert in `6888b7e`）尝试让 MAF subprocess 通过 HTTP 调 Editor 内的 MCP server。结构性问题：
+V8 commit `dccc358`（已 revert in `6517f4c`）尝试让 MAF subprocess 通过 HTTP 调 Editor 内的 MCP server。结构性问题：
 
 1. **嵌入式 Python daemon 线程被严重饿死** —— 实测：5 秒里 daemon 线程只跑了 2 次循环（正常应 ~50 次）。Editor 嵌的 Python 解释器对主线程偏向严重，daemon 线程只能在零星机会被调度。HTTP listener 是 daemon 线程；外部连接 ESTABLISHED 但 handler 永远不响应。
 
@@ -249,21 +249,21 @@ V8-hybrid 用文件队列绕开了上面三个问题：
 ## 11. 关键 commit 时间线
 
 ```
-6888b7e  Revert "v8: HTTP MCP" (V8 第一版被撤)
+6517f4c  Revert "v8: HTTP MCP" (V8 第一版被撤)
 7b88b34  v8-hybrid M1: scene_spec schema layer
 1d8a25d  v8-hybrid M2: maf_pump.py
-8b1355a  v8-hybrid M3: GitApplyLayer routes mcp_batch through file queue
-cd2b853  v8-hybrid M4: pump() / pump_list() shortcut + menu hook
-e8bc86c  v8-hybrid M5: maf/mcp_queue/ + commented .gitignore
-225026d  v8-hybrid: rewrite level_designer prompt to teach mcp_batch
-d9b3ea1  v8-hybrid: pump auto-loads tool registry when empty
-98db9b9  store: swallow PermissionError on lock-file unlink (Windows AV race)
-c5fedad  store: PID-overwrite when stale-lock unlink blocked
-816e0a0  .gitattributes: stop git mangling .prefab line endings
-92563a9  [maf-task: T60dZXc attempt 1/1] Create 3 M6c test entities  ← 第一次端到端 PASS
-76bfdf3  v8-hybrid M7: docs/V8_hybrid_file_queue.md
-465da19  v8-hybrid: auto-install XXProject menu via Editor/Scripts/bootstrap.py
-4bde81a  v8-hybrid: rewrite menu install on bus + hook API actually exposed (§6.5)
+a1c0c20  v8-hybrid M3: GitApplyLayer routes mcp_batch through file queue
+8a1e803  v8-hybrid M4: pump() / pump_list() shortcut + menu hook
+ac2e204  v8-hybrid M5: maf/mcp_queue/ + commented .gitignore
+623b27a  v8-hybrid: rewrite level_designer prompt to teach mcp_batch
+c00a67c  v8-hybrid: pump auto-loads tool registry when empty
+0e1d0b5  store: swallow PermissionError on lock-file unlink (Windows AV race)
+e23b638  store: PID-overwrite when stale-lock unlink blocked
+4c3af07  .gitattributes: stop git mangling .prefab line endings
+288576b  [maf-task: T60dZXc attempt 1/1] Create 3 M6c test entities  ← 第一次端到端 PASS
+fdeab43  v8-hybrid M7: docs/V8_hybrid_file_queue.md
+03e71eb  v8-hybrid: auto-install XXProject menu via Editor/Scripts/bootstrap.py
+62ad66f  v8-hybrid: rewrite menu install on bus + hook API actually exposed (§6.5)
 ```
 
 13 个 commit 落地 V8-hybrid，其中 4 个是 M6 smoke 暴露的 bug 修复 + 1 个是菜单 install 形态选错（§6.5）—— 不是预先想到的，是真跑 + 真坏 + 真修出来的。

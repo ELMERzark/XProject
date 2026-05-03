@@ -150,9 +150,9 @@ maf/code/xxproject_maf/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | `scene_query.include_component_properties` + helpers | +7 | `2244a95` |
-| M2 | snapshot writer 默认开 + MAF render 改 list[str] | +7 | `fa1e6c1` |
-| M3 live-fix | noise filter (PythonProxyObject / sentinel / Stats) | +1 | `c8aa971` |
+| M1 | `scene_query.include_component_properties` + helpers | +7 | `229ab16` |
+| M2 | snapshot writer 默认开 + MAF render 改 list[str] | +7 | `b0cb08d` |
+| M3 live-fix | noise filter (PythonProxyObject / sentinel / Stats) | +1 | `1e528ac` |
 | M4 live B | LLM 真读 Ground.Mesh Asset UUID 写进 entity 名 (`V95_RefMesh_0CD745C0`) | — | (TIbUsCD spec + V95 entity 真在场景) |
 | M5 | 本文档 + memory | — | (本 commit) |
 
@@ -241,10 +241,10 @@ maf suite                       688 → 695 (+7)
 ## 9. 关键 commit
 
 ```
-2244a95  v9.5 M1: scene_query include_component_properties
-fa1e6c1  v9.5 M2: snapshot writer + MAF render include properties
-c8aa971  v9.5 M3 live-fix: noise pattern filter
-472f975  [maf-task: TSQr7E5 attempt 4/5] V94_Group hierarchy (V9.4 retry, accidental)
+229ab16  v9.5 M1: scene_query include_component_properties
+b0cb08d  v9.5 M2: snapshot writer + MAF render include properties
+1e528ac  v9.5 M3 live-fix: noise pattern filter
+9d96fa3  [maf-task: TSQr7E5 attempt 4/5] V94_Group hierarchy (V9.4 retry, accidental)
 (本)     v9.5 M5: docs/V9_5_component_properties.md
 ```
 
@@ -273,9 +273,9 @@ V9.5 是 V9.x 系列第 5 个 feature pass。全 6 个 V9.x V9.0 候选剩
 ## 11. 关键 commit 时间线
 
 ```
-2244a95  M1: scene_query include_component_properties
-fa1e6c1  M2: snapshot writer + MAF render include properties
-c8aa971  M3 live-fix: noise pattern filter
+229ab16  M1: scene_query include_component_properties
+b0cb08d  M2: snapshot writer + MAF render include properties
+1e528ac  M3 live-fix: noise pattern filter
 (M4 是 LLM run 本身，没新 commit；TIbUsCD result 在 mcp_queue)
 (本)     M5: docs/V9_5_component_properties.md
 ```

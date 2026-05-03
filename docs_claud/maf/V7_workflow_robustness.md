@@ -132,5 +132,5 @@ test_feature_supervisor.py +9 tests (V7.4 depends_on/topo) +3 tests (V7.5 script
 
 | commit | 内容 |
 |---|---|
-| `13b62a6` | v7: truncation 早返回 + role-aware max_tokens + depends_on topo sort |
-| `fcb4937` | feature_supervisor: prompt LLM 考虑 script_writer for designer-tunable features |
+| `5c9b446` | v7: truncation 早返回 + role-aware max_tokens + depends_on topo sort |
+| `d8c305b` | feature_supervisor: prompt LLM 考虑 script_writer for designer-tunable features |

@@ -1,7 +1,7 @@
 # V9.7 — component_add LLM 教学（capstone）
 
 > 状态：M1-M5 全完成。**V9.x 首次"queue feature → 等 auto-commit"
-> 零干预端到端流程**：commit `bd02de9` (V97_Spotlight + Light + Intensity=200)
+> 零干预端到端流程**：commit `9a280bb` (V97_Spotlight + Light + Intensity=200)
 > 一次 attempt 通过，state 不卡，72s elapsed。
 > 配套读 V9.5 (component property 读) + V9.4 (forward-refs) + V9.6
 > (state machine 鲁棒化)。
@@ -87,7 +87,7 @@ if not type_ids or not type_ids[0] or not type_ids[0].IsValid():
 已经修了同样问题（try/except + bool 回落），但 `_resolve_component_type_id`
 是 v0 时期写的没 follow-up 改。
 
-### Fix（M3 commit `eeed1a5`）
+### Fix（M3 commit `a913bd7`）
 
 两个函数都按 V9.5 模板加 defensive 级联：
 
@@ -157,10 +157,10 @@ Editor/Scripts/xxproject_mcp/tools/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | `level_designer.md` 加 component_add 教学 + worked example | (text only, 713 仍过) | `e714dcc` |
+| M1 | `level_designer.md` 加 component_add 教学 + worked example | (text only, 713 仍过) | `0e68e10` |
 | M2 | hand-craft preheat spec：4 ops 测 Mesh add | — | (no code, found bugs) |
-| M3 | defensive `_comp_id_to_str` + `_resolve_component_type_id` + prompt 缩 scope to primitives | (8 既有 component tests 仍过) | `eeed1a5` |
-| M4 | live B：LLM 写对 V97_Spotlight + Light + Intensity=200，**single attempt** + auto-commit | — | `bd02de9` (auto) |
+| M3 | defensive `_comp_id_to_str` + `_resolve_component_type_id` + prompt 缩 scope to primitives | (8 既有 component tests 仍过) | `a913bd7` |
+| M4 | live B：LLM 写对 V97_Spotlight + Light + Intensity=200，**single attempt** + auto-commit | — | `9a280bb` (auto) |
 | M5 | 本文档 + memory | — | (本 commit) |
 
 **Live bug count: 2** (M2 暴露)
@@ -189,7 +189,7 @@ task_id  state     attempts  blocked_by
 T00ppPV  verified  1         -
 ```
 
-Git auto-commit `bd02de9`: "Create V97_Spotlight entity with Light
+Git auto-commit `9a280bb`: "Create V97_Spotlight entity with Light
 component at (70,70,5) intensity 200". Single attempt, state clean,
 no manual intervention.
 
@@ -276,9 +276,9 @@ V9.7 没加新单元测试 —— 修都是 defensive 在 except 里加 fallback
 ## 11. 关键 commit
 
 ```
-e714dcc  v9.7 M1: level_designer prompt teaches component_add
-eeed1a5  v9.7 M2+M3 live-fix: defensive component_add + scope to primitive properties
-bd02de9  [maf-task: T00ppPV attempt 1/5] Create V97_Spotlight entity with Light component
+0e68e10  v9.7 M1: level_designer prompt teaches component_add
+a913bd7  v9.7 M2+M3 live-fix: defensive component_add + scope to primitive properties
+9a280bb  [maf-task: T00ppPV attempt 1/5] Create V97_Spotlight entity with Light component
 (本)     v9.7 M5: docs/V9_7_component_add.md
 ```
 

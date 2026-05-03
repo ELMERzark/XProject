@@ -5,9 +5,9 @@ V9.9 left a list of 6 polish candidates (asset_lookup live verify
 + smart truncation + CLI reload prompt). V9.10 splits them into:
 
 - **Phase 1 — pure-MAF, zero Editor risk** — landed in commit
-  ``4473076``: A + B + C + D below.
+  ``607de16``: A + B + C + D below.
 - **Phase 2 — needs Editor live session** — probes prepared in
-  commit ``88fd13a``: E + F. G defers further (needs real LLM run).
+  commit ``2caf8bc``: E + F. G defers further (needs real LLM run).
 
 This doc covers all six together so the V9.10 surface lives in one
 place; the live verify status of E/F/G is captured in §6.
@@ -250,8 +250,8 @@ V10.x focus is **entity behavior**, not entity construction.
 
 ## §10 — Commits
 
-- ``4473076`` v9.10 Phase 1: pure-MAF polish (A+B+C+D)
-- ``88fd13a`` v9.10 E+F prep: progressive diagnostic probes
+- ``607de16`` v9.10 Phase 1: pure-MAF polish (A+B+C+D)
+- ``2caf8bc`` v9.10 E+F prep: progressive diagnostic probes
 - (this doc) v9.10 docs
 
 V9.9 M3 (asset_lookup live verify) — formally moved here as E.

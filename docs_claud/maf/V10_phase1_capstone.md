@@ -50,18 +50,18 @@ prefab_create_from_entities live) exposed every dormant gap:
 
 | # | bug | commit |
 |---|-----|--------|
-| 1 | Adding ScanFolder Project/Assets triggered AP -I list rebuild that dropped XXProject/ShaderLib → all viewsrg shaders cascade-failed | 9e0e8ff revert |
-| 2 | step4 level_save import wrong (tools.scene → tools.level), but step1-3 already dirty-modified First.prefab; Editor auto-saved the dirty state → reopen reported "level loaded with errors" → crash | f1ed507 + 00a4abb (probe sandbox) |
-| 3 | catalog path is `.luac` (AP product) not `.lua` (source) | 9f06a3f |
-| 4 | level_create_new tool passed only 5 of 6 args to engine binding → returned None → int(None) crashed | 137ec77 |
-| 5 | `int(None)` from level_create_new not defensive | 7194251 |
-| 6 | reload_tools didn't reload diagnostics submodules (helper changes stayed stale) | 137ec77 |
-| 7 | session_runner.py contained em-dash → Windows-CN gbk default open() chokes | 0580053 |
-| 8 | exec(open(file).read()) strips __file__ → probes blew up at log path resolution | 87f7d9e |
-| 9 | azlmbr.asset.Asset doesn't exist as a constructor; V9.8 always passed bare AssetId, probe followed wrong path | fc9207d |
-| 10 | Cross-tool EntityId round-trip: high-bit uint64 string → EntityId(int) silently truncates uint32 → invalid → walk_hierarchy fallback can't find entity in fresh sandbox | 3e143bd (V10.4 entity-id cache) |
-| 11 | Cross-tool component-id round-trip: EntityComponentIdPair's introspection paths all fail → "<PythonProxyObject>" string → can't reverse-lookup component handle | 54cb2b7 (V10.4 component-id cache) |
-| 12 | V10.2 M4 coercer regex required Assets/ prefix; bare catalog form "scripts/hello.luac" wasn't recognized → coercer let raw string through → "value type cannot be converted" | 535aaca (V10.2 M4.1) |
+| 1 | Adding ScanFolder Project/Assets triggered AP -I list rebuild that dropped XXProject/ShaderLib → all viewsrg shaders cascade-failed | c31ffb1 revert |
+| 2 | step4 level_save import wrong (tools.scene → tools.level), but step1-3 already dirty-modified First.prefab; Editor auto-saved the dirty state → reopen reported "level loaded with errors" → crash | 9239b88 + af12cf8 (probe sandbox) |
+| 3 | catalog path is `.luac` (AP product) not `.lua` (source) | 22148db |
+| 4 | level_create_new tool passed only 5 of 6 args to engine binding → returned None → int(None) crashed | acdee0a |
+| 5 | `int(None)` from level_create_new not defensive | e24d70c |
+| 6 | reload_tools didn't reload diagnostics submodules (helper changes stayed stale) | acdee0a |
+| 7 | session_runner.py contained em-dash → Windows-CN gbk default open() chokes | 833eeb4 |
+| 8 | exec(open(file).read()) strips __file__ → probes blew up at log path resolution | 0ab39cf |
+| 9 | azlmbr.asset.Asset doesn't exist as a constructor; V9.8 always passed bare AssetId, probe followed wrong path | 405dd3f |
+| 10 | Cross-tool EntityId round-trip: high-bit uint64 string → EntityId(int) silently truncates uint32 → invalid → walk_hierarchy fallback can't find entity in fresh sandbox | 416dd4a (V10.4 entity-id cache) |
+| 11 | Cross-tool component-id round-trip: EntityComponentIdPair's introspection paths all fail → "<PythonProxyObject>" string → can't reverse-lookup component handle | 4fc5ed5 (V10.4 component-id cache) |
+| 12 | V10.2 M4 coercer regex required Assets/ prefix; bare catalog form "scripts/hello.luac" wasn't recognized → coercer let raw string through → "value type cannot be converted" | 6130351 (V10.2 M4.1) |
 
 ## §4 — Architecture additions (kept after capstone)
 
@@ -150,28 +150,28 @@ the loop (script source → asset pipeline → component → runtime fire).
 ## §7 — Commits in this V10 phase 1 (chronological)
 
 ```
-4473076  v9.10 Phase 1: pure-MAF polish (A+B+C+D)
-88fd13a  v9.10 E+F prep: progressive diagnostic probes
-24468d7  v9.10 docs
-76bd2fb  v10.1 M1: first Lua script + asset-pipeline probe
-c8ba710  v10.1 M2 + M3 wiring
-1447791  v10.2 M4: V9.8 coercer Assets/<...> form
-5fac27a  v10 docs: V10_lua_pipeline.md
-d43ef2e  v10 Phase 2 + V9.10 E/F bundle: playmode smoke + session runner
-0580053  v10 fix: session_runner ASCII-only
-87f7d9e  v10 fix: probes survive exec(open(file).read())
-f1ed507  v10 fix: add Project/Assets to AP ScanFolders + level_save import (mistake)
-9e0e8ff  v10 fix: REVERT Project/Assets ScanFolder addition (root-causing shader cascade)
-ea2c044  v10.1 reroute: move Hello.lua to Gem/Assets/Scripts/
-00a4abb  v10 fix: probe sandbox helper
-9f06a3f  v10 fix: probe catalog path is .luac
-7194251  v10 fix: level_create_new defensive + sandbox docs
-137ec77  v10 fix: level_create_new 6-arg + reload_tools includes _sandbox
-fc9207d  v10 fix: lua_attach step3b passes AssetId directly
-3e143bd  v10.4: cross-tool EntityId cache
-e5cf18a  v10 fix: lua_attach probe lists property paths
-54cb2b7  v10.4 cont'd: component-id cache
-535aaca  v10.2 M4.1: coercer accepts bare catalog forms + .lua->.luac swap
+607de16  v9.10 Phase 1: pure-MAF polish (A+B+C+D)
+2caf8bc  v9.10 E+F prep: progressive diagnostic probes
+6513755  v9.10 docs
+d2cfd32  v10.1 M1: first Lua script + asset-pipeline probe
+e0bfc70  v10.1 M2 + M3 wiring
+5cb7724  v10.2 M4: V9.8 coercer Assets/<...> form
+2f2cef2  v10 docs: V10_lua_pipeline.md
+bc51535  v10 Phase 2 + V9.10 E/F bundle: playmode smoke + session runner
+833eeb4  v10 fix: session_runner ASCII-only
+0ab39cf  v10 fix: probes survive exec(open(file).read())
+9239b88  v10 fix: add Project/Assets to AP ScanFolders + level_save import (mistake)
+c31ffb1  v10 fix: REVERT Project/Assets ScanFolder addition (root-causing shader cascade)
+d9a5881  v10.1 reroute: move Hello.lua to Gem/Assets/Scripts/
+af12cf8  v10 fix: probe sandbox helper
+22148db  v10 fix: probe catalog path is .luac
+e24d70c  v10 fix: level_create_new defensive + sandbox docs
+acdee0a  v10 fix: level_create_new 6-arg + reload_tools includes _sandbox
+405dd3f  v10 fix: lua_attach step3b passes AssetId directly
+416dd4a  v10.4: cross-tool EntityId cache
+fa9db50  v10 fix: lua_attach probe lists property paths
+4fc5ed5  v10.4 cont'd: component-id cache
+6130351  v10.2 M4.1: coercer accepts bare catalog forms + .lua->.luac swap
 ```
 
 22 commits over the V10 phase 1 trial — 12 of those were diagnostic

@@ -1,6 +1,6 @@
 # V9.1 — LLM scene context via pump-side snapshot
 
-> 状态：M1-M5 全部完成 + live B 端到端通过（commit `72e103f` 是
+> 状态：M1-M5 全部完成 + live B 端到端通过（commit `d3e6279` 是
 > LLM 自主算出 (13,10,0) = M6c_A_pos + (3,0,0) 的真证据）。
 > 配套读 `V8_hybrid_file_queue.md`（snapshot 是 V8-hybrid pump 路径的扩展）。
 
@@ -157,12 +157,12 @@ maf/code/xxproject_maf/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | `tools/scene.py` scene_query 工具（friendly 名 + transform） | +18 | `94ebfca` |
-| M2 | pump-end snapshot + bootstrap snapshot + refresh shortcut | +14 | `670dc09` |
-| M3 | MAF 端 reader + summarize + LLMSpecialist 注入 | +30 | `f9295b8` |
-| M4 fix #1 | 加 transform gate（基于 HasComponentOfType） | +2 | `7ff1182` |
-| M4 fix #2 | 撤 gate + 改用 friendly type names（live 暴露的 bug） | tests refactored | `7a42afb` |
-| M4 live | end-to-end PASS：M9_NextToA 在 (13,10,0) | — | `72e103f`（MAF 自动 commit） |
+| M1 | `tools/scene.py` scene_query 工具（friendly 名 + transform） | +18 | `5105dfc` |
+| M2 | pump-end snapshot + bootstrap snapshot + refresh shortcut | +14 | `6f00d26` |
+| M3 | MAF 端 reader + summarize + LLMSpecialist 注入 | +30 | `d59c489` |
+| M4 fix #1 | 加 transform gate（基于 HasComponentOfType） | +2 | `4d779b4` |
+| M4 fix #2 | 撤 gate + 改用 friendly type names（live 暴露的 bug） | tests refactored | `080d962` |
+| M4 live | end-to-end PASS：M9_NextToA 在 (13,10,0) | — | `d3e6279`（MAF 自动 commit） |
 | M5 | 本文档 + memory | — | (本 commit) |
 
 ### M4 暴露的 2 个 live bug
@@ -172,7 +172,7 @@ maf/code/xxproject_maf/
 1. **Headless boot snapshot 上 root entity 的 scale=3.26e+34**
    —— root 没 TransformComponent，`GetWorldUniformScale` 返垃圾。
    第一版 fix：加 HasComponentOfType("TransformComponent") gate
-   + scale 健全性 clamp（commit `7ff1182`）
+   + scale 健全性 clamp（commit `4d779b4`）
 
 2. **First level snapshot 21/21 entities transform=null**
    —— 上面 fix 太严：原来 EditorComponentAPI 的
@@ -181,13 +181,13 @@ maf/code/xxproject_maf/
    这个 enum 里（Editor 隐式添加，绕过了 component-descriptor 系统）。
    gate 一直 False → 所有 entity 的 transform 都被 drop。
    第二版 fix：撤 gate，全部撤换 INTERESTING_COMPONENT_TYPES 为 friendly
-   name，光靠 scale clamp 兜底（commit `7a42afb`）
+   name，光靠 scale clamp 兜底（commit `080d962`）
 
 3. **Live B 端到端**：feature 描述 "在 M6c_A 旁边 +x 3 单位创建 M9_NextToA"
    → LLM summary `"Create M9_NextToA entity at M6c_A position + (3,0,0)"`
    → mcp_batch position `[13, 10, 0]` = M6c_A (10,10,0) + (3,0,0)
    → user pump → entity 真在 (13,10,0) 创建 + level_save + self_verify
-   1/1 → MAF auto-commit `72e103f`
+   1/1 → MAF auto-commit `d3e6279`
 
 ## 6. 失败模式 cheat sheet
 
@@ -272,7 +272,7 @@ schema 同步靠这两个 source-text 检查兜底。
 5. **Pump 落地**：entity create 1/1 OK + level_save OK + self_verify
    1/1 → result ok=True
 
-6. **MAF 自动 commit `72e103f`**：commit message 完整保留 LLM summary
+6. **MAF 自动 commit `d3e6279`**：commit message 完整保留 LLM summary
    "Create M9_NextToA entity at M6c_A position + (3,0,0)"，
    First.prefab +52 行 = M9_NextToA 真在 (13,10,0)
 
@@ -308,12 +308,12 @@ schema 同步靠这两个 source-text 检查兜底。
 ## 11. 关键 commit 时间线
 
 ```
-94ebfca  v9.1 M1: scene_query mcp tool + 18 tests
-670dc09  v9.1 M2: pump-side snapshot + bootstrap snapshot + refresh
-f9295b8  v9.1 M3: LLMSpecialist injects snapshot into level_designer prompt
-7ff1182  v9.1 M4 live-fix #1: transform gate + scale clamp
-7a42afb  v9.1 M4 live-fix #2: drop gate, friendly type names
-72e103f  [maf-task: TUip9m5] Create M9_NextToA entity at M6c_A position + (3,0,0)  ← 端到端 PASS
+5105dfc  v9.1 M1: scene_query mcp tool + 18 tests
+6f00d26  v9.1 M2: pump-side snapshot + bootstrap snapshot + refresh
+d59c489  v9.1 M3: LLMSpecialist injects snapshot into level_designer prompt
+4d779b4  v9.1 M4 live-fix #1: transform gate + scale clamp
+080d962  v9.1 M4 live-fix #2: drop gate, friendly type names
+d3e6279  [maf-task: TUip9m5] Create M9_NextToA entity at M6c_A position + (3,0,0)  ← 端到端 PASS
 ```
 
 6 个 commit 落地 V9.1，其中 2 个是 M4 live smoke 暴露的 bug fix——

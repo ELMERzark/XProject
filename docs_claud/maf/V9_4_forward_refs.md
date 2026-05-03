@@ -3,7 +3,7 @@
 > 状态：M1-M5 全部完成，零 live bug。
 > Live 验证：LLM 自主写带 `{{op[0].entity_id}}` 的 spec → pump 端
 > 解析 + SetParent 真挂上 → 一个 task 造出 4-entity 父子组（commit
-> `b8abe51`）。
+> `d213a72`）。
 > 配套读 V9.2 (hierarchy 基础) + V9.3 (dev loop) + V8-hybrid (pump 模式)。
 
 ## 0. 这个版本解决什么
@@ -133,10 +133,10 @@ maf/code/prompts/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | pump-side `_resolve_refs` + `_run_batch` 集成 | +18 | `1978b7e` |
-| M2 | `level_designer.md` prompt 教 forward-ref 语法 | (text only, 688 仍过) | `3303164` |
+| M1 | pump-side `_resolve_refs` + `_run_batch` 集成 | +18 | `99f6cee` |
+| M2 | `level_designer.md` prompt 教 forward-ref 语法 | (text only, 688 仍过) | `e0e6382` |
 | M3 | live preheat：手编 spec → 4/4 ops + parent OK | — | (no code) |
-| M4 | live full B：LLM 写 forward-ref spec + auto-commit `b8abe51` | — | (auto commit) |
+| M4 | live full B：LLM 写 forward-ref spec + auto-commit `d213a72` | — | (auto commit) |
 | M5 | 本文档 + memory | — | (本 commit) |
 
 **零 live bug** —— V9.2 / V9.3 把 binding 坑都填了，V9.4 只是上层
@@ -170,7 +170,7 @@ maf/code/prompts/
    V94_Sub_C: parent_under_Group=YES  world_pos=[29, 30, 0]   = group + (-1,0,0)
    ```
 
-6. **MAF auto-commit `b8abe51`** —— First.prefab +52 行 = 4 entity 真存盘
+6. **MAF auto-commit `d213a72`** —— First.prefab +52 行 = 4 entity 真存盘
 
 **链路完整**：snapshot 注入 → LLM 写正确 ref → pump 解析 → 真 SetParent
 → snapshot 反应新结构 → git commit。
@@ -224,9 +224,9 @@ maf suite                       688 (unchanged)
 ## 11. 关键 commit
 
 ```
-1978b7e  v9.4 M1: pump-side forward-ref resolver
-3303164  v9.4 M2: level_designer prompt teaches `{{op[N].field}}`
-b8abe51  [maf-task: TSQr7E5 attempt 1/5] Create V94_Group entity hierarchy
+99f6cee  v9.4 M1: pump-side forward-ref resolver
+e0e6382  v9.4 M2: level_designer prompt teaches `{{op[N].field}}`
+d213a72  [maf-task: TSQr7E5 attempt 1/5] Create V94_Group entity hierarchy
 (本)     v9.4 M5: docs/V9_4_forward_refs.md
 ```
 

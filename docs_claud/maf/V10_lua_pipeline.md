@@ -38,7 +38,7 @@ in turn (V10.1 / V10.2 / V10.3).
 
 ---
 
-## §2 — V10.1 M1: Hello.lua + asset pipeline probe (commit ``76bd2fb``)
+## §2 — V10.1 M1: Hello.lua + asset pipeline probe (commit ``d2cfd32``)
 
 The smallest possible "Lua works in this build" check. Two artifacts:
 
@@ -67,7 +67,7 @@ differently (e.g. plain Script asset type instead of Lua Script).
 
 ---
 
-## §3 — V10.1 M2: lua_attach probe (commit ``c8ba710``)
+## §3 — V10.1 M2: lua_attach probe (commit ``e0bfc70``)
 
 Live exercise of attaching Hello.lua to an entity's Lua Script
 component. Two attach paths get exercised so V10.2 M4 has a baseline:
@@ -86,7 +86,7 @@ this once the user runs it.)
 
 ---
 
-## §4 — V10.1 M3: GitApplyLayer wiring tests (commit ``c8ba710``)
+## §4 — V10.1 M3: GitApplyLayer wiring tests (commit ``e0bfc70``)
 
 Two new ``test_apply.py`` tests proving the existing files-path layer
 handles script_writer-shape Lua artifacts cleanly with no LLM and no
@@ -110,7 +110,7 @@ script_writer'`` then ``maf run`` to exercise it end-to-end.
 
 ---
 
-## §5 — V10.2 M4: V9.8 coercer recognizes Assets/<...> paths (commit ``1447791``)
+## §5 — V10.2 M4: V9.8 coercer recognizes Assets/<...> paths (commit ``5cb7724``)
 
 V9.8's ``_coerce_value_for_set`` handled ``{UUID}:N`` strings via
 ``_construct_asset_id``. V10.2 M4 adds a parallel rung for the
@@ -211,9 +211,9 @@ All 733 maf + 224 xxproject_mcp tests pass.
 
 ## §9 — Commits
 
-- ``76bd2fb`` v10.1 M1: first Lua script + asset-pipeline probe
-- ``c8ba710`` v10.1 M2 + M3 wiring: lua_attach probe + GitApplyLayer Lua-path tests
-- ``1447791`` v10.2 M4: V9.8 coercer recognizes Assets/<...> path form for AssetId
+- ``d2cfd32`` v10.1 M1: first Lua script + asset-pipeline probe
+- ``e0bfc70`` v10.1 M2 + M3 wiring: lua_attach probe + GitApplyLayer Lua-path tests
+- ``5cb7724`` v10.2 M4: V9.8 coercer recognizes Assets/<...> path form for AssetId
 - (this doc) v10 Phase 1 docs
 
 ---

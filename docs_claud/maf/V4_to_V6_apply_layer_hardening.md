@@ -126,12 +126,12 @@ tools/context_collector  11 unit + 2 LLMSpecialist (V6)
 
 | ts | commit | 说明 |
 |---|---|---|
-| 38e9ea6 | v3 baseline | hygiene + commit_marker + json leniency + supervisor prompt |
-| 3155ec7 | v4 | cmake auto-update during apply |
-| b4981f4 | v4 hand-fix | smoke #5 暴露的 LLM bug 手修 + prompt 加固 |
-| 6a755d7 | v5 | UUID 冲突 apply 层重写 |
-| 9a25ce8 | v6 | cross-task public-API snapshot |
-| 5363930 | v6 smoke | T9Y5SPE CombatLogComponent 一次过，build PASS |
+| 95749b4 | v3 baseline | hygiene + commit_marker + json leniency + supervisor prompt |
+| 8d7fd6b | v4 | cmake auto-update during apply |
+| 7c86f45 | v4 hand-fix | smoke #5 暴露的 LLM bug 手修 + prompt 加固 |
+| 28e2fbc | v5 | UUID 冲突 apply 层重写 |
+| 4cc1447 | v6 | cross-task public-API snapshot |
+| 2fe0bdb | v6 smoke | T9Y5SPE CombatLogComponent 一次过，build PASS |
 
 ## 9. 沉淀的 prompt-side 教训
 

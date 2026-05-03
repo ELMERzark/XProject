@@ -120,8 +120,8 @@ maf/code/tests/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | `reload_tools()` shortcut + Editor menu | +3 | `531507e` |
-| M2 | `maf clean stuck` CLI + helpers | +9 | `39b1103` |
+| M1 | `reload_tools()` shortcut + Editor menu | +3 | `43f3945` |
+| M2 | `maf clean stuck` CLI + helpers | +9 | `fa49937` |
 | M3 | live verify both | — | (no code change) |
 | M4 | 本文档 + memory | — | (本 commit) |
 
@@ -183,8 +183,8 @@ M2 clean stuck CLI               +9 tests (MAF 端 CLI)
 ## 8. 关键 commit
 
 ```
-531507e  v9.3 M1: reload_tools() shortcut + Editor menu entry
-39b1103  v9.3 M2: maf clean stuck CLI — recovery for tasks orphaned by TaskStop
+43f3945  v9.3 M1: reload_tools() shortcut + Editor menu entry
+fa49937  v9.3 M2: maf clean stuck CLI — recovery for tasks orphaned by TaskStop
 (本)     v9.3 M4: docs/V9_3_dev_ergonomics.md
 ```
 

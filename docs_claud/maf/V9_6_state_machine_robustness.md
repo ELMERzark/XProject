@@ -166,8 +166,8 @@ maf/code/tests/
 
 | M | 改动 | 测试 | commit |
 |---|---|---|---|
-| M1 | TaskController OK 路径单 transaction | +2 | `d952267` |
-| M2 | shared recovery helper + MainLoop auto-run | +16 | `c08f1d3` |
+| M1 | TaskController OK 路径单 transaction | +2 | `673bb55` |
+| M2 | shared recovery helper + MainLoop auto-run | +16 | `7f89f23` |
 | M3 | (跳过) HUMAN_GATE auto-recovery — 设计风险 | — | — |
 | M4 | live verify: TIbUsCD FAILING(3) → auto-VERIFIED + 级联 Fanph1F | — | (no code) |
 | M5 | 本文档 + memory | — | (本 commit) |
@@ -254,8 +254,8 @@ V9.6 测试不靠 fake 模拟 binding，纯逻辑测试，所以信任度高。
 ## 11. 关键 commit
 
 ```
-d952267  v9.6 M1: TaskController OK path single-transaction state save
-c08f1d3  v9.6 M2: shared recovery helper + MainLoop auto-runs on entry
+673bb55  v9.6 M1: TaskController OK path single-transaction state save
+7f89f23  v9.6 M2: shared recovery helper + MainLoop auto-runs on entry
 (本)     v9.6 M5: docs/V9_6_state_machine_robustness.md
 ```
 
