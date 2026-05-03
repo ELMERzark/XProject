@@ -1,22 +1,27 @@
-"""Editor-session bundle runner — runs V9.10 E + F + V10 Phase 2
+"""Editor-session bundle runner -- runs V9.10 E + F + V10 Phase 2
 probes in safe order, captures per-probe pass/fail, prints a final
 summary even if one probe crashes the Editor.
+
+ASCII-only on purpose: this file gets exec()'d via open().read() in
+the Editor Python Console. On Windows-CN systems open() defaults to
+gbk encoding and chokes on em-dashes / arrows. Probe files we open
+inside use explicit utf-8.
 
 Order (cheapest / safest first; risky last):
 
   1. lua_asset_probe          (read-only catalog query, 0 mutation)
   2. lua_attach_probe         (creates V10_M2_LuaAttach entity + lua attach)
   3. prefab_probe             (creates Prefabs/V910_PrefabProbe.prefab)
-  4. asset_lookup_probe       (V9.9 M3 crashed Editor here — RUN LAST)
+  4. asset_lookup_probe       (V9.9 M3 crashed Editor here -- RUN LAST)
   5. playmode_smoke_probe     (greps Editor.log for V10 marker)
 
-Each probe has its own log under ``user/log/xxproject_*.log`` —
+Each probe has its own log under ``user/log/xxproject_*.log``;
 they survive even if probe 4 crashes the editor (which is exactly
 what we're guarding against).
 
 This runner adds a session-level summary log
 ``user/log/xxproject_session_summary.log`` recording start/end of
-each probe. A crash in probe N → the file's last line names probe N
+each probe. A crash in probe N -> the file's last line names probe N
 as the suspect.
 
 Run from Editor Python Console:
@@ -24,7 +29,7 @@ Run from Editor Python Console:
     exec(open(r"<project>/Editor/Scripts/xxproject_mcp/diagnostics/session_runner.py").read())
 
 Probes are executed via ``exec(open(probe).read())`` rather than
-imported — same invocation form the user would use one-at-a-time,
+imported -- same invocation form the user would use one-at-a-time,
 preserves the per-probe log behavior, and avoids module-cache issues
 across re-runs.
 """
@@ -53,7 +58,7 @@ def _setup():
     with open(summary_path, "w", encoding="utf-8") as f:
         f.write(f"[{time.strftime('%H:%M:%S')}] session runner started\n")
         f.write(f"  diagnostics dir: {here}\n")
-        f.write(f"  probe order: {' → '.join(_PROBES)}\n\n")
+        f.write(f"  probe order: {' -> '.join(_PROBES)}\n\n")
     return here, summary_path
 
 
@@ -98,7 +103,7 @@ def run_all():
     for probe_name in _PROBES:
         probe_path = os.path.join(here, probe_name)
         if not os.path.exists(probe_path):
-            _summary_log(summary_path, f"SKIP {probe_name} — file missing at {probe_path}")
+            _summary_log(summary_path, f"SKIP {probe_name} -- file missing at {probe_path}")
             results[probe_name] = "missing"
             continue
         ok = _run_probe(probe_path, summary_path)
