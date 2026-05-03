@@ -405,15 +405,106 @@ def _process_one(spec_path: Path) -> bool:
     return overall_ok
 
 
+# V9.4 forward-ref syntax: ``{{op[N].field}}`` substitutes with the
+# value of ``results_so_far[N]["result"][field]`` (or raises if N is
+# out of range / field missing / op[N] failed). Full-string match
+# preserves the value's native type (str / int / dict / ...);
+# embedded match stringifies and concats. ``\s*`` lets the LLM emit
+# spaces for readability.
+import re as _re
+_REF_PATTERN = _re.compile(
+    r"\{\{\s*op\[(\d+)\]\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}"
+)
+
+
+class RefResolutionError(ValueError):
+    """Forward-ref couldn't be resolved (out-of-range / missing field /
+    referenced op failed). The caller (``_run_batch``) catches this and
+    treats it as a per-op failure with stop_on_error semantics."""
+
+
+def _resolve_one_ref(match_obj, results_by_index: dict, current_op_index: int):
+    """Resolve a single ``{{op[N].field}}`` match. Returns the value
+    pulled from results, or raises RefResolutionError. Self-ref
+    (op_index == current) raises — never makes sense."""
+    op_idx = int(match_obj.group(1))
+    field = match_obj.group(2)
+    if op_idx == current_op_index:
+        raise RefResolutionError(
+            f"op[{current_op_index}] references itself via {match_obj.group(0)!r}"
+        )
+    if op_idx < 0 or op_idx >= current_op_index:
+        raise RefResolutionError(
+            f"{match_obj.group(0)!r} references op[{op_idx}] which has not run yet "
+            f"(current is op[{current_op_index}], only op[0..{current_op_index - 1}] available)"
+        )
+    record = results_by_index.get(op_idx)
+    if record is None or not record.get("ok"):
+        raise RefResolutionError(
+            f"{match_obj.group(0)!r} references op[{op_idx}] which did not return a successful result"
+        )
+    result_value = record.get("result")
+    if not isinstance(result_value, dict):
+        raise RefResolutionError(
+            f"{match_obj.group(0)!r} references op[{op_idx}].{field} but op[{op_idx}].result "
+            f"is not a dict (got {type(result_value).__name__})"
+        )
+    if field not in result_value:
+        keys = sorted(result_value.keys())
+        raise RefResolutionError(
+            f"{match_obj.group(0)!r} references op[{op_idx}].{field} but that field is not "
+            f"in the result. Available: {keys}"
+        )
+    return result_value[field]
+
+
+def _resolve_refs(value, results_by_index: dict, current_op_index: int):
+    """Recursively walk ``value`` substituting ``{{op[N].field}}`` refs.
+
+    - dict → recurse into each value
+    - list → recurse into each element
+    - str whose ENTIRE content is one ref → return the raw substituted
+      value (preserves type — useful for ``parent_id="{{op[0].entity_id}}"``
+      when entity_id is a string but for, say, a future numeric ref it
+      would preserve int)
+    - str with embedded refs → substitute each ref as ``str(value)`` and
+      concatenate (same shape as Python f-string)
+    - other (int / float / bool / None) → unchanged
+    """
+    if isinstance(value, dict):
+        return {k: _resolve_refs(v, results_by_index, current_op_index) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_refs(v, results_by_index, current_op_index) for v in value]
+    if not isinstance(value, str):
+        return value
+
+    # Full-string match? Preserve native type.
+    full = _REF_PATTERN.fullmatch(value)
+    if full is not None:
+        return _resolve_one_ref(full, results_by_index, current_op_index)
+
+    # Embedded — substitute each occurrence, concat as string.
+    def _sub(m):
+        return str(_resolve_one_ref(m, results_by_index, current_op_index))
+    return _REF_PATTERN.sub(_sub, value)
+
+
 def _run_batch(ops: list) -> tuple[int, Optional[int], list[dict]]:
     """Run each op via the @mcp_tool registry. Stop at first failure
     (we don't expose stop_on_error=False — partial scene state is worse
     than 'apply rejected, retry').
 
+    V9.4: each op's ``args`` is run through ``_resolve_refs`` before
+    dispatch so ``{{op[N].field}}`` substitutions are applied. The
+    resolved args (if any substitution happened) are recorded in the
+    result entry as ``resolved_args`` for audit.
+
     Returns ``(count, failed_at_or_None, results_list)``. Each results
-    entry: ``{"op_index": i, "ok": bool, "result"|"error": ...}``.
+    entry: ``{"op_index": i, "ok": bool, "result"|"error": ...,
+    "resolved_args"?: dict}``.
     """
     results: list[dict] = []
+    results_by_index: dict[int, dict] = {}
     failed_at: Optional[int] = None
 
     for i, op in enumerate(ops):
@@ -422,12 +513,12 @@ def _run_batch(ops: list) -> tuple[int, Optional[int], list[dict]]:
             failed_at = i
             break
         tool_name = op.get("tool")
-        args = op.get("args") or {}
+        raw_args = op.get("args") or {}
         if not isinstance(tool_name, str) or not tool_name:
             results.append({"op_index": i, "ok": False, "error": "missing 'tool' string"})
             failed_at = i
             break
-        if not isinstance(args, dict):
+        if not isinstance(raw_args, dict):
             results.append({"op_index": i, "ok": False, "error": "args not an object"})
             failed_at = i
             break
@@ -436,11 +527,33 @@ def _run_batch(ops: list) -> tuple[int, Optional[int], list[dict]]:
             results.append({"op_index": i, "ok": False, "error": f"no such tool: {tool_name}"})
             failed_at = i
             break
+
+        # V9.4: resolve forward-refs against prior op results.
+        try:
+            args = _resolve_refs(raw_args, results_by_index, i)
+        except RefResolutionError as exc:
+            results.append({
+                "op_index": i, "ok": False,
+                "error": f"forward-ref resolution failed: {exc}",
+            })
+            failed_at = i
+            break
+
         try:
             value = record.fn(args)
-            results.append({"op_index": i, "ok": True, "result": value})
+            entry: dict = {"op_index": i, "ok": True, "result": value}
+            if args != raw_args:
+                entry["resolved_args"] = args
+            results.append(entry)
+            results_by_index[i] = entry
         except BaseException as exc:    # noqa: BLE001
-            results.append({"op_index": i, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            entry = {
+                "op_index": i, "ok": False,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+            if args != raw_args:
+                entry["resolved_args"] = args
+            results.append(entry)
             failed_at = i
             break
 
