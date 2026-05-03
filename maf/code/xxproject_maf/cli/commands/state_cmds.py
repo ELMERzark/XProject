@@ -211,126 +211,74 @@ def _truncate(s: str, max_chars: int) -> str:
 
 
 # --- V9.3 #6: clean stuck ---
+# V9.6: core logic moved to xxproject_maf.tools.recovery so MainLoop can
+# also call it on entry. This module is the CLI shim.
 
 
 _STUCK_STATES = (TaskState.IN_PROGRESS, TaskState.FAILING)
 
 
-def _find_latest_result_for_task(task_id: str, queue_dir):
-    """Return the latest ``{task_id}.attempt{N}.result.json`` in
-    ``queue_dir`` (highest N), or None if none exists."""
-    import re as _re
-    pattern = _re.compile(rf"^{_re.escape(task_id)}\.attempt(\d+)\.result\.json$")
-    best_n = -1
-    best_path = None
-    if not queue_dir.exists():
-        return None
-    for p in queue_dir.iterdir():
-        m = pattern.match(p.name)
-        if m:
-            n = int(m.group(1))
-            if n > best_n:
-                best_n = n
-                best_path = p
-    return best_path
-
-
-def _result_says_ok(result_path) -> bool:
-    """``True`` iff the file parses as JSON dict with ``ok: true``."""
-    import json as _json
-    try:
-        data = _json.loads(result_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    return bool(data.get("ok"))
-
-
 def _cmd_clean_stuck(args: argparse.Namespace) -> int:
-    """Find tasks in IN_PROGRESS / FAILING state whose mcp_queue result
-    file says ok=true, mark them VERIFIED. Propagate feature state if
-    all sibling tasks are now verified.
+    """CLI wrapper around :func:`xxproject_maf.tools.recovery.clean_stuck`.
 
-    The pain this solves: TaskStop kills MAF between "git auto-commit
+    The pain it solves: TaskStop kills MAF between "git auto-commit
     of pump result" and "TaskController marks task verified". Disk
     state is correct (entity created), but project_state.json shows
     task IN_PROGRESS forever, so the next ``maf run`` re-runs the
     same task → duplicate entities, attempt counter wedge.
-    """
-    import json as _json
-    queue_dir = _paths.MAF_ROOT / "mcp_queue"
-    store = _store()
-    state = store.load()
 
-    candidates = [t for t in state.tasks if t.state in _STUCK_STATES]
+    V9.6 also calls this from MainLoop.run_until_idle's entry, so
+    auto-recovery happens on the next maf run without needing the
+    CLI explicitly.
+    """
+    from ...tools.recovery import clean_stuck as _clean_stuck
+
+    store = _store()
+
+    # When the user gave --task, we want exit 1 if the id isn't actually
+    # in a stuck state — preserved from the V9.3 CLI behavior. recovery's
+    # ``clean_stuck(target_task_id=X)`` returns {candidates_seen=0} when X
+    # isn't stuck, which we map here.
     if args.task is not None:
-        candidates = [t for t in candidates if t.id == args.task]
-        if not candidates:
+        state = store.load()
+        in_stuck = any(
+            t.state in _STUCK_STATES and t.id == args.task for t in state.tasks
+        )
+        if not in_stuck:
             print(f"task {args.task!r} is not in a stuck state (or doesn't exist).",
                   file=sys.stderr)
             return 1
 
-    if not candidates:
+    report = _clean_stuck(
+        store=store,
+        target_task_id=args.task,
+        dry_run=args.dry_run,
+    )
+
+    if report["candidates_seen"] == 0 and not report["would_clean"]:
         if args.mode == OutputMode.JSON.value:
-            print(to_json({"would_clean": [], "cleaned": []}))
+            print(to_json({"dry_run": args.dry_run, "would_clean": [], "cleaned": [], "skipped": []}))
         else:
             print("no stuck tasks (none in IN_PROGRESS / FAILING).")
         return 0
 
-    # Inspect each candidate.
-    plan: list[tuple] = []   # (task, action, reason)
-    for t in candidates:
-        result_path = _find_latest_result_for_task(t.id, queue_dir)
-        if result_path is None:
-            plan.append((t, "skip", "no result file in mcp_queue"))
-            continue
-        if not _result_says_ok(result_path):
-            plan.append((t, "skip", f"result {result_path.name} says ok=false"))
-            continue
-        plan.append((t, "verify", f"result {result_path.name} ok=true"))
-
-    cleaned_ids: list[str] = []
-    if not args.dry_run:
-        # Mutate inside one transaction so partial failures don't leave
-        # state half-updated.
-        with store.transaction() as st:
-            for task, action, _reason in plan:
-                if action != "verify":
-                    continue
-                live_t = next((x for x in st.tasks if x.id == task.id), None)
-                if live_t is None:
-                    continue
-                live_t.state = TaskState.VERIFIED
-                cleaned_ids.append(live_t.id)
-            # Cascade: any feature whose tasks are ALL verified → feature VERIFIED
-            for feat in st.features:
-                if feat.state is FeatureState.VERIFIED:
-                    continue
-                feat_task_ids = set(feat.task_ids)
-                feat_tasks = [t for t in st.tasks if t.id in feat_task_ids]
-                if feat_tasks and all(t.state is TaskState.VERIFIED for t in feat_tasks):
-                    feat.state = FeatureState.VERIFIED
-
     if args.mode == OutputMode.JSON.value:
         print(to_json({
             "dry_run": args.dry_run,
-            "would_clean": [t.id for t, a, _ in plan if a == "verify"],
-            "cleaned": cleaned_ids,
-            "skipped": [
-                {"task_id": t.id, "reason": r}
-                for t, a, r in plan if a == "skip"
-            ],
+            "would_clean": report["would_clean"],
+            "cleaned": report["cleaned"],
+            "skipped": report["skipped"],
         }))
+        return 0
+
+    # Human mode: show per-task action.
+    for tid in report["would_clean"]:
+        tag = "WOULD-VERIFY" if args.dry_run else "VERIFIED"
+        print(f"  [{tid}] {tag}: matched ok=true result file")
+    for skip_entry in report["skipped"]:
+        print(f"  [{skip_entry['task_id']}] skipped: {skip_entry['reason']}")
+    if args.dry_run:
+        print(f"\ndry-run: would verify {len(report['would_clean'])} task(s). Re-run without --dry-run.")
     else:
-        for t, action, reason in plan:
-            tag = "WOULD-VERIFY" if (args.dry_run and action == "verify") else (
-                "VERIFIED" if action == "verify" else "skipped"
-            )
-            print(f"  [{t.id}] {tag}: {reason}")
-        if args.dry_run:
-            verify_count = sum(1 for _, a, _ in plan if a == "verify")
-            print(f"\ndry-run: would verify {verify_count} task(s). Re-run without --dry-run.")
-        else:
-            print(f"\ncleaned {len(cleaned_ids)} task(s).")
+        print(f"\ncleaned {len(report['cleaned'])} task(s).")
     return 0

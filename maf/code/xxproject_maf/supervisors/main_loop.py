@@ -95,7 +95,30 @@ class MainLoop:
     # --- public entry ---
 
     def run_until_idle(self) -> MainLoopSummary:
-        """Process open features one at a time until the queue is empty."""
+        """Process open features one at a time until the queue is empty.
+
+        V9.6: at entry, run a stuck-task recovery pass so any task that
+        was orphaned by a prior TaskStop / process death (state stuck at
+        IN_PROGRESS / FAILING but its mcp_queue result.json says ok=true)
+        gets auto-marked VERIFIED + feature cascaded. Replaces the manual
+        ``maf clean stuck`` users had to run between sessions during V9.x.
+        """
+        # V9.6 auto-recovery — never raises (recovery helper itself
+        # catches errors). Logged so users see what was healed.
+        try:
+            from ..tools.recovery import clean_stuck as _clean_stuck
+            recovered = _clean_stuck(store=self.store)
+            if recovered["cleaned"]:
+                print(f"[main_loop] auto-recovery: marked {len(recovered['cleaned'])} "
+                      f"stranded task(s) verified ({recovered['cleaned']})")
+                if recovered["features_cascaded"]:
+                    print(f"[main_loop] auto-recovery: cascaded {len(recovered['features_cascaded'])} "
+                          f"feature(s) to verified ({recovered['features_cascaded']})")
+        except Exception as exc:    # noqa: BLE001
+            # Recovery is best-effort. A bug in the recovery code must
+            # not block the main loop from running.
+            print(f"[main_loop] auto-recovery skipped ({type(exc).__name__}: {exc})")
+
         started = time.monotonic()
         results: list[TaskExecutionResult] = []
         features_seen = 0

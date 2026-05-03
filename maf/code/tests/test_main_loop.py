@@ -545,6 +545,87 @@ def test_feature_end_verifier_crash_does_not_abort_loop():
     assert summary.features_seen == 2
 
 
+# --- V9.6 auto-recovery on MainLoop entry ---
+
+
+def test_main_loop_auto_recovers_stuck_task_on_entry(tmp_path, capsys):
+    """If a task is stranded IN_PROGRESS but its mcp_queue result.json
+    says ok=true, MainLoop's entry should auto-mark it VERIFIED before
+    starting to process new features."""
+    import json
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    f = s.append_feature("F stranded")
+    t = s.add_task(f.id, title="stranded task", specialist_role="level_designer")
+    s.update_task_state(t.id, TaskState.IN_PROGRESS)
+    # Drop a successful result file as if a prior pump succeeded but
+    # MAF was killed before mark-verified.
+    qdir = _paths.MAF_ROOT / "mcp_queue"
+    qdir.mkdir(parents=True, exist_ok=True)
+    (qdir / f"{t.id}.attempt1.result.json").write_text(
+        json.dumps({"version": 1, "task_id": t.id, "attempt": 1, "ok": True}),
+        encoding="utf-8",
+    )
+
+    loop, _ = _build_loop()
+    loop.run_until_idle()
+
+    state = ProjectStateStore(_paths.MEMORY_FILE).load()
+    task = next(x for x in state.tasks if x.id == t.id)
+    assert task.state is TaskState.VERIFIED, (
+        f"expected auto-recovery to verify, got {task.state}"
+    )
+    feat = next(x for x in state.features if x.id == f.id)
+    assert feat.state is FeatureState.VERIFIED
+
+
+def test_main_loop_auto_recovery_logs_what_it_healed(capsys):
+    import json
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    f = s.append_feature("F stranded")
+    t = s.add_task(f.id, title="stranded", specialist_role="level_designer")
+    s.update_task_state(t.id, TaskState.FAILING)
+    qdir = _paths.MAF_ROOT / "mcp_queue"
+    qdir.mkdir(parents=True, exist_ok=True)
+    (qdir / f"{t.id}.attempt2.result.json").write_text(
+        json.dumps({"ok": True, "task_id": t.id, "attempt": 2, "version": 1}),
+        encoding="utf-8",
+    )
+    loop, _ = _build_loop()
+    loop.run_until_idle()
+    captured = capsys.readouterr()
+    assert "auto-recovery" in captured.out
+    assert t.id in captured.out
+
+
+def test_main_loop_auto_recovery_does_not_run_when_no_stuck_tasks(capsys):
+    """When there's nothing to recover, the recovery pass is silent
+    (no spurious log noise on every invocation)."""
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    s.append_feature("F clean")
+    loop, _ = _build_loop()
+    loop.run_until_idle()
+    captured = capsys.readouterr()
+    assert "auto-recovery" not in captured.out
+
+
+def test_main_loop_auto_recovery_failure_does_not_abort_loop(monkeypatch):
+    """If the recovery helper itself crashes, MainLoop must not abort
+    — recovery is best-effort, real work continues."""
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    s.append_feature("F resilient")
+
+    def boom(**_):
+        raise RuntimeError("synthetic recovery crash")
+
+    # Patch the symbol where MainLoop imports it.
+    monkeypatch.setattr("xxproject_maf.tools.recovery.clean_stuck", boom)
+
+    loop, _ = _build_loop()
+    summary = loop.run_until_idle()
+    # Loop still ran; feature got processed.
+    assert summary.features_seen == 1
+
+
 def test_feature_supervisor_fallback_on_llm_failure_yields_one_task():
     """LLM transport failure → fallback to single-task; loop still progresses."""
     import socket
