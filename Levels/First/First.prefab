@@ -33,7 +33,8 @@
                     "Entity_[1432166865274]",
                     "Entity_[1436461832570]",
                     "Entity_[1440756799866]",
-                    "Entity_[357301991806]"
+                    "Entity_[357301991806]",
+                    "Entity_[937122576766]"
                 ]
             },
             "Component_[15230859088967841193]": {
@@ -1005,6 +1006,56 @@
                             -5.0,
                             0.0,
                             0.0
+                        ]
+                    }
+                }
+            }
+        },
+        "Entity_[937122576766]": {
+            "Id": "Entity_[937122576766]",
+            "Name": "M9_SpawnChild",
+            "Components": {
+                "EditorDisabledCompositionComponent": {
+                    "$type": "EditorDisabledCompositionComponent",
+                    "Id": 18232176026099321773
+                },
+                "EditorEntityIconComponent": {
+                    "$type": "EditorEntityIconComponent",
+                    "Id": 5312251283379367768
+                },
+                "EditorEntitySortComponent": {
+                    "$type": "EditorEntitySortComponent",
+                    "Id": 14539219916573728350
+                },
+                "EditorInspectorComponent": {
+                    "$type": "EditorInspectorComponent",
+                    "Id": 2250841324109012184
+                },
+                "EditorLockComponent": {
+                    "$type": "EditorLockComponent",
+                    "Id": 733081993377730407
+                },
+                "EditorOnlyEntityComponent": {
+                    "$type": "EditorOnlyEntityComponent",
+                    "Id": 12654956512885508413
+                },
+                "EditorPendingCompositionComponent": {
+                    "$type": "EditorPendingCompositionComponent",
+                    "Id": 16379896582448575154
+                },
+                "EditorVisibilityComponent": {
+                    "$type": "EditorVisibilityComponent",
+                    "Id": 13034304389625485273
+                },
+                "TransformComponent": {
+                    "$type": "{27F1E1A1-8D9D-4C3B-BD3A-AFB9762449C0} TransformComponent",
+                    "Id": 4154938395960171515,
+                    "Parent Entity": "Entity_[1146574390643]",
+                    "Transform Data": {
+                        "Translate": [
+                            0.0,
+                            0.0,
+                            1.0
                         ]
                     }
                 }
