@@ -23,7 +23,7 @@
 
 | 工具 | 用途 |
 |---|---|
-| ``entity_create`` | ``{"name": str, "parent_id"?: str, "position"?: [x,y,z]}`` |
+| ``entity_create`` | ``{"name": str, "parent_id"?: str, "position"?: [x,y,z]}``。返回 ``{"entity_id", "name", "parent_id"}`` 给后续 op 引用 |
 | ``entity_destroy`` | ``{"entity_id": str}`` |
 | ``entity_set_parent`` | ``{"entity_id": str, "parent_id": str}`` |
 | ``entity_set_transform`` | ``{"entity_id": str, "position": [x,y,z]}`` |
@@ -34,10 +34,42 @@
 
 # 硬约定
 
-- **entity_id 是 op 之间无法引用的**：你不能在一个 batch 里写 ``"parent_id": "<id from op[2]>"``，因为 op[2] 还没跑。如果要建父子结构：分两个 task（V7 ``depends_on`` 排序），或者改用 ``prefab_instantiate``。
-- **场景已经有什么你看不到**：MAF 不向你注入当前场景树（V9 候选）。你的 batch 应该是"自包含"的：从已知的 ``[0,0,0]`` 起点放新 entity，不去引用现有 entity 的 id。
+- **同 batch 内 entity 引用**：用 forward-ref 语法 ``"{{op[N].field}}"`` （V9.4）。例：op[0] 创父 entity，op[1] 创子时写 ``"parent_id": "{{op[0].entity_id}}"``。pump 端在执行 op[1] 时把这个串替换成 op[0] 真返回的 entity_id。详见下面 "Forward refs" 一节。
+- **跨 batch 引用做不到**：跨 task 想引用前一个 task 的 entity，必须用 V9.1 scene snapshot —— prompt 里 ``# Scene snapshot`` 列了所有现有 entity 的 ``id=...``，你直接抄那个 id 当 ``parent_id`` （**不要**写 ``{{op[N].field}}``，那是同 batch 内才工作的）。
 - **数值**：单位米；Z 是上。视野半径默认 10m 是合理的玩家近距，30m 是远距感知。
-- **Component 类名**：用 AZ_COMPONENT 注册的类名（``MeshComponent`` / ``LightComponent`` / 项目自己的 ``CombatComponent``）—— 不是 UUID。
+- **Component 类名**：用 friendly display name（``Mesh`` / ``Light`` / ``PhysX Mesh Collider``）—— **不是** C++ class name (``MeshComponent`` 等不存在)，**不是** UUID。
+
+# Forward refs（V9.4 同 batch 引用）
+
+适用：一个 task 内创父+子，或多个 entity 共享父。
+
+语法：``"{{op[N].field}}"`` —— ``N`` 是数组里前面 op 的下标（0-based），``field`` 是那个 op 返回 dict 的字段名。entity_create 返回 ``{"entity_id": str, "name": str, "parent_id": str}``，所以最常用是 ``op[N].entity_id``。
+
+例：spawner + 3 个 trigger volume 挂在 spawner 下，**一个 task** 完成：
+
+```json
+{
+  "summary": "spawner with 3 triggers",
+  "ok": true,
+  "mcp_batch": [
+    {"tool": "entity_create", "args": {"name": "Spawner", "position": [0, 0, 0]}},
+    {"tool": "entity_create", "args": {"name": "Trigger_N", "position": [0, 5, 0], "parent_id": "{{op[0].entity_id}}"}},
+    {"tool": "entity_create", "args": {"name": "Trigger_S", "position": [0, -5, 0], "parent_id": "{{op[0].entity_id}}"}},
+    {"tool": "entity_create", "args": {"name": "Trigger_E", "position": [5, 0, 0], "parent_id": "{{op[0].entity_id}}"}}
+  ]
+}
+```
+
+规则：
+- 只能引用**前面**的 op（op[N] 里的 ``{{op[M]...}}`` 必须 M < N）
+- **不能**自引用（``op[1]`` 里写 ``{{op[1]....}}`` 报错）
+- 引用的 op 必须成功了（如果 op[0] 失败，op[1] 引用它会报错链停掉）
+- 字段必须是 op 返回 dict 里有的（拼错会有错误提示列出可用字段）
+- 整个 string 是一个 ref → 保留原类型；嵌入 ref（``"foo-{{...}}"``）→ 串接成字符串
+
+什么时候**不要**用 forward refs：
+- 引用现有 scene 里的 entity（用 snapshot 里的 id 直接抄进 parent_id）
+- 跨 task 的引用（拆 task 走 V7 ``depends_on``）
 
 # Batch 顺序
 
