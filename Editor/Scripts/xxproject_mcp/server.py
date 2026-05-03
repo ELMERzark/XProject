@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
 from . import DEFAULT_HOST, DEFAULT_PORT
@@ -36,6 +36,14 @@ from .registry import get_tool, list_tool_names
 class _Handler(BaseHTTPRequestHandler):
     # The HTTPServer instance stuffs these in ``server`` — see McpHttpServer below.
     server: "McpHttpServer"
+
+    # Force HTTP/1.0 to disable keep-alive. With keep-alive (HTTP/1.1
+    # default), a handler whose client disconnects mid-stream will sit
+    # in recv() waiting for the next request on that socket, blocking
+    # the listener even with ThreadingHTTPServer when many sockets
+    # accumulate. MAF clients make one request per logical call anyway
+    # — keep-alive provides no win.
+    protocol_version = "HTTP/1.0"
 
     # Silence the per-request stderr line. Editor users see nothing
     # useful from it; debug should go through Editor's log facility.
@@ -129,11 +137,16 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json(200, {"ok": True, "result": pending.result})
 
 
-class McpHttpServer(HTTPServer):
-    """HTTPServer subclass carrying the dispatcher + tool timeout so the
-    handler can read them off ``self.server``."""
+class McpHttpServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer subclass carrying the dispatcher + tool timeout
+    so the handler can read them off ``self.server``.
 
-    daemon_threads = True   # threading mixin would be overkill — single-threaded suffices
+    Threading (rather than plain HTTPServer) lets a slow main-thread tool
+    call not block subsequent /health probes. ``daemon_threads = True``
+    ensures Editor exit doesn't hang on lingering handlers.
+    """
+
+    daemon_threads = True
 
     def __init__(
         self,
