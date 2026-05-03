@@ -178,7 +178,9 @@ def _render_tree(
         if count >= max_entities:
             return
         prefix = indent_per_depth * depth
-        out.append(prefix + _render_entity(node, include_transform, include_components))
+        lines = _render_entity(node, include_transform, include_components)
+        for ln in lines:
+            out.append(prefix + ln)
         count += 1
         for child in children_of.get(node.get("entity_id", ""), []):
             _walk(child, depth + 1)
@@ -190,7 +192,12 @@ def _render_tree(
     for orphan in orphans:
         if count >= max_entities:
             break
-        out.append(_render_entity(orphan, include_transform, include_components) + "  [orphan]")
+        lines = _render_entity(orphan, include_transform, include_components)
+        # First line gets the [orphan] tag; continuation lines (property
+        # detail) just get their normal prefix.
+        out.append(lines[0] + "  [orphan]")
+        for ln in lines[1:]:
+            out.append(ln)
         count += 1
 
     return count, out
@@ -209,7 +216,22 @@ def _render_entity(
     ent: dict,
     include_transform: bool,
     include_components: bool,
-) -> str:
+) -> list[str]:
+    """Render an entity to a list of text lines.
+
+    First line is the headline (``Name (id=...): pos=... [Mesh, Light]``).
+    Subsequent lines (V9.5) are component property detail, indented
+    relative to the headline so the depth-walker can re-indent for
+    hierarchy without losing the property nesting:
+
+        Ground (id=18...): pos=(0, 0, 0) rot=(0, 0, 0) scale=1 [Mesh, Material]
+          Mesh.Mesh Asset = "Assets/.../groundplane.azmodel"
+          Mesh.Material = "..."
+          Material.Default Material = "..."
+
+    Returns ``[headline]`` only when no properties present (V9.4 and
+    older snapshots have no ``component_properties`` field, so render
+    is unchanged for them — backwards compatible)."""
     name = ent.get("name", "?") or "?"
     eid = ent.get("entity_id", "?")
     parts = [f"{name} (id={eid})"]
@@ -231,7 +253,40 @@ def _render_entity(
         if isinstance(comps, list) and comps:
             parts.append(f" [{', '.join(comps)}]")
 
-    return "".join(parts)
+    headline = "".join(parts)
+    lines = [headline]
+
+    # V9.5 property continuation lines.
+    if include_components:
+        comp_props = ent.get("component_properties")
+        if isinstance(comp_props, dict):
+            for comp_name in (ent.get("components") or []):
+                props = comp_props.get(comp_name)
+                if not isinstance(props, dict):
+                    continue
+                for path, value in props.items():
+                    # Empty values are noise — most O3DE properties
+                    # default to "" / 0 / "<unset>"-like states. Keeping
+                    # them blows the prompt without informing the LLM.
+                    if value in ("", None):
+                        continue
+                    lines.append(f"  {comp_name}.{path} = {_fmt_prop_value(value)}")
+
+    return lines
+
+
+def _fmt_prop_value(v: Any) -> str:
+    """Quote strings (so they read like JSON values), pass-through ints /
+    floats / bools. The Editor side already capped at 200 chars and
+    stringified everything, so ``v`` is always a string here in
+    practice — but we cope with the other types defensively."""
+    if isinstance(v, bool):    # bool BEFORE int (bool is an int subtype)
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, str):
+        return f'"{v}"'
+    return repr(v)
 
 
 def _fmt(v: Any) -> str:

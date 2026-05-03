@@ -97,7 +97,10 @@ def write_scene_snapshot(*, path: Optional[Path] = None) -> dict:
         if rec is None:
             error = "scene_query tool not registered"
         else:
-            scene = rec.fn({})
+            # V9.5: pull component properties by default — adds ~1-3s to
+            # snapshot but gives the LLM the data needed for "use the
+            # same mesh as Ground" / "switch the light to red" tasks.
+            scene = rec.fn({"include_component_properties": True})
     except Exception as exc:    # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
 

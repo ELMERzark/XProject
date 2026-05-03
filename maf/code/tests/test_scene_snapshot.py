@@ -330,6 +330,125 @@ def test_tree_max_entities_counts_across_depths(tmp_path) -> None:
     assert any("more entities not shown" in ln for ln in text.splitlines())
 
 
+# --- V9.5 component property rendering ---
+
+
+def _hier_snapshot_with_props(*entities) -> dict:
+    """``entities`` = list of (id, parent_id, name, components, comp_props)
+    tuples where ``comp_props`` is ``{comp_name: {path: value}}``."""
+    return {
+        "version": SCENE_SNAPSHOT_VERSION,
+        "snapshot_format": SCENE_SNAPSHOT_FORMAT,
+        "written_at": "2026-05-03T08:00:00.000Z",
+        "writer_pid": 1,
+        "ok": True,
+        "error": None,
+        "scene": {
+            "snapshot_at": "...",
+            "level": {"name": "L", "path": ""},
+            "entity_count": len(entities),
+            "truncated": False,
+            "entities": [
+                {
+                    "entity_id": eid,
+                    "parent_id": pid,
+                    "name": name,
+                    "transform": {"position": [0, 0, 0], "rotation_euler": [0, 0, 0], "scale": 1.0},
+                    "components": comps,
+                    "component_properties": props,
+                }
+                for (eid, pid, name, comps, props) in entities
+            ],
+        },
+    }
+
+
+def test_property_rendering_single_component(tmp_path) -> None:
+    payload = _hier_snapshot_with_props(
+        ("10", "", "Ground", ["Mesh"], {"Mesh": {"Mesh Asset": "Assets/Cube.fbx"}}),
+    )
+    text = summarize_for_prompt(payload)
+    body = [ln for ln in text.splitlines() if ln.strip()]
+    # Headline + 1 property line
+    assert any('Mesh.Mesh Asset = "Assets/Cube.fbx"' in ln for ln in body)
+
+
+def test_property_rendering_multiple_components_and_paths(tmp_path) -> None:
+    payload = _hier_snapshot_with_props(
+        ("10", "", "Ground", ["Mesh", "Material"],
+         {"Mesh": {"Mesh Asset": "ground.fbx"},
+          "Material": {"Default Material": "default.material"}}),
+    )
+    text = summarize_for_prompt(payload)
+    assert "Mesh.Mesh Asset" in text
+    assert "Material.Default Material" in text
+
+
+def test_property_rendering_skips_empty_values(tmp_path) -> None:
+    """Empty / None property values are noise — skip them."""
+    payload = _hier_snapshot_with_props(
+        ("10", "", "X", ["C"],
+         {"C": {"Filled": "value", "Empty": "", "Null": None}}),
+    )
+    text = summarize_for_prompt(payload)
+    assert "Filled" in text
+    assert "Empty" not in text
+    assert "Null" not in text
+
+
+def test_property_rendering_indents_under_entity_at_correct_depth(tmp_path) -> None:
+    """A child's property lines should be indented one level deeper than
+    the child's own line (i.e. parent depth + child indent + property
+    indent)."""
+    payload = _hier_snapshot_with_props(
+        ("1", "", "Parent", [], {}),
+        ("2", "1", "Child", ["Mesh"], {"Mesh": {"path": "x"}}),
+    )
+    text = summarize_for_prompt(payload, indent_per_depth="  ")
+    lines = text.splitlines()
+    # Child line: "  Child (id=2)..."  (depth 1 = 2 spaces)
+    # Property line: "    Mesh.path..."  (entity prefix + 2-space property indent)
+    child_lines = [ln for ln in lines if "Child (id=2)" in ln]
+    prop_lines = [ln for ln in lines if "Mesh.path" in ln]
+    assert child_lines and prop_lines
+    # Property line starts with at least 4 spaces (depth 1 = 2 + property indent 2).
+    assert prop_lines[0].startswith("    Mesh.path")
+
+
+def test_property_rendering_quotes_string_values(tmp_path) -> None:
+    payload = _hier_snapshot_with_props(
+        ("10", "", "X", ["C"], {"C": {"asset": "foo.fbx"}}),
+    )
+    text = summarize_for_prompt(payload)
+    assert 'asset = "foo.fbx"' in text
+
+
+def test_property_rendering_handles_int_float_bool(tmp_path) -> None:
+    payload = _hier_snapshot_with_props(
+        ("10", "", "X", ["C"],
+         {"C": {"count": 42, "ratio": 1.5, "flag_t": True, "flag_f": False}}),
+    )
+    text = summarize_for_prompt(payload)
+    assert "count = 42" in text
+    assert "ratio = 1.5" in text
+    assert "flag_t = true" in text
+    assert "flag_f = false" in text
+
+
+def test_property_rendering_silent_when_field_missing(tmp_path) -> None:
+    """Snapshot without ``component_properties`` field (V9.4 and earlier)
+    must render unchanged — the property-detail lines simply don't appear.
+    Property lines always have the shape ``<comp>.<path> = ...`` so we
+    check no line matches that."""
+    payload = _hier_snapshot(("10", "", "X"))    # no comp_props field
+    text = summarize_for_prompt(payload)
+    # No line should have the property-detail shape "<word>.<word> = ".
+    import re
+    prop_pattern = re.compile(r"^\s+\w+\.\S+ = ")
+    detail_lines = [ln for ln in text.splitlines() if prop_pattern.match(ln)]
+    assert detail_lines == []
+
+
 # --- is_snapshot_stale ---
 
 
