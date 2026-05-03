@@ -247,6 +247,22 @@ _RE_ASSET = _re.compile(r"^\{([0-9A-Fa-f-]+)\}:(\d+)$")
 # tree) — arbitrary strings that happen to contain slashes shouldn't
 # trigger a catalog lookup.
 _RE_ASSET_PATH = _re.compile(r"^[Aa]ssets[/\\][^<>:\"|?*\r\n]+$")
+# V10.2 M4.1: bare catalog-form path. After AP processes a source asset,
+# the catalog indexes the COMPILED product (gem-relative, lowercased),
+# e.g. Gem/Assets/Scripts/Hello.lua becomes "scripts/hello.luac" in
+# the catalog. The LLM may know this product path (from V9.5 snapshot
+# component_properties) and pass it directly. Detect by known asset
+# extension at the end + lowercase + at least one path separator
+# (no extension list = stays primitive string for SetComponentProperty).
+_KNOWN_ASSET_EXTS = (
+    "lua", "luac", "scriptevents", "scriptcanvas",
+    "azmodel", "azmaterial", "fbx", "prefab",
+    "png", "tif", "exr", "tga", "dds",
+    "spawnable", "actor", "motion", "animgraph",
+)
+_RE_BARE_CATALOG_PATH = _re.compile(
+    r"^[a-z0-9_][a-z0-9_/\\.\- ]*\.(?:" + "|".join(_KNOWN_ASSET_EXTS) + r")$"
+)
 _RE_VECTOR3 = _re.compile(
     r"^\(x=(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?),"
     r"y=(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?),"
@@ -294,7 +310,7 @@ def _coerce_value_for_set(az: Any, value: Any) -> Any:
         except Exception:    # noqa: BLE001
             return value
 
-    if _RE_ASSET_PATH.match(value):
+    if _RE_ASSET_PATH.match(value) or _RE_BARE_CATALOG_PATH.match(value):
         try:
             return _resolve_asset_id_by_path(az, value)
         except Exception:    # noqa: BLE001
@@ -371,27 +387,43 @@ def _resolve_asset_id_by_path(az: Any, asset_path: str) -> Any:
 
     normalized = asset_path.replace("\\", "/").lower()
     default_uuid = az.math.Uuid()
-    aid = bus_cls(az.bus.Broadcast, "GetAssetIdByPath", normalized, default_uuid, False)
-    if aid is None:
-        raise RuntimeError(f"GetAssetIdByPath({normalized!r}) returned None")
 
-    # Validity check: the catalog returns a default-constructed AssetId
-    # (zero uuid) for unknown paths — that's a "miss", not a hit.
-    is_valid = False
-    for fn_name in ("is_valid", "IsValid"):
-        fn = getattr(aid, fn_name, None)
-        if callable(fn):
-            try:
-                is_valid = bool(fn())
-                break
-            except Exception:    # noqa: BLE001
-                pass
-    if not is_valid:
-        raise RuntimeError(
-            f"asset path {normalized!r} not in catalog (AP scan pending? "
-            f"path under wrong scan-folder? syntax error in source file?)"
-        )
-    return aid
+    # V10.2 M4.1: try the path as given, then a list of LLM-friendly
+    # source->product extension swaps. AP compiles Lua sources to
+    # bytecode (.lua -> .luac); the catalog only knows the product
+    # path. Letting the LLM write the natural source form keeps the
+    # prompt simple.
+    candidates = [normalized]
+    ext_swaps = (
+        (".lua", ".luac"),
+    )
+    for src_ext, product_ext in ext_swaps:
+        if normalized.endswith(src_ext):
+            candidates.append(normalized[: -len(src_ext)] + product_ext)
+            break
+
+    last_aid = None
+    for cand in candidates:
+        aid = bus_cls(az.bus.Broadcast, "GetAssetIdByPath", cand, default_uuid, False)
+        if aid is None:
+            continue
+        is_valid = False
+        for fn_name in ("is_valid", "IsValid"):
+            fn = getattr(aid, fn_name, None)
+            if callable(fn):
+                try:
+                    is_valid = bool(fn())
+                    break
+                except Exception:    # noqa: BLE001
+                    pass
+        if is_valid:
+            return aid
+        last_aid = aid
+
+    raise RuntimeError(
+        f"asset path {normalized!r} not in catalog (tried: {candidates!r}; "
+        f"AP scan pending? wrong scan-folder? syntax error in source file?)"
+    )
 
 
 def _construct_asset_id(az: Any, uuid_str: str, sub_id: int) -> Any:

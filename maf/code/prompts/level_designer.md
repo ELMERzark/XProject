@@ -98,11 +98,16 @@
 | Quaternion (rotation) | string `"(x=...,y=...,z=...,w=...)"` | `"(x=0,y=0,z=0.707,w=0.707)"` |
 | Color RGBA | string `"(r=...,g=...,b=...,a=...)"` | `"(r=1.0,g=0.0,b=0.0,a=1.0)"` (red) |
 | Asset 引用 (Mesh Asset / Material Asset) | string `"{UUID}:sub_id"` | `"{0CD745C0-6AA8-569A-A68A-73A3270986C4}:10904372"` |
-| Asset 引用 — 路径形式 (V10.2 M4) | string `"Assets/<...>"` | `"Assets/Scripts/Hello.lua"` |
+| Asset 引用 — 路径形式 (V10.2 M4) | string `"Assets/<...>"` 或 catalog 形式 | `"Assets/Scripts/Hello.lua"` 或 `"scripts/hello.lua"` |
 
 **注意**：`{UUID}:sub_id` / `(x=,y=,z=)` 等格式跟 snapshot 里 `component_properties` 显示的格式**完全一致**——直接抄就行。LLM 不需要自己构造 azlmbr 对象，pump 端会按字符串形态自动转换。
 
-**路径形式 (V10.2 M4)**：当 LLM 知道 asset 的**路径**（典型场景：同一 feature 里 ``script_writer`` 写完 ``Assets/Scripts/Hello.lua`` 之后，``level_designer`` 把它装到 entity 的 ``Lua Script`` component 上）但**不**知道 UUID（asset processor 才刚扫到，snapshot 还没有），直接传 ``"Assets/Scripts/Hello.lua"`` 就行。pump 端会调 ``GetAssetIdByPath`` 把路径解析成 AssetId。注意路径必须以 ``Assets/`` 开头才会触发查表 — ``Gem/Source/Foo.h`` 之类不会。
+**路径形式 (V10.2 M4 / M4.1)**：当 LLM 知道 asset 的**路径**（典型场景：同一 feature 里 ``script_writer`` 写完 ``Assets/Scripts/Hello.lua`` 之后，``level_designer`` 把它装到 entity 的 ``Lua Script`` component 上）但**不**知道 UUID（asset processor 才刚扫到，snapshot 还没有），可以传两种形式：
+
+- **源路径**：``"Assets/Scripts/Hello.lua"`` —— LLM 自然写法（跟 script_writer 输出 path 一致）
+- **catalog 形式**（snapshot 里看到的格式）：``"scripts/hello.lua"`` —— 小写、gem 相对、AP 编译后产物
+
+pump 端会调 ``GetAssetIdByPath`` 解析。Lua source `.lua` 自动 swap 到产物 `.luac` 试一次。识别规则：以 `Assets/` 开头的路径，或带已知 asset 扩展名（`.lua` / `.luac` / `.azmodel` / `.azmaterial` / `.scriptevents` / `.prefab` 等）的小写 path。`Gem/Source/Foo.h`、`config.json` 之类**不会**被当 asset 路径。
 
 可 set 的常见 property 路径：
 

@@ -352,9 +352,18 @@ def test_coerce_asset_path_invalid_aid_falls_back_to_string(fake_azlmbr, monkeyp
 
 
 def test_coerce_non_assets_path_passes_through_unchanged(fake_azlmbr):
-    """Path-shaped strings outside the ``Assets/`` tree (e.g. "Gem/foo.h",
-    "/tmp/hi", arbitrary "a/b/c") should NOT trigger catalog lookup."""
-    for path_value in ("Gem/Source/Foo.h", "/tmp/scratch.txt", "a/b/c.lua"):
+    """Strings that don't look like catalog paths (no asset extension,
+    or uppercase, or non-path-shape) should NOT trigger catalog lookup.
+
+    V10.2 M4.1 broadened catalog detection to include bare-form paths
+    with known asset extensions (e.g. "scripts/foo.lua"), so paths
+    like "a/b/c.lua" DO now trigger -- that's intentional. The cases
+    below specifically exercise non-catalog values."""
+    for path_value in (
+        "Gem/Source/Foo.h",          # uppercase + non-asset extension
+        "/tmp/scratch.txt",          # non-asset extension
+        "Gem/Foo.cpp",               # uppercase + non-asset extension
+    ):
         # Wipe the recorder between cases so we can assert "no GetAssetIdByPath".
         fake_azlmbr.recorder.calls.clear()
         component_set_property({
@@ -362,7 +371,7 @@ def test_coerce_non_assets_path_passes_through_unchanged(fake_azlmbr):
         })
         methods = [c[1] for c in fake_azlmbr.recorder.calls]
         assert "GetAssetIdByPath" not in methods, (
-            f"non-Assets path {path_value!r} should not trigger catalog lookup")
+            f"non-catalog path {path_value!r} should not trigger catalog lookup")
         # And the raw string passes through to SetComponentProperty.
         v = _last_set_value(fake_azlmbr)
         assert v == path_value
@@ -381,3 +390,75 @@ def test_coerce_asset_path_does_not_collide_with_uuid_form(fake_azlmbr):
     # The V9.8 path constructed an AssetId without a catalog call.
     v = _last_set_value(fake_azlmbr)
     assert hasattr(v, "uuid") and v.uuid == "0CD745C0-6AA8-569A-A68A-73A3270986C4"
+
+
+# --- V10.2 M4.1: bare catalog-form path coercion ---
+
+
+def test_coerce_bare_catalog_path_lua_swaps_to_luac(fake_azlmbr):
+    """LLM-friendly: passing 'scripts/hello.lua' should trigger a
+    catalog lookup that auto-swaps the .lua extension to .luac
+    (the AP-compiled product form). LLM doesn't need to know AP
+    bytecode-compiles Lua sources."""
+    component_set_property({
+        "component_id": "1",
+        "path": "Script",
+        "value": "scripts/hello.lua",
+    })
+    methods = [c[1] for c in fake_azlmbr.recorder.calls]
+    assert "GetAssetIdByPath" in methods
+    # Either source or product form should be tried; the conftest stub
+    # returns valid for any path so the FIRST candidate wins.
+    paths_tried = [c[2][0] for c in fake_azlmbr.recorder.calls if c[1] == "GetAssetIdByPath"]
+    assert "scripts/hello.lua" in paths_tried
+
+
+def test_coerce_bare_catalog_path_luac_passes_through(fake_azlmbr):
+    """Direct .luac form (V9.5 snapshot's natural rendering) should
+    also trigger the catalog branch."""
+    component_set_property({
+        "component_id": "1",
+        "path": "Script",
+        "value": "scripts/hello.luac",
+    })
+    methods = [c[1] for c in fake_azlmbr.recorder.calls]
+    assert "GetAssetIdByPath" in methods
+    paths_tried = [c[2][0] for c in fake_azlmbr.recorder.calls if c[1] == "GetAssetIdByPath"]
+    assert "scripts/hello.luac" in paths_tried
+
+
+def test_coerce_bare_catalog_known_extensions(fake_azlmbr):
+    """Other known asset extensions (.azmodel / .azmaterial / .prefab)
+    also count as catalog-form paths."""
+    for value in (
+        "objects/cube.azmodel",
+        "materials/red.azmaterial",
+        "prefabs/spawner.prefab",
+    ):
+        fake_azlmbr.recorder.calls.clear()
+        component_set_property({
+            "component_id": "1", "path": "Mesh Asset", "value": value,
+        })
+        methods = [c[1] for c in fake_azlmbr.recorder.calls]
+        assert "GetAssetIdByPath" in methods, (
+            f"{value!r} should have triggered catalog lookup")
+
+
+def test_coerce_bare_catalog_unknown_extension_passes_through(fake_azlmbr):
+    """Strings that look like paths but end in a non-asset extension
+    (.json / .txt / .h) should NOT trigger catalog lookup."""
+    for value in (
+        "config/settings.json",
+        "notes/readme.txt",
+        "include/Foo.h",
+    ):
+        fake_azlmbr.recorder.calls.clear()
+        component_set_property({
+            "component_id": "1", "path": "x", "value": value,
+        })
+        methods = [c[1] for c in fake_azlmbr.recorder.calls]
+        assert "GetAssetIdByPath" not in methods, (
+            f"{value!r} should not trigger catalog lookup")
+        # The raw string passes through to SetComponentProperty.
+        v = _last_set_value(fake_azlmbr)
+        assert v == value
