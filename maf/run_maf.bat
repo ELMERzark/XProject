@@ -48,13 +48,12 @@ if defined MAF_PYTHON (
 ) else if defined MAF_VENV_DIR (
     set "MAF_PY=%MAF_VENV_DIR%\Scripts\python.exe"
 ) else (
-    :: Try XXProject/maf_venv first (project-internal, what the user
-    :: typically creates with `python -m venv` from the project root).
+    rem Try project-internal XXProject/maf_venv/ first; fall back to
+    rem sibling-of-project Projects/maf_venv/ if missing. rem-not-:: in
+    rem this nested else block, because :: is a label form that the
+    rem cmd parser rejects inside parenthesized blocks.
     set "MAF_PY=%MAF_ROOT%..\maf_venv\Scripts\python.exe"
-    if not exist "!MAF_PY!" (
-        :: Fall back to sibling-of-project venv (the original default).
-        set "MAF_PY=%MAF_ROOT%..\..\maf_venv\Scripts\python.exe"
-    )
+    if not exist "!MAF_PY!" set "MAF_PY=%MAF_ROOT%..\..\maf_venv\Scripts\python.exe"
 )
 
 if not exist "%MAF_PY%" (
