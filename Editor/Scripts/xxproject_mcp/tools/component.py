@@ -114,6 +114,36 @@ def _comp_id_to_str(comp_id: Any) -> str:
     return repr(comp_id)
 
 
+# V10.4 cont'd: component-id cache. EntityComponentIdPair on this build
+# defeats every introspection path _comp_id_to_str tries (no int(), no
+# ToString, no GetEntityId/GetComponentId), so it falls all the way back
+# to "<PythonProxyObject>" which can't round-trip back to a valid handle.
+# component_add stashes the original handle keyed by the string we hand
+# the caller; component_set_property / component_remove / component_get_properties
+# look it back up before falling back to using the string as-is on the bus.
+_COMP_ID_CACHE: dict = {}
+
+
+def _remember_comp_id(s: str, handle: Any) -> None:
+    if s and handle is not None:
+        _COMP_ID_CACHE[str(s)] = handle
+
+
+def _resolve_comp_id(s_or_handle: Any) -> Any:
+    """If ``s_or_handle`` is a string and the cache has a handle for it,
+    return the handle. Otherwise return ``s_or_handle`` unchanged so
+    callers can still pass real handles directly."""
+    if isinstance(s_or_handle, str):
+        cached = _COMP_ID_CACHE.get(s_or_handle)
+        if cached is not None:
+            return cached
+    return s_or_handle
+
+
+def _forget_comp_id(s: str) -> None:
+    _COMP_ID_CACHE.pop(str(s), None)
+
+
 def _try_extract_id(obj: Any, attr_names: tuple) -> Optional[int]:
     """Attempt to pull an integer-valued field from a binding object.
     Tries each name in order; for callables invokes with no args.
@@ -166,29 +196,37 @@ def component_add(args: dict) -> dict:
         for path, value in initial_props.items():
             _set_property(comp_id, str(path), value)
 
-    return {"component_id": _comp_id_to_str(comp_id), "type": type_name}
+    comp_id_str = _comp_id_to_str(comp_id)
+    # V10.4: stash the original handle so follow-up tool calls can
+    # round-trip back through the string id even when _comp_id_to_str
+    # produced the lossy "<PythonProxyObject>" fallback.
+    _remember_comp_id(comp_id_str, comp_id)
+    return {"component_id": comp_id_str, "type": type_name}
 
 
 @mcp_tool("component_remove", summary="Remove a component by its id (entity remains).")
 def component_remove(args: dict) -> dict:
     az = _azlmbr_shim.get()
+    raw = args["component_id"]
+    handle = _resolve_comp_id(raw)
     # AZ side takes a list of EditorComponentIds.
-    comp_id = args["component_id"]
     az.editor.EditorComponentAPIBus(
         az.bus.Broadcast,
         "RemoveComponents",
-        [comp_id],
+        [handle],
     )
-    return {"component_id": str(comp_id), "removed": True}
+    _forget_comp_id(str(raw))
+    return {"component_id": str(raw), "removed": True}
 
 
 @mcp_tool("component_set_property", summary="Set one property on a component (dot-path).")
 def component_set_property(args: dict) -> dict:
-    comp_id = args["component_id"]
+    raw = args["component_id"]
+    handle = _resolve_comp_id(raw)
     path = str(args["path"])
     value = args["value"]
-    _set_property(comp_id, path, value)
-    return {"component_id": str(comp_id), "path": path, "set": True}
+    _set_property(handle, path, value)
+    return {"component_id": str(raw), "path": path, "set": True}
 
 
 # V9.8 type-aware coercion patterns. C++-side SetComponentProperty
@@ -418,23 +456,24 @@ def _set_property(comp_id: Any, path: str, value: Any) -> None:
 @mcp_tool("component_get_properties", summary="Read every visible property on a component.")
 def component_get_properties(args: dict) -> dict:
     az = _azlmbr_shim.get()
-    comp_id = args["component_id"]
+    raw = args["component_id"]
+    handle = _resolve_comp_id(raw)
     paths = az.editor.EditorComponentAPIBus(
         az.bus.Broadcast,
         "BuildComponentPropertyList",
-        comp_id,
+        handle,
     ) or []
     out: dict[str, Any] = {}
     for p in paths:
         outcome = az.editor.EditorComponentAPIBus(
             az.bus.Broadcast,
             "GetComponentProperty",
-            comp_id,
+            handle,
             p,
         )
         if outcome is not None and outcome.IsSuccess():
             out[p] = outcome.GetValue()
-    return {"component_id": str(comp_id), "properties": out}
+    return {"component_id": str(raw), "properties": out}
 
 
 @mcp_tool("component_list_types", summary="Enumerate every Component class registered to Editor.")
