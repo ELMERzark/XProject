@@ -94,19 +94,28 @@ class TaskController:
             outcome = self._run_one_attempt(ctx)
             attempts.append(outcome)
 
-            # Update task counters after each attempt.
+            # V9.6: ATOMIC state transition. The pre-V9.6 code split this
+            # into two ProjectStateStore transactions for the OK path (mark
+            # IN_PROGRESS first, then VERIFIED), which left a window where
+            # a TaskStop / crash between them stranded the task at
+            # IN_PROGRESS with attempts=1 even though the actual work
+            # (entity create + git commit) had completed. The next maf run
+            # would then see IN_PROGRESS, re-run the same task, get
+            # whatever per-task verifier verdict on the second pass, and
+            # often eventually escalate to HUMAN_GATE attempts=N. Hit
+            # multiple times during V9.x dev.
+            #
+            # Single transaction now: VERIFIED if ok, FAILING if not.
+            # Same atomic operation that increments attempts.
+            final_state = TaskState.VERIFIED if outcome.ok else TaskState.FAILING
             self.store.update_task_state(
                 task_id,
-                # Stay IN_PROGRESS for failures within budget; flip to FAILING when
-                # specifically marking that the previous attempt failed (so the
-                # next attempt sees prior_errors and ``attempts`` is incremented).
-                TaskState.IN_PROGRESS if outcome.ok else TaskState.FAILING,
+                final_state,
                 last_error=outcome.failure_summary or None,
                 increment_attempts=True,
             )
 
             if outcome.ok:
-                self.store.update_task_state(task_id, TaskState.VERIFIED)
                 return TaskExecutionResult(
                     task_id=task_id,
                     verified=True,

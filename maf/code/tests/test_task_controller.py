@@ -349,3 +349,80 @@ def test_unknown_task_id_raises_keyerror():
     )
     with pytest.raises(KeyError, match="task not found"):
         controller.run_one_task("T_DNE")
+
+
+# --- V9.6 atomic state transition ---
+
+
+def test_ok_path_uses_single_transaction_to_set_verified(monkeypatch):
+    """Pre-V9.6 the OK path made TWO update_task_state calls (mark
+    IN_PROGRESS first, then VERIFIED), leaving a window where TaskStop /
+    crash between them stranded the task at IN_PROGRESS even though the
+    work had completed. V9.6 collapses to ONE call: VERIFIED + increment.
+
+    We assert that exactly ONE update_task_state call sees a state of
+    VERIFIED or FAILING (the per-attempt close-out) — not two with a
+    leading IN_PROGRESS."""
+    from xxproject_maf.memory import ProjectStateStore as _PSS
+
+    real_update = _PSS.update_task_state
+    closeout_calls: list[TaskState] = []
+
+    def spy(self, task_id, new_state, *, last_error=None, increment_attempts=False):
+        if increment_attempts:
+            # The "closeout" call (the one that bumps attempts).
+            closeout_calls.append(new_state)
+        return real_update(
+            self, task_id, new_state,
+            last_error=last_error, increment_attempts=increment_attempts,
+        )
+
+    monkeypatch.setattr(_PSS, "update_task_state", spy)
+
+    _, task_id = _seed()
+    fake = FakeSpecialist([SpecialistResult(files=(("a", "x"),), summary="s")])
+    controller = TaskController(
+        specialist=fake,
+        apply=FakeApplyLayer(),
+        deterministic_verifiers=[_verifier(VerifyKind.BUILD, [True])],
+    )
+    result = controller.run_one_task(task_id)
+    assert result.verified
+
+    # Exactly ONE closeout call, and it's VERIFIED — not [IN_PROGRESS, VERIFIED].
+    assert closeout_calls == [TaskState.VERIFIED], (
+        f"expected single VERIFIED closeout, got {closeout_calls!r}"
+    )
+
+
+def test_failure_path_uses_single_transaction_to_set_failing(monkeypatch):
+    """Symmetry check: FAILING path was already 1-transaction pre-V9.6;
+    confirm V9.6 didn't accidentally regress it to 2."""
+    from xxproject_maf.memory import ProjectStateStore as _PSS
+
+    real_update = _PSS.update_task_state
+    closeout_calls: list[TaskState] = []
+
+    def spy(self, task_id, new_state, *, last_error=None, increment_attempts=False):
+        if increment_attempts:
+            closeout_calls.append(new_state)
+        return real_update(
+            self, task_id, new_state,
+            last_error=last_error, increment_attempts=increment_attempts,
+        )
+
+    monkeypatch.setattr(_PSS, "update_task_state", spy)
+
+    _, task_id = _seed()
+    fake = FakeSpecialist([SpecialistResult(files=(("a", "x"),), summary="s")] * 5,
+                          on_extra_call="repeat_last")
+    controller = TaskController(
+        specialist=fake,
+        apply=FakeApplyLayer(),
+        # always fail → FAILING for each attempt, then HUMAN_GATE on escalation
+        deterministic_verifiers=[_verifier(VerifyKind.BUILD, [False] * 5, [("e",)] * 5)],
+    )
+    controller.run_one_task(task_id)
+
+    # 5 attempts, all fail → 5 FAILING closeout calls (one per attempt).
+    assert closeout_calls == [TaskState.FAILING] * 5
