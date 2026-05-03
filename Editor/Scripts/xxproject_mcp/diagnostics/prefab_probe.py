@@ -146,7 +146,7 @@ def step3_instantiate_twice(prefab_abs_path):
 def step4_save_level():
     """Save the level so the new entities + prefab references persist
     for inspection (and so MAF could pick up changes if it were running)."""
-    from xxproject_mcp.tools.scene import level_save
+    from xxproject_mcp.tools.level import level_save
 
     _log("step4: level_save...")
     out = level_save({})

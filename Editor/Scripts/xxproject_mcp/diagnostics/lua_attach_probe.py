@@ -183,7 +183,7 @@ def step3b_try_constructed_asset(az, comp_id):
 
 
 def step4_save_level():
-    from xxproject_mcp.tools.scene import level_save
+    from xxproject_mcp.tools.level import level_save
     _log("step4: level_save...")
     out = level_save({})
     _log(f"step4: returned → {out}")
