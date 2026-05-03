@@ -39,21 +39,35 @@ if not defined MAF_HAS_PROCESS_CONFIG (
 )
 
 :: Resolve Python interpreter.
+:: V10 fix: probe two default locations because user venvs land in
+:: either spot in practice -- project-internal (XXProject/maf_venv/)
+:: or sibling-of-project (Projects/maf_venv/). MAF_PYTHON / MAF_VENV_DIR
+:: still take precedence when set.
 if defined MAF_PYTHON (
     set "MAF_PY=%MAF_PYTHON%"
 ) else if defined MAF_VENV_DIR (
     set "MAF_PY=%MAF_VENV_DIR%\Scripts\python.exe"
 ) else (
+    :: Try XXProject/maf_venv first (project-internal, what the user
+    :: typically creates with `python -m venv` from the project root).
     set "MAF_PY=%MAF_ROOT%..\maf_venv\Scripts\python.exe"
+    if not exist "!MAF_PY!" (
+        :: Fall back to sibling-of-project venv (the original default).
+        set "MAF_PY=%MAF_ROOT%..\..\maf_venv\Scripts\python.exe"
+    )
 )
 
 if not exist "%MAF_PY%" (
     echo [maf] ERROR: python interpreter not found: %MAF_PY%
     echo.
+    echo Searched defaults:
+    echo   - %MAF_ROOT%..\maf_venv\Scripts\python.exe          (project-internal)
+    echo   - %MAF_ROOT%..\..\maf_venv\Scripts\python.exe       (sibling-of-project)
+    echo.
     echo Either:
     echo   1. Set MAF_PYTHON in environment or in run_maf.env, or
     echo   2. Set MAF_VENV_DIR pointing at a venv root, or
-    echo   3. Place a venv at ..\maf_venv\ relative to this script.
+    echo   3. Place a venv at one of the searched defaults.
     echo.
     echo See docs\adr\ADR-002_engine_paths.md for path conventions.
     exit /b 1
