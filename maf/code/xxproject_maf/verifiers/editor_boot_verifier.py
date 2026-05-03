@@ -1,19 +1,38 @@
-"""Deterministic verifier: does Editor headless --server start cleanly?
+"""Deterministic verifier: does Editor boot far enough that our project's
+Python init runs and our tool registry populates?
 
-Wraps :func:`tools.editor.start_editor` and combines two distinct V2 verify
-items into one report:
-  - V-5 "Editor headless starts without crash"      -> ``started_ok``
-  - V-6 "Startup log has no ERROR / ASSERT lines"   -> log_report.errors
+Wraps :func:`tools.editor.run_editor_smoke`. The mechanism is documented
+there; in short, we launch Editor with ``--runpython editor_boot_smoke.py``
+and poll for the JSON marker the smoke script writes. The marker's
+``ok``/``gem_loaded``/``tool_count`` is the source of truth.
 
-Both feed the same ``VerifyOutcome``. We treat them with different severities:
-  - ``ok = started_ok AND NOT fatal_detected AND NOT timed_out``
-  - Pure log errors / asserts (boot succeeded but log noisy) leave ``ok=True``
-    but show up in ``outcome.errors`` so a supervisor can decide whether the
-    noise is gating. ADR-003 frames Editor boot as a "minimum reflection
-    smoke" check; deeper log policy is a γ concern.
+What "ok" means here: the smoke probe reached far enough to populate
+``xxproject_mcp.registry`` (i.e., bootstrap.py ran and tool modules
+imported clean). This is a proxy for "Editor activate path didn't
+crash before reaching the project's Python init". A stronger probe
+(SerializeContext lookup of one of our reflected C++ classes) would be
+ideal but is its own rabbit hole; tracked in V9 candidates.
 
-Editor exe missing is its own outcome: ``ok=False`` with a single error
-hint pointing at the BuildVerifier as the prerequisite.
+Failure classification (mapped from
+``EditorSmokeResult.failure_reason``):
+
+  - ``EXE_MISSING``      — run a build first (BuildVerifier prerequisite)
+  - ``SMOKE_MISSING``    — Editor/Scripts/xxproject_mcp/editor_boot_smoke.py
+                            missing (developer mistake)
+  - ``TIMEOUT``          — Editor never wrote the marker within
+                            ``timeout_sec`` (probable hang during init)
+  - ``MARKER_INVALID``   — marker file appeared but JSON didn't parse
+                            (smoke script bug)
+  - ``GEM_NOT_LOADED``   — marker says ``ok=False`` (registry empty;
+                            tool module imports failed inside Editor)
+  - ``EARLY_EXIT``       — Editor process exited without writing a
+                            marker (probable crash before reaching
+                            python_init)
+
+We also tail the engine's ``user/log/Editor.log`` for context and
+classify any ``[Fatal]`` / ``[Assert]`` / ``[Error]`` lines into
+issues, but those are now diagnostic context — the primary signal is
+the marker.
 """
 from __future__ import annotations
 
@@ -27,9 +46,9 @@ from ..memory import IssueSeverity, VerifyKind
 from ..tools.editor import (
     EditorLogEntry,
     EditorLogReport,
-    EditorRunResult,
+    EditorSmokeResult,
     parse_editor_log,
-    start_editor,
+    run_editor_smoke,
     summarize_for_prompt,
 )
 from .base import VerifyContext, VerifyOutcome, Verifier, trim_errors
@@ -37,20 +56,17 @@ from .base import VerifyContext, VerifyOutcome, Verifier, trim_errors
 
 @dataclass
 class EditorBootVerifier(Verifier):
-    """Run Editor headless --server, wait for ready / fatal / timeout, report.
+    """Run Editor with the boot smoke script, parse the marker, report.
 
-    Boot config knobs all live on the verifier instance so a supervisor can
-    keep one verifier per profile (e.g. profile / release) without rewiring.
+    All boot config knobs live on the verifier instance so a supervisor
+    can keep one verifier per profile (e.g. profile / release) without
+    rewiring.
     """
 
     profile: str = "profile"
-    timeout_sec: int = 300
+    timeout_sec: int = 120
     log_path_override: Optional[Path] = None
     max_issue_count: int = 5
-    # Whether to treat post-boot log errors / asserts as failure (False = log them
-    # but keep ok=True; True = downgrade to ok=False even if started). Default
-    # follows ADR-003: boot smoke is the floor, deeper log enforcement is γ.
-    fail_on_log_errors: bool = False
 
     KIND = VerifyKind.EDITOR_BOOT
 
@@ -61,23 +77,22 @@ class EditorBootVerifier(Verifier):
         started = time.monotonic()
         log_to = _paths.REPORTS_DIR / "editor_boot"
 
-        run = start_editor(
+        run = run_editor_smoke(
             build_dir=_paths.BUILD_DIR,
             project_root=ctx.project_root,
             profile=self.profile,
-            headless_server=True,
             timeout_sec=self.timeout_sec,
             log_to=log_to,
             task_id=ctx.task_id,
-            log_path_override=self.log_path_override,
         )
 
-        # Re-scan the engine's Editor.log if available so we get the ERROR /
-        # ASSERT / FATAL bucketing the start_editor wrapper doesn't expose
-        # in EditorRunResult directly.
+        # Tail the engine's Editor.log into a structured report — used
+        # purely for issue-creation and prompt context now (NOT as the
+        # success signal; the marker file is authoritative).
         log_report = self._scan_editor_log(ctx.project_root)
 
-        ok, ok_reason = self._compute_ok(run, log_report)
+        ok = run.ok
+        ok_reason = run.failure_reason if run.failure_reason else "STARTED"
         error_lines = self._collect_error_lines(run, log_report)
         trimmed = trim_errors(error_lines, limit=10)
         artifacts_dir = (
@@ -114,77 +129,106 @@ class EditorBootVerifier(Verifier):
         log_path = self.log_path_override or (project_root / "user" / "log" / "Editor.log")
         return parse_editor_log(log_path)
 
-    def _compute_ok(self, run: EditorRunResult, log_report: EditorLogReport) -> tuple[bool, str]:
-        """Return ``(ok, reason)`` where reason is a short status tag.
-
-        Reasons (used in summary line):
-          - ``"STARTED"``      Editor reached a ready marker
-          - ``"FATAL"``        explicit fatal log line OR fatal_detected
-          - ``"TIMEOUT"``      no ready / no fatal within timeout_sec
-          - ``"EXE_MISSING"``  the executable wasn't found (build first)
-          - ``"FAILED"``       editor exited / crashed without a ready marker
-          - ``"LOG_ERRORS"``   started_ok=True but log had errors and
-                               ``fail_on_log_errors=True``
-        """
-        if run.pid is None and "Editor executable not found" in run.captured_output:
-            return False, "EXE_MISSING"
-        if run.fatal_detected or log_report.has_fatal:
-            return False, "FATAL"
-        if run.timed_out:
-            return False, "TIMEOUT"
-        if not run.started_ok:
-            return False, "FAILED"
-        if self.fail_on_log_errors and (log_report.errors or log_report.asserts):
-            return False, "LOG_ERRORS"
-        return True, "STARTED"
-
     def _collect_error_lines(
         self,
-        run: EditorRunResult,
+        run: EditorSmokeResult,
         log_report: EditorLogReport,
     ) -> list[str]:
-        """Build a flat list of error / assert / fatal lines for the verify_run record."""
+        """Build a flat list of error lines for the verify_run record. Includes
+        the smoke probe's own errors (gem-load failures) + any Fatal/Assert/
+        Error lines tail-scanned from Editor.log."""
         lines: list[str] = []
-        if run.pid is None and "Editor executable not found" in run.captured_output:
-            lines.append(
-                "Editor.exe not found at the expected path; run BuildVerifier first "
-                "(or `maf tool build --target Editor`)."
-            )
+
+        # Smoke-side errors first — these are the most actionable.
+        if run.failure_reason is not None:
+            lines.append(self._reason_to_line(run))
+
+        if run.marker is not None:
+            for err in run.marker.get("errors", []) or []:
+                lines.append(f"smoke: {err}")
+
+        # Engine log errors as additional context (don't promote them to
+        # the failure signal — the marker did that already).
         for entry in log_report.fatals:
             lines.append(self._fmt(entry, fallback="Fatal"))
         for entry in log_report.asserts:
             lines.append(self._fmt(entry, fallback="Assert"))
         for entry in log_report.errors:
             lines.append(self._fmt(entry, fallback="Error"))
-        if run.timed_out and not lines:
-            lines.append(f"Editor failed to reach a ready marker within {self.timeout_sec}s")
+
         return lines
+
+    def _reason_to_line(self, run: EditorSmokeResult) -> str:
+        """Render the failure_reason as a one-line summary the supervisor
+        can act on. Each reason has a specific actionable hint."""
+        reason = run.failure_reason
+        if reason == "EXE_MISSING":
+            return (
+                "Editor.exe not found at the expected path; run BuildVerifier "
+                "first (or `maf tool build --target Editor`)."
+            )
+        if reason == "SMOKE_MISSING":
+            return (
+                "Editor/Scripts/xxproject_mcp/editor_boot_smoke.py is missing — "
+                "this is a project setup error, not an Editor bug."
+            )
+        if reason == "TIMEOUT":
+            return (
+                f"Editor failed to write boot marker within {self.timeout_sec}s "
+                "(probable init hang). Inspect Editor.log tail for the last activity."
+            )
+        if reason == "MARKER_INVALID":
+            return "Editor wrote boot marker but JSON did not parse — smoke script bug."
+        if reason == "GEM_NOT_LOADED":
+            errs = []
+            if run.marker is not None:
+                errs = run.marker.get("errors", []) or []
+            tail = f" reasons: {errs}" if errs else ""
+            return (
+                "Editor reached project Python init but registry stayed empty "
+                f"(tool module import failed).{tail}"
+            )
+        if reason == "EARLY_EXIT":
+            return (
+                f"Editor exited (code={run.exit_code}) before writing the boot marker — "
+                "probable crash before project Python init."
+            )
+        return f"editor boot failed: {reason}"
 
     def _fmt(self, entry: EditorLogEntry, *, fallback: str) -> str:
         text = entry.raw.strip() if entry.raw else fallback
-        # Editor.log lines are usually one-liners but cap defensively.
         return text[:300] + ("..." if len(text) > 300 else "")
 
     def _open_issues(
         self,
         task_id: str,
-        run: EditorRunResult,
+        run: EditorSmokeResult,
         log_report: EditorLogReport,
     ) -> None:
-        """Open up to ``max_issue_count`` issues, prioritising fatal > assert > error."""
+        """Open up to ``max_issue_count`` issues. Always open one for the
+        primary failure reason (CRITICAL/ERROR depending on kind), then
+        any Fatal/Assert/Error log lines as additional context."""
         opened = 0
 
-        if run.pid is None and "Editor executable not found" in run.captured_output:
-            self.store.open_issue(
-                source="EditorBootVerifier",
-                severity=IssueSeverity.CRITICAL,
-                summary="Editor.exe not found — run a build before re-trying boot verification.",
-                task_id=task_id,
-            )
-            return  # if exe missing, no point reading the log
+        # Reason-driven primary issue.
+        primary_severity = (
+            IssueSeverity.CRITICAL
+            if run.failure_reason in ("EXE_MISSING", "SMOKE_MISSING", "EARLY_EXIT")
+            else IssueSeverity.ERROR
+        )
+        self.store.open_issue(
+            source="EditorBootVerifier",
+            severity=primary_severity,
+            summary=self._reason_to_line(run),
+            task_id=task_id,
+        )
+        opened += 1
+
+        # Stop early for setup-bug kinds — the log report won't be illuminating.
+        if run.failure_reason in ("EXE_MISSING", "SMOKE_MISSING"):
+            return
 
         seen: set[str] = set()
-        # Order: fatals first, asserts, errors. Stop when we hit max_issue_count.
         for severity, entries in (
             (IssueSeverity.CRITICAL, log_report.fatals),
             (IssueSeverity.ERROR, log_report.asserts),
@@ -205,29 +249,22 @@ class EditorBootVerifier(Verifier):
                 )
                 opened += 1
 
-        if run.timed_out and opened < self.max_issue_count:
-            self.store.open_issue(
-                source="EditorBootVerifier",
-                severity=IssueSeverity.ERROR,
-                summary=f"Editor headless did not reach a ready marker within {self.timeout_sec}s",
-                task_id=task_id,
-            )
-
     def _format_summary(
         self,
-        run: EditorRunResult,
+        run: EditorSmokeResult,
         log_report: EditorLogReport,
         *,
         ok: bool,
         ok_reason: str,
     ) -> str:
         """Top-line status + log-bucket counts + tool-level summary tail."""
+        marker = run.marker or {}
         head = (
             f"[editor_boot] {ok_reason}  "
-            f"started_ok={run.started_ok}  fatal={run.fatal_detected}  "
+            f"ok={run.ok}  reason={run.failure_reason or '-'}  "
             f"timeout={run.timed_out}  log_errors={len(log_report.errors)}  "
             f"asserts={len(log_report.asserts)}  fatals={len(log_report.fatals)}  "
-            f"elapsed={run.elapsed_sec:.1f}s"
+            f"tool_count={marker.get('tool_count', '-')}  elapsed={run.elapsed_sec:.1f}s"
         )
         details = summarize_for_prompt(run)
         return head + "\n" + details

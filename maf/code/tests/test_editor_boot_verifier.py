@@ -1,8 +1,8 @@
-"""Tests for EditorBootVerifier (deterministic Editor headless boot verifier).
+"""Tests for ``EditorBootVerifier`` (deterministic Editor smoke verifier).
 
-We monkeypatch ``start_editor`` and ``parse_editor_log`` so unit tests stay
-fully offline. A real Editor boot integration test lives in test_editor.py
-under the ``integration`` mark.
+We monkeypatch ``run_editor_smoke`` and ``parse_editor_log`` so unit
+tests stay fully offline. A real Editor boot integration test lives in
+M4 (manual live smoke), not here.
 """
 from __future__ import annotations
 
@@ -12,7 +12,11 @@ import pytest
 
 from xxproject_maf import paths as _paths
 from xxproject_maf.memory import IssueSeverity, ProjectStateStore, VerifyKind
-from xxproject_maf.tools.editor import EditorLogEntry, EditorLogReport, EditorRunResult
+from xxproject_maf.tools.editor import (
+    EditorLogEntry,
+    EditorLogReport,
+    EditorSmokeResult,
+)
 from xxproject_maf.verifiers import EditorBootVerifier, VerifyContext
 
 
@@ -33,25 +37,36 @@ def _seed_task() -> str:
     return s.add_task(f.id, title="boot smoke").id
 
 
-def _fake_run(
+def _fake_smoke(
     *,
-    started_ok: bool = True,
+    ok: bool = True,
+    failure_reason: str | None = None,
     timed_out: bool = False,
-    fatal_detected: bool = False,
+    marker: dict | None = None,
     pid: int | None = 1234,
+    exit_code: int | None = 0,
     captured_output: str = "",
     log_path: Path | None = None,
-) -> EditorRunResult:
-    return EditorRunResult(
-        started_ok=started_ok,
+) -> EditorSmokeResult:
+    if ok and marker is None:
+        # Sensible default for the "all good" case.
+        marker = {
+            "ok": True, "gem_loaded": True, "tool_count": 12, "errors": [],
+            "started_at": "2026-05-03T13:00:00.000Z",
+            "completed_at": "2026-05-03T13:00:00.500Z",
+        }
+    return EditorSmokeResult(
+        ok=ok,
         timed_out=timed_out,
-        fatal_detected=fatal_detected,
+        marker=marker,
+        failure_reason=failure_reason,
         elapsed_sec=2.5,
         log_path=log_path,
         pid=pid,
-        cmd=("Editor.exe", "--server"),
+        cmd=("Editor.exe", "-BatchMode", "--runpython", "smoke.py"),
         captured_output=captured_output,
         log_excerpt="",
+        exit_code=exit_code,
     )
 
 
@@ -66,10 +81,10 @@ def _fake_log(*, errors=(), warnings=(), asserts=(), fatals=()) -> EditorLogRepo
     )
 
 
-def _patch(monkeypatch: pytest.MonkeyPatch, *, run_result: EditorRunResult, log_report: EditorLogReport) -> None:
+def _patch(monkeypatch, *, smoke: EditorSmokeResult, log_report: EditorLogReport) -> None:
     monkeypatch.setattr(
-        "xxproject_maf.verifiers.editor_boot_verifier.start_editor",
-        lambda **kw: run_result,
+        "xxproject_maf.verifiers.editor_boot_verifier.run_editor_smoke",
+        lambda **kw: smoke,
     )
     monkeypatch.setattr(
         "xxproject_maf.verifiers.editor_boot_verifier.parse_editor_log",
@@ -80,262 +95,185 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, run_result: EditorRunResult, log_
 # --- happy path ---
 
 
-def test_boot_started_clean_log(monkeypatch: pytest.MonkeyPatch):
+def test_happy_path_records_ok_verify_run(monkeypatch):
     task_id = _seed_task()
-    _patch(monkeypatch, run_result=_fake_run(), log_report=_fake_log())
+    _patch(monkeypatch, smoke=_fake_smoke(), log_report=_fake_log())
     out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
     assert out.ok is True
     assert out.kind is VerifyKind.EDITOR_BOOT
     assert out.errors == ()
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    assert any(r.id == out.verify_run_id and r.ok for r in state.verify_runs)
-    assert [i for i in state.issues if i.open] == []
+    assert "STARTED" in out.summary
 
 
-# --- log-only noise (default permissive) ---
-
-
-def test_started_ok_with_log_errors_default_passes(monkeypatch: pytest.MonkeyPatch):
-    """Default ``fail_on_log_errors=False`` keeps ok=True even with log errors."""
+def test_happy_path_does_not_open_issues(monkeypatch):
     task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(),
-        log_report=_fake_log(errors=("e1", "e2"), asserts=("a1",)),
-    )
-    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
-    assert out.ok is True
-    # Errors still surface in the outcome so a supervisor can see them.
-    assert any("e1" in e or "Error" in e for e in out.errors)
-    # No issues opened on a "passing" run.
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    assert [i for i in state.issues if i.open] == []
+    _patch(monkeypatch, smoke=_fake_smoke(), log_report=_fake_log())
+    EditorBootVerifier().verify(VerifyContext(task_id=task_id))
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    assert len(s.load().issues) == 0
 
 
-def test_started_ok_with_log_errors_strict_fails(monkeypatch: pytest.MonkeyPatch):
+# --- failure reason mapping ---
+
+
+def test_exe_missing_opens_critical_issue(monkeypatch):
     task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(),
-        log_report=_fake_log(errors=("e1",), asserts=("a1",)),
-    )
-    out = EditorBootVerifier(fail_on_log_errors=True).verify(VerifyContext(task_id=task_id))
-    assert out.ok is False
-    assert "LOG_ERRORS" in out.summary
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    issues = [i for i in state.issues if i.open]
-    # 1 error + 1 assert -> 2 issues
-    assert len(issues) == 2
-
-
-# --- fatal path ---
-
-
-def test_fatal_marker_in_run_result_fails(monkeypatch: pytest.MonkeyPatch):
-    task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(started_ok=False, fatal_detected=True),
-        log_report=_fake_log(),
-    )
-    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
-    assert out.ok is False
-    assert "FATAL" in out.summary
-
-
-def test_fatal_in_log_fails_even_when_run_says_ok(monkeypatch: pytest.MonkeyPatch):
-    """A fatal log line beats started_ok=True (the engine printed a fatal late)."""
-    task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(started_ok=True),
-        log_report=_fake_log(fatals=("crash in module Foo",)),
-    )
-    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
-    assert out.ok is False
-    assert "FATAL" in out.summary
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    crit = [i for i in state.issues if i.open and i.severity is IssueSeverity.CRITICAL]
-    assert len(crit) == 1
-    assert "crash in module Foo" in crit[0].summary
-
-
-# --- timeout path ---
-
-
-def test_timeout_fails_and_opens_issue(monkeypatch: pytest.MonkeyPatch):
-    task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(started_ok=False, timed_out=True),
-        log_report=_fake_log(),
-    )
-    out = EditorBootVerifier(timeout_sec=120).verify(VerifyContext(task_id=task_id))
-    assert out.ok is False
-    assert "TIMEOUT" in out.summary
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    issues = [i for i in state.issues if i.open]
-    assert len(issues) == 1
-    assert "120s" in issues[0].summary
-
-
-# --- exe missing path ---
-
-
-def test_exe_missing_returns_clean_failure(monkeypatch: pytest.MonkeyPatch):
-    task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(
-            started_ok=False,
-            pid=None,
-            captured_output="[maf] Editor executable not found: G:/build/bin/profile/Editor.exe",
-        ),
-        log_report=_fake_log(),
-    )
+    smoke = _fake_smoke(ok=False, failure_reason="EXE_MISSING", pid=None, marker=None)
+    _patch(monkeypatch, smoke=smoke, log_report=_fake_log())
     out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
     assert out.ok is False
     assert "EXE_MISSING" in out.summary
-    assert any("not found" in e.lower() for e in out.errors)
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    issues = [i for i in state.issues if i.open]
-    # Exe-missing always opens exactly ONE critical issue (pointer to BuildVerifier),
-    # and no log-derived issues even if log report had stuff.
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    issues = s.load().issues
     assert len(issues) == 1
     assert issues[0].severity is IssueSeverity.CRITICAL
+    assert "Editor.exe not found" in issues[0].summary
 
 
-def test_exe_missing_skips_log_issues(monkeypatch: pytest.MonkeyPatch):
+def test_smoke_missing_opens_critical_issue(monkeypatch):
     task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(
-            started_ok=False,
-            pid=None,
-            captured_output="[maf] Editor executable not found: ...",
-        ),
-        log_report=_fake_log(errors=("e1",), fatals=("f1",)),
-    )
+    smoke = _fake_smoke(ok=False, failure_reason="SMOKE_MISSING", pid=None, marker=None)
+    _patch(monkeypatch, smoke=smoke, log_report=_fake_log())
+    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
+    assert out.ok is False
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    issues = s.load().issues
+    assert any(i.severity is IssueSeverity.CRITICAL for i in issues)
+    assert any("editor_boot_smoke.py" in i.summary for i in issues)
+
+
+def test_timeout_records_fail_with_timeout_reason(monkeypatch):
+    task_id = _seed_task()
+    smoke = _fake_smoke(ok=False, failure_reason="TIMEOUT", timed_out=True, marker=None)
+    _patch(monkeypatch, smoke=smoke, log_report=_fake_log())
+    out = EditorBootVerifier(timeout_sec=120).verify(VerifyContext(task_id=task_id))
+    assert out.ok is False
+    assert "TIMEOUT" in out.summary
+    assert any("120s" in e for e in out.errors)
+
+
+def test_marker_invalid_records_fail(monkeypatch):
+    task_id = _seed_task()
+    smoke = _fake_smoke(ok=False, failure_reason="MARKER_INVALID", marker=None)
+    _patch(monkeypatch, smoke=smoke, log_report=_fake_log())
+    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
+    assert out.ok is False
+    assert "MARKER_INVALID" in out.summary
+    assert any("smoke script bug" in e for e in out.errors)
+
+
+def test_gem_not_loaded_includes_marker_errors_in_outcome(monkeypatch):
+    task_id = _seed_task()
+    marker = {
+        "ok": False, "gem_loaded": False, "tool_count": 0,
+        "errors": ["gem probe: ImportError: no module xxproject_mcp.tools.entity"],
+        "started_at": "now", "completed_at": "now",
+    }
+    smoke = _fake_smoke(ok=False, failure_reason="GEM_NOT_LOADED", marker=marker)
+    _patch(monkeypatch, smoke=smoke, log_report=_fake_log())
+    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
+    assert out.ok is False
+    assert "GEM_NOT_LOADED" in out.summary
+    # Marker errors should be surfaced in errors list.
+    assert any("ImportError" in e for e in out.errors)
+
+
+def test_early_exit_opens_critical_issue(monkeypatch):
+    task_id = _seed_task()
+    smoke = _fake_smoke(ok=False, failure_reason="EARLY_EXIT", marker=None, exit_code=1)
+    _patch(monkeypatch, smoke=smoke, log_report=_fake_log())
+    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
+    assert out.ok is False
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    issues = s.load().issues
+    assert any(i.severity is IssueSeverity.CRITICAL for i in issues)
+    assert any("crash before project Python init" in i.summary for i in issues)
+
+
+# --- log report integration ---
+
+
+def test_log_errors_contribute_to_outcome_errors_on_fail(monkeypatch):
+    task_id = _seed_task()
+    smoke = _fake_smoke(ok=False, failure_reason="EARLY_EXIT", marker=None)
+    _patch(monkeypatch, smoke=smoke,
+           log_report=_fake_log(errors=("module reflect failed", "asset not found")))
+    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
+    assert out.ok is False
+    # Both the primary reason AND the log-tail errors should appear.
+    joined = "\n".join(out.errors)
+    assert "EARLY_EXIT" in joined or "Editor exited" in joined
+    assert "module reflect failed" in joined
+    assert "asset not found" in joined
+
+
+def test_log_fatal_promoted_to_critical_issue(monkeypatch):
+    task_id = _seed_task()
+    smoke = _fake_smoke(ok=False, failure_reason="EARLY_EXIT", marker=None)
+    _patch(monkeypatch, smoke=smoke,
+           log_report=_fake_log(fatals=("main thread crashed",)))
     EditorBootVerifier().verify(VerifyContext(task_id=task_id))
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    # Exactly the EXE_MISSING issue, none of the log-derived ones.
-    assert len([i for i in state.issues if i.open]) == 1
-
-
-# --- max_issue_count ---
-
-
-def test_max_issue_count_caps(monkeypatch: pytest.MonkeyPatch):
-    task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(started_ok=False, fatal_detected=True),
-        log_report=_fake_log(
-            errors=tuple(f"e{i}" for i in range(8)),
-            asserts=tuple(f"a{i}" for i in range(4)),
-            fatals=tuple(f"f{i}" for i in range(3)),
-        ),
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    issues = s.load().issues
+    assert any(
+        i.severity is IssueSeverity.CRITICAL and "main thread crashed" in i.summary
+        for i in issues
     )
+
+
+def test_log_errors_dont_count_when_smoke_ok(monkeypatch):
+    """If the marker says ok=True, log-level Error lines are noise — they
+    do NOT flip the verifier to fail, and we don't open issues for them."""
+    task_id = _seed_task()
+    _patch(monkeypatch, smoke=_fake_smoke(),
+           log_report=_fake_log(errors=("benign warning miscategorized",)))
+    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
+    assert out.ok is True
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    assert len(s.load().issues) == 0
+
+
+# --- max_issue_count cap ---
+
+
+def test_max_issue_count_caps_open_issues(monkeypatch):
+    task_id = _seed_task()
+    smoke = _fake_smoke(ok=False, failure_reason="EARLY_EXIT", marker=None)
+    _patch(monkeypatch, smoke=smoke,
+           log_report=_fake_log(errors=("e1", "e2", "e3", "e4", "e5", "e6", "e7")))
     EditorBootVerifier(max_issue_count=4).verify(VerifyContext(task_id=task_id))
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    issues = [i for i in state.issues if i.open]
-    assert len(issues) == 4
-    # Fatals come first; check at least the first issue is critical.
-    assert issues[0].severity is IssueSeverity.CRITICAL
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    # 4 total: 1 primary + 3 log lines
+    assert len(s.load().issues) == 4
 
 
-def test_open_issues_disabled_by_ctx(monkeypatch: pytest.MonkeyPatch):
+def test_open_issues_on_failure_false_skips_issue_creation(monkeypatch):
     task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(started_ok=False, fatal_detected=True),
-        log_report=_fake_log(fatals=("f1",), errors=("e1",)),
-    )
+    smoke = _fake_smoke(ok=False, failure_reason="EARLY_EXIT", marker=None)
+    _patch(monkeypatch, smoke=smoke,
+           log_report=_fake_log(fatals=("main thread crashed",)))
     EditorBootVerifier().verify(
         VerifyContext(task_id=task_id, open_issues_on_failure=False)
     )
-    state = ProjectStateStore(_paths.MEMORY_FILE).load()
-    assert [i for i in state.issues if i.open] == []
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    assert len(s.load().issues) == 0
 
 
-# --- trim ---
+# --- error trimming ---
 
 
-def test_errors_trimmed_above_10(monkeypatch: pytest.MonkeyPatch):
+def test_errors_are_trimmed_to_10_with_more_marker(monkeypatch):
     task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(),
-        log_report=_fake_log(errors=tuple(f"err{i}" for i in range(20))),
-    )
-    out = EditorBootVerifier(fail_on_log_errors=False).verify(VerifyContext(task_id=task_id))
+    _patch(monkeypatch, smoke=_fake_smoke(ok=False, failure_reason="EARLY_EXIT", marker=None),
+           log_report=_fake_log(errors=tuple(f"e{i}" for i in range(15))))
+    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
     assert len(out.errors) == 10
     assert "more" in out.errors[-1]
 
 
-# --- artifacts_dir ---
+# --- KIND ---
 
 
-def test_artifacts_dir_recorded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    task_id = _seed_task()
-    log_dir = tmp_path / "reports" / "editor_boot" / task_id / "20260430T140000Z"
-    log_dir.mkdir(parents=True)
-    log_path = log_dir / "full.log"
-    log_path.write_text("(log)\n", encoding="utf-8")
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(log_path=log_path),
-        log_report=_fake_log(),
-    )
-    out = EditorBootVerifier().verify(VerifyContext(task_id=task_id))
-    assert out.artifacts_dir is not None
-    assert Path(out.artifacts_dir).resolve() == log_dir.resolve()
-
-
-# --- KIND consistency ---
-
-
-def test_editor_boot_verifier_kind_attribute_consistent():
+def test_kind_is_editor_boot():
     assert EditorBootVerifier.KIND is VerifyKind.EDITOR_BOOT
     assert EditorBootVerifier().KIND is VerifyKind.EDITOR_BOOT
-
-
-# --- compute_ok unit (table-style) ---
-
-
-@pytest.mark.parametrize(
-    "started_ok,timed_out,fatal,pid,captured,log_fatals,strict_log,expected_ok,expected_reason",
-    [
-        # Happy
-        (True,  False, False, 123, "", 0, False, True,  "STARTED"),
-        # Fatal in run
-        (False, False, True,  123, "", 0, False, False, "FATAL"),
-        # Fatal in log (engine printed fatal late even though started_ok=True)
-        (True,  False, False, 123, "", 1, False, False, "FATAL"),
-        # Timeout (no fatal, no ready)
-        (False, True,  False, 123, "", 0, False, False, "TIMEOUT"),
-        # Exe missing
-        (False, False, False, None, "Editor executable not found: ...", 0, False, False, "EXE_MISSING"),
-        # Generic failure
-        (False, False, False, 123, "", 0, False, False, "FAILED"),
-        # Strict log mode
-        (True,  False, False, 123, "", 0, True,  True,  "STARTED"),    # no log errors
-    ],
-)
-def test_compute_ok_table(
-    monkeypatch: pytest.MonkeyPatch,
-    started_ok, timed_out, fatal, pid, captured, log_fatals, strict_log,
-    expected_ok, expected_reason,
-):
-    task_id = _seed_task()
-    _patch(
-        monkeypatch,
-        run_result=_fake_run(
-            started_ok=started_ok, timed_out=timed_out, fatal_detected=fatal,
-            pid=pid, captured_output=captured,
-        ),
-        log_report=_fake_log(fatals=tuple(f"f{i}" for i in range(log_fatals))),
-    )
-    out = EditorBootVerifier(fail_on_log_errors=strict_log).verify(VerifyContext(task_id=task_id))
-    assert out.ok is expected_ok
-    assert expected_reason in out.summary
