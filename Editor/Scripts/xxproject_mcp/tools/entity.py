@@ -39,32 +39,66 @@ from .. import _azlmbr_shim
 from ..registry import mcp_tool
 
 
+# V10.4: cross-tool EntityId cache. Maps the string form returned by
+# entity_create -> the actual EntityId object the bus accepted. Solves
+# a class of bugs visible in fresh / sandbox levels where:
+#   - EntityId(int(high_bit_uint64)) truncates to uint32 -> invalid
+#   - the walk_hierarchy fallback can't find the just-created entity
+#     (it's not in GetCurrentLevelEntityId's tree yet, or this build's
+#     hierarchy bus doesn't surface freshly-created entities until a
+#     level save / tick)
+# By keeping the original EntityId object alive in this dict, any
+# follow-up tool call (component_add, prefab_create_from_entities,
+# entity_set_parent, etc.) recovers it by string lookup without
+# round-tripping through int().
+#
+# V9.x worked in First level because First's hierarchy was already
+# populated -> walk fallback succeeded. V10.1 sandbox levels exposed
+# the gap.
+_EID_CACHE: dict = {}
+
+
+def _remember_eid(s: str, eid_obj: Any) -> None:
+    """Record ``s -> eid_obj`` so cross-tool lookups by string work
+    even when EntityId(int) round-trip fails."""
+    if s and eid_obj is not None:
+        _EID_CACHE[str(s).strip("[]")] = eid_obj
+
+
+def _forget_eid(s: str) -> None:
+    """Drop ``s`` from the cache (used by entity_destroy)."""
+    _EID_CACHE.pop(str(s).strip("[]"), None)
+
+
 def _eid_from_str(s: str) -> Any:
-    """``"42" → az.entity.EntityId(42)``. Empty → invalid EntityId.
+    """``"42" -> az.entity.EntityId(42)``. Empty → invalid EntityId.
 
     Tolerant of the ``"[42]"`` form too — that's what ``EntityId.ToString()``
     returns in this O3DE binding; we strip the brackets so a value emitted
     by ``entity_create`` round-trips cleanly back through other tools.
 
-    **V9.2 fix**: live diagnostic showed this build's
-    ``EntityId(uint64)`` constructor silently truncates to uint32 →
-    high-bit ids (the real Editor entities like 11637164011240732996)
-    round to the invalid sentinel 4294967295 (= 0xFFFFFFFF). The
-    truncated EntityId fails ``IsValid()`` and any bus call (SetParent
-    / DeleteEntityById / SetWorldTranslation / ...) silently no-ops or
-    detaches the target.
+    Resolution order:
+      1. **V10.4 cache**: if ``entity_create`` recently produced this
+         id, return the cached EntityId object directly (zero bus calls).
+      2. **V9.2 constructor + roundtrip verify**: ``EntityId(int(s))`` --
+         silently truncates uint64 to uint32 in this build, so we
+         re-stringify and require equality. If it matches, return.
+      3. **Fallback hierarchy walk**: from ``GetCurrentLevelEntityId``,
+         iterate via ``GetChildren`` and compare string ids. Slow but
+         the only way to recover a high-bit id when (1) and (2) miss.
 
-    Workaround: after constructing, verify the round-trip
-    (``IsValid() and _eid_to_str(eid) == s``). If it fails, fall back
-    to a hierarchy walk that compares string ids — slow (~one bus
-    call per entity in scene) but the only way to recover a valid
-    EntityId object pointing at a real entity given just its string id.
-    Constructor wins for fits-in-32-bit ids (cheap path).
+    The cache covers the cross-tool round-trip path that matters most
+    in practice. The walk fallback covers cases where the entity was
+    created outside this Python session (e.g. by the user in the
+    Outliner).
     """
     az = _azlmbr_shim.get()
     if not s:
         return az.entity.EntityId()
     target = s.strip("[]")
+    cached = _EID_CACHE.get(target)
+    if cached is not None and _eid_is_valid(cached):
+        return cached
     try:
         constructed = az.entity.EntityId(int(target))
     except (TypeError, ValueError, OverflowError):
@@ -221,8 +255,14 @@ def entity_create(args: dict) -> dict:
             az.bus.Event, "SetParent", new_id, parent_id,
         )
 
+    eid_str = _eid_to_str(new_id)
+    # V10.4: keep the original EntityId object alive in the cross-tool
+    # cache so any follow-up tool call (component_add, prefab_create_*,
+    # entity_set_parent, ...) recovers it by string lookup rather than
+    # round-tripping through int(eid_str) which truncates uint64 ids.
+    _remember_eid(eid_str, new_id)
     return {
-        "entity_id": _eid_to_str(new_id),
+        "entity_id": eid_str,
         "name": name,
         "parent_id": parent_arg_str if parent_arg_str else "",
     }
@@ -231,11 +271,15 @@ def entity_create(args: dict) -> dict:
 @mcp_tool("entity_destroy", summary="Delete an entity by id (and its children).")
 def entity_destroy(args: dict) -> dict:
     az = _azlmbr_shim.get()
-    eid = _eid_from_str(str(args["entity_id"]))
+    eid_str = str(args["entity_id"])
+    eid = _eid_from_str(eid_str)
     az.editor.ToolsApplicationRequestBus(
         az.bus.Broadcast, "DeleteEntityById", eid,
     )
-    return {"entity_id": str(args["entity_id"]), "deleted": True}
+    # V10.4: drop the cache entry so subsequent lookups don't return
+    # a stale EntityId object pointing at a deleted entity.
+    _forget_eid(eid_str)
+    return {"entity_id": eid_str, "deleted": True}
 
 
 @mcp_tool("entity_set_parent", summary="Re-parent an entity (or detach if parent_id empty).")

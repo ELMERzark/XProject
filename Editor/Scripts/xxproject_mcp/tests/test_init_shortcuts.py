@@ -50,7 +50,8 @@ def test_reload_tools_returns_count_dict(fake_azlmbr):
     assert "tool_count" in out
     # V9.9: meta + entity + component + batch + level + prefab + scene
     # + asset + maf_pump = 9 modules.
-    assert out["reloaded"] == 9
+    # V10 fix: + diagnostics._sandbox = 10 (when diagnostics import succeeds).
+    assert out["reloaded"] in (9, 10), out
 
 
 def test_reload_tools_repopulates_registry_after_reset(fake_azlmbr):

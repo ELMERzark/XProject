@@ -282,8 +282,11 @@ def _build_fake_azlmbr():
         def save_level(cls) -> bool:
             cls._last_save = True; return True
         @classmethod
-        def create_level_no_prompt(cls, template, name, res, unit, terrain) -> int:
-            cls._last_create = (template, name, res, unit, terrain)
+        def create_level_no_prompt(cls, template, name, res, unit, terrain_tex_size, terrain) -> int:
+            # V10 fix: real engine binding takes 6 params -- terrain_tex_size
+            # was missing from the tool call until 137ec77, which made the
+            # binding return None. Conftest signature now matches.
+            cls._last_create = (template, name, res, unit, terrain_tex_size, terrain)
             cls._level_name = name
             return 0   # 0 == success
 

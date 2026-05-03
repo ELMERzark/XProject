@@ -13,6 +13,7 @@ needs updating — that's the integration delta.
 """
 from __future__ import annotations
 
+from xxproject_mcp.tools import entity as _entity_mod    # for V10.4 cache tests
 from xxproject_mcp.tools.entity import (
     _eid_from_str,
     _find_eid_by_id_string,
@@ -228,3 +229,69 @@ def test_vec3_wrong_length_raises(fake_azlmbr):
     import pytest
     with pytest.raises(ValueError):
         entity_create({"name": "x", "position": [1, 2]})
+
+
+# --- V10.4: cross-tool entity-id cache ---
+
+
+def test_eid_cache_stores_on_entity_create(fake_azlmbr):
+    """entity_create remembers the EntityId object in the cache so
+    follow-up tools can recover it by string lookup without going
+    through the int() round-trip path."""
+    _entity_mod._EID_CACHE.clear()
+    out = entity_create({"name": "X"})
+    eid_str = out["entity_id"]
+    assert eid_str in _entity_mod._EID_CACHE
+    cached = _entity_mod._EID_CACHE[eid_str]
+    # The cached value is the actual EntityId object, not a fresh
+    # construction -- proves identity is preserved.
+    assert _eid_from_str(eid_str) is cached
+
+
+def test_eid_cache_lookup_skips_walk_fallback(fake_azlmbr, monkeypatch):
+    """When the cache has the id, _eid_from_str must NOT call into
+    _find_eid_by_id_string (the slow walk-hierarchy path that fails
+    on fresh sandbox levels)."""
+    _entity_mod._EID_CACHE.clear()
+    out = entity_create({"name": "Cached"})
+    eid_str = out["entity_id"]
+
+    walk_called = {"n": 0}
+    def _spy(*a, **k):
+        walk_called["n"] += 1
+        return None
+    monkeypatch.setattr("xxproject_mcp.tools.entity._find_eid_by_id_string", _spy)
+    _eid_from_str(eid_str)
+    assert walk_called["n"] == 0, "cache hit should bypass walk fallback"
+
+
+def test_eid_cache_dropped_on_destroy(fake_azlmbr):
+    """entity_destroy clears the cache so subsequent lookups don't
+    return a stale EntityId pointing at a deleted entity."""
+    _entity_mod._EID_CACHE.clear()
+    out = entity_create({"name": "Doomed"})
+    eid_str = out["entity_id"]
+    assert eid_str in _entity_mod._EID_CACHE
+    entity_destroy({"entity_id": eid_str})
+    assert eid_str not in _entity_mod._EID_CACHE
+
+
+def test_eid_cache_remember_and_forget_helpers(fake_azlmbr):
+    """The helpers are public-by-convention; tools can use them when
+    they need to register an externally-obtained EntityId object."""
+    _entity_mod._EID_CACHE.clear()
+    fake_eid = fake_azlmbr.entity.EntityId(42)
+    _entity_mod._remember_eid("42", fake_eid)
+    assert _entity_mod._EID_CACHE["42"] is fake_eid
+    _entity_mod._forget_eid("42")
+    assert "42" not in _entity_mod._EID_CACHE
+
+
+def test_eid_cache_strips_brackets_for_lookup(fake_azlmbr):
+    """ToString() returns "[N]"; the cache should normalize so callers
+    can lookup by either form."""
+    _entity_mod._EID_CACHE.clear()
+    fake_eid = fake_azlmbr.entity.EntityId(42)
+    _entity_mod._remember_eid("[42]", fake_eid)
+    assert _eid_from_str("42") is fake_eid
+    assert _eid_from_str("[42]") is fake_eid

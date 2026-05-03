@@ -94,11 +94,12 @@ def test_level_create_new_uses_no_prompt_variant_with_defaults(fake_azlmbr):
     assert out["name"] == "FreshLevel"
     assert out["status_code"] == 0
     assert out["ok"] is True
-    template, name, res, unit, terrain = fake_azlmbr.legacy.general._last_create
+    template, name, res, unit, terrain_tex, terrain = fake_azlmbr.legacy.general._last_create
     assert template == "Empty"        # default
     assert name == "FreshLevel"
     assert res == 1024                # default
     assert unit == 1                  # default
+    assert terrain_tex == 4096        # default (V10 fix: 6th binding arg)
     assert terrain is False           # default
 
 
@@ -108,12 +109,14 @@ def test_level_create_new_respects_overrides(fake_azlmbr):
         "template": "Heightmap",
         "resolution": 4096,
         "unit_size": 2,
+        "terrain_texture_size": 8192,
         "use_terrain": True,
     })
-    template, name, res, unit, terrain = fake_azlmbr.legacy.general._last_create
+    template, name, res, unit, terrain_tex, terrain = fake_azlmbr.legacy.general._last_create
     assert template == "Heightmap"
     assert res == 4096
     assert unit == 2
+    assert terrain_tex == 8192
     assert terrain is True
 
 
