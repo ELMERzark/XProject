@@ -45,6 +45,7 @@ def _write_valid_snapshot(path: Path, **overrides) -> dict:
             "entities": [
                 {
                     "entity_id": "10",
+                    "parent_id": "",    # V9.2: top-level
                     "name": "M6c_Spawn",
                     "transform": {
                         "position": [0.0, 0.0, 0.0],
@@ -55,6 +56,7 @@ def _write_valid_snapshot(path: Path, **overrides) -> dict:
                 },
                 {
                     "entity_id": "20",
+                    "parent_id": "",    # V9.2: top-level
                     "name": "M6c_Wall_N",
                     "transform": {
                         "position": [0.0, 5.0, 0.0],
@@ -170,10 +172,11 @@ def test_summarize_can_disable_components(tmp_path) -> None:
 def test_summarize_truncates_at_max_entities(tmp_path) -> None:
     target = tmp_path / "snap.json"
     payload = _write_valid_snapshot(target)
-    # Add 30 fake entities.
+    # Add 30 fake entities (all top-level so they show as flat siblings).
     for i in range(30):
         payload["scene"]["entities"].append({
             "entity_id": str(100 + i),
+            "parent_id": "",
             "name": f"E{i}",
             "transform": {"position": [0, 0, 0], "rotation_euler": [0, 0, 0], "scale": 1.0},
             "components": [],
@@ -207,6 +210,124 @@ def test_summarize_marks_truncated(tmp_path) -> None:
     payload["scene"]["truncated"] = True
     text = summarize_for_prompt(payload)
     assert "TRUNCATED" in text
+
+
+# --- V9.2 indented tree rendering ---
+
+
+def _hier_snapshot(*entities) -> dict:
+    """Build a snapshot payload around a flat list of (id, parent_id, name) tuples."""
+    return {
+        "version": SCENE_SNAPSHOT_VERSION,
+        "snapshot_format": SCENE_SNAPSHOT_FORMAT,
+        "written_at": "2026-05-03T08:00:00.000Z",
+        "writer_pid": 1,
+        "ok": True,
+        "error": None,
+        "scene": {
+            "snapshot_at": "...",
+            "level": {"name": "L", "path": ""},
+            "entity_count": len(entities),
+            "truncated": False,
+            "entities": [
+                {
+                    "entity_id": eid,
+                    "parent_id": pid,
+                    "name": name,
+                    "transform": {"position": [0, 0, 0], "rotation_euler": [0, 0, 0], "scale": 1.0},
+                    "components": [],
+                }
+                for (eid, pid, name) in entities
+            ],
+        },
+    }
+
+
+def test_tree_renders_top_level_at_zero_indent(tmp_path) -> None:
+    payload = _hier_snapshot(("10", "", "Top"))
+    text = summarize_for_prompt(payload)
+    body = [ln for ln in text.splitlines() if "id=" in ln]
+    assert len(body) == 1
+    assert body[0].startswith("Top (id=10)")    # no leading whitespace
+
+
+def test_tree_indents_child_under_parent(tmp_path) -> None:
+    payload = _hier_snapshot(
+        ("10", "", "Spawn"),
+        ("11", "10", "ChildOfSpawn"),
+    )
+    text = summarize_for_prompt(payload)
+    body = [ln for ln in text.splitlines() if "id=" in ln]
+    assert body[0].startswith("Spawn (id=10)")
+    assert body[1].startswith("  ChildOfSpawn (id=11)")    # 2-space indent
+
+
+def test_tree_indents_grandchildren_at_double_depth(tmp_path) -> None:
+    payload = _hier_snapshot(
+        ("10", "", "Root"),
+        ("11", "10", "Child"),
+        ("12", "11", "Grandchild"),
+    )
+    text = summarize_for_prompt(payload)
+    body = [ln for ln in text.splitlines() if "id=" in ln]
+    assert body[0].startswith("Root (id=10)")
+    assert body[1].startswith("  Child (id=11)")
+    assert body[2].startswith("    Grandchild (id=12)")
+
+
+def test_tree_supports_multiple_top_levels(tmp_path) -> None:
+    payload = _hier_snapshot(
+        ("10", "", "TopA"),
+        ("11", "10", "ChildA"),
+        ("20", "", "TopB"),
+        ("21", "20", "ChildB"),
+    )
+    text = summarize_for_prompt(payload)
+    body = [ln for ln in text.splitlines() if "id=" in ln]
+    assert body[0].startswith("TopA (id=10)")
+    assert body[1].startswith("  ChildA (id=11)")
+    assert body[2].startswith("TopB (id=20)")
+    assert body[3].startswith("  ChildB (id=21)")
+
+
+def test_tree_marks_orphans(tmp_path) -> None:
+    """An entity whose parent_id points at someone NOT in the snapshot
+    (truncation case) gets re-rooted with [orphan] marker."""
+    payload = _hier_snapshot(
+        ("10", "", "TopA"),
+        ("99", "777", "Orphan"),    # parent 777 doesn't exist
+    )
+    text = summarize_for_prompt(payload)
+    body = [ln for ln in text.splitlines() if "id=" in ln]
+    assert body[0].startswith("TopA (id=10)")
+    assert "[orphan]" in body[1]
+    assert "Orphan (id=99)" in body[1]
+
+
+def test_tree_indent_per_depth_overridable(tmp_path) -> None:
+    payload = _hier_snapshot(
+        ("10", "", "Top"),
+        ("11", "10", "Child"),
+    )
+    text = summarize_for_prompt(payload, indent_per_depth="    ")    # 4 spaces
+    body = [ln for ln in text.splitlines() if "id=" in ln]
+    assert body[1].startswith("    Child (id=11)")
+
+
+def test_tree_max_entities_counts_across_depths(tmp_path) -> None:
+    """max_entities caps the TOTAL emitted nodes, not just top-levels."""
+    payload = _hier_snapshot(
+        ("10", "", "A"),    # depth 0
+        ("11", "10", "B"),    # depth 1
+        ("12", "11", "C"),    # depth 2
+        ("13", "12", "D"),    # depth 3
+        ("14", "13", "E"),    # depth 4
+        ("20", "", "F"),    # never reached because cap=3
+    )
+    text = summarize_for_prompt(payload, max_entities=3)
+    body = [ln for ln in text.splitlines() if "id=" in ln]
+    assert len(body) == 3
+    assert any("more entities not shown" in ln for ln in text.splitlines())
 
 
 # --- is_snapshot_stale ---

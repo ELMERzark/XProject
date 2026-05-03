@@ -75,18 +75,30 @@ def summarize_for_prompt(
     max_entities: int = 50,
     include_transform: bool = True,
     include_components: bool = True,
+    indent_per_depth: str = "  ",
 ) -> str:
-    """Render snapshot into compact text for LLM consumption.
+    """Render snapshot into compact text for LLM consumption — V9.2:
+    indented tree (children indented under parents) so the LLM can see
+    hierarchy at a glance.
 
-    Output format (one line per entity):
+    Output format (one node per line, ``indent_per_depth`` per nesting):
 
-      ``EntityName (id=42): pos=(0.0, 0.0, 0.0) rot=(0,0,0)
-      scale=1.0 [TransformComponent, MeshComponent]``
+        EntityName (id=42): pos=(0, 0, 0) rot=(0, 0, 0) scale=1
+          ChildName (id=43): pos=(0, 1, 0) rot=(0, 0, 0) scale=1 [Mesh]
 
-    Compact-but-parseable so the LLM can do "find M6c_Spawn, add 5 to
-    y" reasoning without blowing out context. Caps at ``max_entities``
-    (default 50) — bigger snapshots get a "+ N more" tail. Returns ""
-    when ``snapshot`` has no usable scene block.
+    Order: depth-first walk from each top-level entity (parent_id="").
+    Within siblings: insertion order from the snapshot. Nodes whose
+    parent is missing from the snapshot (truncation case) are
+    rendered as additional top-levels at the end with a marker.
+
+    Caps at ``max_entities`` (counted across all depths) — bigger
+    snapshots get a "+ N more" tail. Returns "" when ``snapshot``
+    has no usable scene block.
+
+    The pre-V9.2 flat-list format was equally valid for LLM reasoning
+    on positions but lost hierarchy. Indented form costs ~5-10% more
+    tokens (the indentation prefix per line) and lets the LLM say
+    "this child is under that parent" without joining ids.
     """
     scene = snapshot.get("scene")
     if not isinstance(scene, dict):
@@ -107,13 +119,81 @@ def summarize_for_prompt(
         + (" — TRUNCATED" if truncated else "") + ")"
     )
 
-    head_count = min(len(entities), max_entities)
-    for ent in entities[:head_count]:
-        lines.append(_render_entity(ent, include_transform, include_components))
-    if len(entities) > head_count:
-        lines.append(f"... + {len(entities) - head_count} more entities not shown")
+    rendered_count, body_lines = _render_tree(
+        entities,
+        max_entities=max_entities,
+        include_transform=include_transform,
+        include_components=include_components,
+        indent_per_depth=indent_per_depth,
+    )
+    lines.extend(body_lines)
+    if rendered_count < len(entities):
+        lines.append(
+            f"... + {len(entities) - rendered_count} more entities not shown"
+        )
 
     return "\n".join(lines)
+
+
+def _render_tree(
+    entities: list,
+    *,
+    max_entities: int,
+    include_transform: bool,
+    include_components: bool,
+    indent_per_depth: str,
+) -> tuple[int, list[str]]:
+    """Build the indented body. Returns ``(count_emitted, lines)``.
+
+    Walk roots (parent_id == "" / missing parent) → DFS each subtree,
+    indent by depth. Entity ids are unique; we visit each at most
+    once. ``parent_id`` pointing at an id NOT in the snapshot (e.g.
+    truncation cut the parent off) re-roots the orphan as if it were
+    top-level, with a ``[orphan]`` marker so the LLM knows the
+    relationship is incomplete."""
+    by_id = {e.get("entity_id"): e for e in entities if e.get("entity_id")}
+    children_of: dict[str, list[dict]] = {}
+    roots: list[dict] = []
+    orphans: list[dict] = []
+    seen_as_root_or_child: set[str] = set()
+
+    for ent in entities:
+        pid = ent.get("parent_id") or ""
+        if pid == "":
+            roots.append(ent)
+            seen_as_root_or_child.add(ent.get("entity_id", ""))
+        elif pid in by_id:
+            children_of.setdefault(pid, []).append(ent)
+            seen_as_root_or_child.add(ent.get("entity_id", ""))
+        else:
+            # Parent referenced but not in snapshot — orphan.
+            orphans.append(ent)
+            seen_as_root_or_child.add(ent.get("entity_id", ""))
+
+    out: list[str] = []
+    count = 0
+
+    def _walk(node: dict, depth: int) -> None:
+        nonlocal count
+        if count >= max_entities:
+            return
+        prefix = indent_per_depth * depth
+        out.append(prefix + _render_entity(node, include_transform, include_components))
+        count += 1
+        for child in children_of.get(node.get("entity_id", ""), []):
+            _walk(child, depth + 1)
+
+    for root in roots:
+        if count >= max_entities:
+            break
+        _walk(root, 0)
+    for orphan in orphans:
+        if count >= max_entities:
+            break
+        out.append(_render_entity(orphan, include_transform, include_components) + "  [orphan]")
+        count += 1
+
+    return count, out
 
 
 def _header(snapshot: dict, scene: dict) -> str:
