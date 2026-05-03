@@ -120,8 +120,8 @@ def _build_fake_azlmbr():
                 return _Vector3(0.0, 0.0, 0.0)
             if method == "GetWorldUniformScale":
                 return 1.0
-            if method in ("AddComponentsOfType", "SetComponentProperty",
-                          "GetComponentProperty",
+            if method in ("AddComponentsOfType", "GetComponentsOfType",
+                          "SetComponentProperty", "GetComponentProperty",
                           "InstantiatePrefab", "CreatePrefabInMemory",
                           "DeleteEntitiesAndAllDescendantsInInstance"):
                 # Wrap in a fake AZ::Outcome
@@ -132,6 +132,12 @@ def _build_fake_azlmbr():
                     def GetValue(self):    return self._v           # noqa: N802
                     def GetError(self):    return self._err         # noqa: N802
                 if method == "AddComponentsOfType":
+                    return _Outcome(True, [_EntityId(0xCA75)])
+                if method == "GetComponentsOfType":
+                    # V9.5: returns list of EntityComponentIdPair-like
+                    # objects (we use _EntityId as a stand-in handle).
+                    # Empty list when type isn't on this entity (the fake
+                    # default — tests override per-entity for richer cases).
                     return _Outcome(True, [_EntityId(0xCA75)])
                 if method == "InstantiatePrefab":
                     self._next_eid += 1

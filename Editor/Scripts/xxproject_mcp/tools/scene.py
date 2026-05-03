@@ -175,6 +175,93 @@ def _components_on_entity(az: Any, eid: Any, type_id_map: dict[str, Any]) -> lis
     return found
 
 
+def _stringify_property_value(v: Any) -> str:
+    """Coerce a GetComponentProperty AZStd::any value to a short string
+    suitable for prompt rendering. Engine values come back as native
+    Python (str / int / float / bool) when the C++ type is plain, OR as
+    PythonProxyObject / Asset / etc. when complex. Defensive — we never
+    raise; worst case caller gets ``"<unrenderable: ...>"``.
+
+    Cap at 200 chars so a single huge property (asset hint dumps,
+    multi-line strings) can't blow up the prompt by itself."""
+    try:
+        if v is None:
+            return ""
+        if isinstance(v, (str, int, float, bool)):
+            s = str(v)
+        elif isinstance(v, (list, tuple)):
+            s = "[" + ", ".join(_stringify_property_value(x) for x in v) + "]"
+        else:
+            # Probable PythonProxyObject. Try ToString / repr.
+            for attr in ("ToString", "to_string"):
+                fn = getattr(v, attr, None)
+                if callable(fn):
+                    try:
+                        s = str(fn())
+                        break
+                    except Exception:    # noqa: BLE001
+                        continue
+            else:
+                s = repr(v)
+    except Exception as exc:    # noqa: BLE001
+        return f"<unrenderable: {type(v).__name__}: {exc}>"
+    if len(s) > 200:
+        s = s[:197] + "..."
+    return s
+
+
+def _read_component_properties(az: Any, eid: Any, comp_name: str, type_id: Any) -> dict:
+    """For one entity-component combo, return ``{path: value_str}`` for
+    every readable property. Defensive at every step — a single bad
+    property doesn't drop the rest. Empty dict on any catastrophic
+    failure (no such component, bus exception)."""
+    out: dict = {}
+    try:
+        outcome = az.editor.EditorComponentAPIBus(
+            az.bus.Broadcast, "GetComponentsOfType", eid, type_id,
+        )
+    except Exception:    # noqa: BLE001
+        return out
+    if outcome is None:
+        return out
+    try:
+        if not outcome.IsSuccess():
+            return out
+        pairs = outcome.GetValue() or []
+    except Exception:    # noqa: BLE001
+        return out
+    if not pairs:
+        return out
+    pair = pairs[0]    # typically only one component per type per entity
+
+    # List the property paths this component exposes.
+    try:
+        paths = az.editor.EditorComponentAPIBus(
+            az.bus.Broadcast, "BuildComponentPropertyList", pair,
+        ) or []
+    except Exception:    # noqa: BLE001
+        return out
+
+    for path in paths:
+        try:
+            prop_outcome = az.editor.EditorComponentAPIBus(
+                az.bus.Broadcast, "GetComponentProperty", pair, str(path),
+            )
+        except Exception:    # noqa: BLE001
+            continue
+        if prop_outcome is None:
+            continue
+        try:
+            if not prop_outcome.IsSuccess():
+                continue
+            value = prop_outcome.GetValue()
+        except Exception:    # noqa: BLE001
+            continue
+        out[str(path)] = _stringify_property_value(value)
+
+    return out
+
+
 def _safe_get_parent(az: Any, eid: Any) -> str:
     """Returns parent entity id as a decimal string, or empty string when
     the entity is the level root / has no parent / the bus call throws.
@@ -246,12 +333,21 @@ def scene_query(args: dict) -> dict:
         Pass an explicit list to widen / narrow. Pass ``None``
         explicitly to enumerate ALL registered Game types (slower
         but complete).
+      - ``include_component_properties`` bool default False (V9.5).
+        When True AND ``include_components`` is True, populates
+        ``component_properties: {component_name: {path: value_str}}``
+        per entity. Adds ~10 bus calls per entity-component pair
+        (GetComponentsOfType + BuildComponentPropertyList +
+        GetComponentProperty per path), so on a 22-entity scene
+        with avg 1 component/entity this is ~200 extra bus calls.
+        Default OFF — opt in by passing True (or by calling
+        ``write_scene_snapshot`` which now defaults to True).
 
     Returns:
 
       ``{snapshot_at, level: {name, path}, entity_count, truncated,
       entities: [{entity_id, parent_id, name, transform: {...}|None,
-      components: [name, ...]}]}``
+      components: [name, ...], component_properties?: {name: {path: value}}}]}``
 
     ``parent_id`` is a decimal-string entity id, or empty string for
     top-level nodes (level root + entities directly under it).
@@ -261,6 +357,9 @@ def scene_query(args: dict) -> dict:
     max_entities = int(args.get("max_entities", 500))
     include_transforms = bool(args.get("include_transforms", True))
     include_components = bool(args.get("include_components", True))
+    include_component_properties = bool(
+        args.get("include_component_properties", False)
+    )
 
     if "component_types_filter" in args:
         filter_arg = args["component_types_filter"]
@@ -302,7 +401,18 @@ def scene_query(args: dict) -> dict:
         if include_transforms:
             entry["transform"] = _safe_get_transform(az, eid)
         if include_components:
-            entry["components"] = _components_on_entity(az, eid, type_id_map)
+            comps = _components_on_entity(az, eid, type_id_map)
+            entry["components"] = comps
+            if include_component_properties and comps:
+                props_by_comp: dict = {}
+                for comp_name in comps:
+                    tid = type_id_map.get(comp_name)
+                    if tid is None:
+                        continue
+                    props_by_comp[comp_name] = _read_component_properties(
+                        az, eid, comp_name, tid,
+                    )
+                entry["component_properties"] = props_by_comp
         entities.append(entry)
 
     return {

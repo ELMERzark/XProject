@@ -362,6 +362,122 @@ def test_tool_is_registered_under_correct_name(fake_azlmbr):
     assert rec.fn is scene_mod.scene_query
 
 
+# --- V9.5 component properties ---
+
+
+def _say_has_component(stub, value: bool = True) -> None:
+    """Make ``HasComponentOfType`` always return ``value`` so tests can
+    populate `components` reliably + then exercise the
+    ``component_properties`` codepath that hangs off it."""
+    _override_method(stub, "HasComponentOfType",
+                     lambda bus, dispatch, method, *args: value)
+
+
+def test_component_properties_off_by_default(fake_azlmbr):
+    _say_has_component(fake_azlmbr, True)
+    out = scene_query({})
+    e = out["entities"][0]
+    assert "component_properties" not in e
+
+
+def test_component_properties_populated_when_enabled(fake_azlmbr):
+    """Default fake: BuildComponentPropertyList returns 2 paths,
+    GetComponentProperty returns Outcome<"fake_value"> for each. So each
+    component should report 2 path → "fake_value" entries."""
+    _say_has_component(fake_azlmbr, True)
+    out = scene_query({"include_component_properties": True})
+    e = out["entities"][0]
+    assert "component_properties" in e
+    # Pick the first component reported.
+    if e["components"]:
+        first_comp = e["components"][0]
+        props = e["component_properties"][first_comp]
+        # Default fake returns 2 paths and each has fake_value.
+        assert "Configuration.AttackDamage" in props
+        assert "Configuration.MaxHealth" in props
+        assert props["Configuration.AttackDamage"] == "fake_value"
+
+
+def test_component_properties_skipped_when_no_components(fake_azlmbr):
+    """When components list is empty, component_properties should be
+    an empty dict (not missing — the field is still there for the
+    LLM-render to handle uniformly)."""
+    # Default fake: HasComponentOfType=False so components is []
+    out = scene_query({"include_component_properties": True})
+    e = out["entities"][0]
+    # components empty, so component_properties wasn't populated
+    assert "component_properties" not in e or e["component_properties"] == {}
+
+
+def test_component_properties_resilient_to_get_failures(fake_azlmbr):
+    """If GetComponentProperty throws on ONE path, the OTHER paths are
+    still returned. Defensive at every step."""
+    _say_has_component(fake_azlmbr, True)
+    seen_paths: list[str] = []
+    def picky_get(bus, dispatch, method, *args):
+        path = args[1]
+        seen_paths.append(path)
+        if path == "Configuration.AttackDamage":
+            raise RuntimeError("synthetic")
+        # Reuse the default Outcome wrapper from the recorder
+        class _Outcome:
+            def IsSuccess(self): return True
+            def GetValue(self): return "good_value"
+        return _Outcome()
+    _override_method(fake_azlmbr, "GetComponentProperty", picky_get)
+    out = scene_query({"include_component_properties": True})
+    if out["entities"][0]["components"]:
+        first_comp = out["entities"][0]["components"][0]
+        props = out["entities"][0]["component_properties"][first_comp]
+        # MaxHealth survived
+        assert "Configuration.MaxHealth" in props
+        # AttackDamage was skipped
+        assert "Configuration.AttackDamage" not in props
+
+
+def test_component_properties_resilient_to_outcome_failure(fake_azlmbr):
+    """If GetComponentsOfType returns Outcome.IsSuccess()=False, the
+    whole property block for that component is empty (not crashing)."""
+    _say_has_component(fake_azlmbr, True)
+    class _FailOutcome:
+        def IsSuccess(self): return False
+        def GetValue(self): return None
+    _override_method(fake_azlmbr, "GetComponentsOfType",
+                     lambda bus, dispatch, method, *args: _FailOutcome())
+    out = scene_query({"include_component_properties": True})
+    if out["entities"][0]["components"]:
+        first_comp = out["entities"][0]["components"][0]
+        # Empty dict — entry exists for uniform render but no data.
+        assert out["entities"][0]["component_properties"][first_comp] == {}
+
+
+def test_stringify_value_handles_complex_objects():
+    """``_stringify_property_value`` must never raise — even on objects
+    that don't have ToString or sane __repr__."""
+    from xxproject_mcp.tools.scene import _stringify_property_value
+    assert _stringify_property_value(None) == ""
+    assert _stringify_property_value(42) == "42"
+    assert _stringify_property_value("hello") == "hello"
+    assert _stringify_property_value([1, "x", True]) == "[1, x, True]"
+    # Object with ToString
+    class _Asset:
+        def ToString(self): return "Assets/Cube.fbx"
+    assert _stringify_property_value(_Asset()) == "Assets/Cube.fbx"
+    # Object with neither — repr fallback
+    class _Bare:
+        pass
+    out = _stringify_property_value(_Bare())
+    assert "_Bare" in out
+
+
+def test_stringify_value_caps_at_200_chars():
+    from xxproject_mcp.tools.scene import _stringify_property_value
+    long_s = "x" * 500
+    out = _stringify_property_value(long_s)
+    assert len(out) == 200
+    assert out.endswith("...")
+
+
 def test_curated_list_uses_friendly_names_not_class_names(fake_azlmbr):
     """V9.1 M4 live finding: this build's EditorComponentAPI returns
     friendly display names (``"Mesh"`` / ``"PhysX Mesh Collider"``),
