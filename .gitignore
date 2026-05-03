@@ -15,3 +15,9 @@ __pycache__/
 
 # MAF runtime cache (V9.9 snapshot diff baseline)
 /maf/.cache/
+
+# V10 Editor probe sandbox: dedicated level + .prefab artifacts created
+# by diagnostics/{lua_attach,prefab}_probe.py. They keep the user's
+# working level untouched, but shouldn't pollute git.
+/Levels/MAF_Probe_Sandbox/
+/Prefabs/V910_PrefabProbe.prefab
