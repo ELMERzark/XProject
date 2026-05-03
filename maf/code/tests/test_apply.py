@@ -201,6 +201,93 @@ def test_git_apply_no_files_returns_ok_without_commit(git_repo: Path):
     assert out.commit_sha is None
 
 
+# --- V10.1 M3: script_writer-shape Lua artifact handling ---
+
+
+def test_git_apply_writes_lua_under_assets_scripts(git_repo: Path):
+    """Smoke that the GitApplyLayer files-path handles
+    ``Assets/Scripts/<name>.lua`` correctly (script_writer specialist
+    output shape). Specifically:
+
+      - the .lua file is written under the project root with CRLF + UTF-8
+      - the cmake list is NOT touched (lua isn't a C++ compile target;
+        ``_normalize_to_cmake_relpath`` returns None for non-Gem paths)
+      - the commit is made with the standard task-tag prefix
+
+    This is V10.1 M3 wiring proof — no LLM, no Editor, just confirms
+    the existing GitApplyLayer accepts script_writer-shape artifacts."""
+    layer = GitApplyLayer(project_root=git_repo)
+    lua_body = (
+        "local Hello = {\n"
+        "    Properties = {},\n"
+        "}\n"
+        "function Hello:OnActivate()\n"
+        "    Debug.Log('[V10_M3_TEST]')\n"
+        "end\n"
+        "return Hello\n"
+    )
+    r = SpecialistResult(
+        files=(("Assets/Scripts/Hello.lua", lua_body),),
+        summary="add Hello.lua",
+    )
+    out = layer.apply(r, task_id="T_lua", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    target = git_repo / "Assets/Scripts/Hello.lua"
+    assert target.exists()
+
+    data = target.read_bytes()
+    assert b"\r\n" in data, "ADR-008: .lua should be CRLF-encoded"
+    assert not data.startswith(b"\xef\xbb\xbf"), "ADR-008: no UTF-8 BOM"
+    assert b"V10_M3_TEST" in data
+
+    # cmake list should NOT have been touched (no Gem/ paths in this commit).
+    # The seed Gem/ dir has no xxproject_files.cmake → cmake_changed=False
+    # automatically; assert by looking at the commit's diff stat.
+    log = subprocess.run(
+        ["git", "log", "-1", "--name-only", "--pretty="],
+        cwd=git_repo, capture_output=True, text=True, check=True,
+    )
+    files_in_commit = {ln.strip() for ln in log.stdout.splitlines() if ln.strip()}
+    assert files_in_commit == {"Assets/Scripts/Hello.lua"}
+
+    msg = subprocess.run(
+        ["git", "log", "-1", "--pretty=%s"],
+        cwd=git_repo, capture_output=True, text=True, check=True,
+    ).stdout
+    assert "[maf-task: T_lua attempt 1/5]" in msg
+
+
+def test_git_apply_lua_alongside_cpp_keeps_cmake_clean(git_repo: Path):
+    """Mixed batch (script_writer + gameplay_programmer would never share
+    one task in practice, but the apply layer must not let lua paths
+    leak into the cmake list when Gem/ paths exist in the same batch)."""
+    # Seed an xxproject_files.cmake so add_paths_to_cmake_list runs.
+    cmake = git_repo / "Gem" / "xxproject_files.cmake"
+    cmake.write_text(
+        "set(FILES\n    Source/Existing.cpp\n)\n", encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "Gem/xxproject_files.cmake"], cwd=git_repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "seed cmake"], cwd=git_repo, check=True)
+
+    layer = GitApplyLayer(project_root=git_repo)
+    r = SpecialistResult(
+        files=(
+            ("Gem/Source/NewCpp.cpp", "// new\n"),
+            ("Assets/Scripts/Hello2.lua", "return {}\n"),
+        ),
+        summary="add cpp + lua",
+    )
+    out = layer.apply(r, task_id="T_mix", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+
+    # Lua should NOT appear in cmake list.
+    cmake_text = cmake.read_text(encoding="utf-8")
+    assert "Hello2.lua" not in cmake_text
+    assert "Assets/Scripts" not in cmake_text
+    # Cpp file SHOULD appear (Gem/ stripped → Source/NewCpp.cpp).
+    assert "Source/NewCpp.cpp" in cmake_text
+
+
 # --- cmake auto-maintenance integration ---
 
 
