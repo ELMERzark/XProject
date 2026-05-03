@@ -15,11 +15,17 @@ from xxproject_mcp.tools.scene import (
 
 
 def _drive_hierarchy(stub, hierarchy: dict[int, list[int]], names: dict[int, str]) -> None:
-    """Make ``GetChildren(eid) -> [child_eid, ...]`` and
-    ``GetName(eid) -> str`` follow the given maps. ``hierarchy`` keys
-    are decimal entity ids; root id is implicit (whatever
-    ``GetCurrentLevelEntityId`` returns — default 1)."""
+    """Make ``GetChildren(eid) -> [child_eid, ...]``,
+    ``GetParent(eid) -> parent_eid`` and ``GetName(eid) -> str`` follow
+    the given maps. ``hierarchy`` keys are decimal entity ids; root id
+    is implicit (whatever ``GetCurrentLevelEntityId`` returns — default 1).
+    ``GetParent`` is derived from the inverse of ``hierarchy``."""
     fake_eid_cls = type(stub.entity.EntityId(0))
+
+    parent_of: dict[int, int] = {}
+    for parent, kids in hierarchy.items():
+        for c in kids:
+            parent_of[c] = parent
 
     original_record = stub.recorder._record
 
@@ -31,6 +37,13 @@ def _drive_hierarchy(stub, hierarchy: dict[int, list[int]], names: dict[int, str
             except Exception:    # noqa: BLE001
                 pid = 0
             return [fake_eid_cls(c) for c in hierarchy.get(pid, [])]
+        if method == "GetParent":
+            eid = args[0]
+            try:
+                cid = int(eid)
+            except Exception:    # noqa: BLE001
+                return fake_eid_cls(0)
+            return fake_eid_cls(parent_of.get(cid, 0))
         if method == "GetName":
             eid = args[0]
             try:
@@ -88,6 +101,53 @@ def test_walks_full_hierarchy(fake_azlmbr):
     names = sorted(e["name"] for e in out["entities"])
     assert names == ["<root>", "ChildOfSpawn", "M6c_Spawn", "M6c_Wall_N"]
     assert out["entity_count"] == 4
+
+
+# --- parent_id (V9.2 M1) ---
+
+
+def test_every_entity_has_parent_id_field(fake_azlmbr):
+    """Default: top-level entity → parent_id="" (root)."""
+    out = scene_query({})
+    for e in out["entities"]:
+        assert "parent_id" in e
+        assert isinstance(e["parent_id"], str)
+
+
+def test_parent_id_empty_for_root(fake_azlmbr):
+    """Without a hierarchy override, the only entity is the level root.
+    GetParent default-fake returns invalid → parent_id=""."""
+    out = scene_query({})
+    assert out["entities"][0]["parent_id"] == ""
+
+
+def test_parent_id_reflects_real_hierarchy(fake_azlmbr):
+    _drive_hierarchy(
+        fake_azlmbr,
+        hierarchy={1: [10, 20], 10: [11, 12], 20: []},
+        names={1: "<root>", 10: "Spawn", 11: "Mesh1", 12: "Mesh2", 20: "Wall"},
+    )
+    out = scene_query({})
+    by_name = {e["name"]: e for e in out["entities"]}
+    # Root has no parent (level entity itself).
+    assert by_name["<root>"]["parent_id"] == ""
+    # Spawn + Wall are children of root.
+    assert by_name["Spawn"]["parent_id"] == "1"
+    assert by_name["Wall"]["parent_id"] == "1"
+    # Mesh1 + Mesh2 are children of Spawn (id=10).
+    assert by_name["Mesh1"]["parent_id"] == "10"
+    assert by_name["Mesh2"]["parent_id"] == "10"
+
+
+def test_parent_id_empty_when_get_parent_throws(fake_azlmbr):
+    """If GetParent throws (binding hiccup), the entity reports
+    parent_id="" rather than crashing the whole snapshot."""
+    def boom(bus, dispatch, method, *args):
+        raise RuntimeError("synthetic GetParent failure")
+
+    _override_method(fake_azlmbr, "GetParent", boom)
+    out = scene_query({})
+    assert out["entities"][0]["parent_id"] == ""
 
 
 # --- truncation ---

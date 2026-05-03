@@ -93,6 +93,10 @@ def _build_fake_azlmbr():
                 return _EntityId(1)   # synthetic root for hierarchy walks
             if method == "GetChildren":
                 return []   # leaf-only for default tests; specific tests can monkeypatch
+            if method == "GetParent":
+                # Default = invalid (top-level / root). Tests that drive a
+                # hierarchy override _record to return real parents.
+                return _EntityId(0)
             if method == "GetName":
                 return "fake_name"
             if method == "FindComponentTypeIdsByEntityType":

@@ -175,6 +175,30 @@ def _components_on_entity(az: Any, eid: Any, type_id_map: dict[str, Any]) -> lis
     return found
 
 
+def _safe_get_parent(az: Any, eid: Any) -> str:
+    """Returns parent entity id as a decimal string, or empty string when
+    the entity is the level root / has no parent / the bus call throws.
+
+    The level root reports an invalid EntityId as its parent, which we
+    serialize as ``""`` (rather than ``"0"``) so MAF-side hierarchy
+    rendering can use empty-string as the "this is a top-level node"
+    sentinel without ambiguity.
+    """
+    try:
+        parent = az.editor.EditorEntityInfoRequestBus(
+            az.bus.Event, "GetParent", eid,
+        )
+    except Exception:    # noqa: BLE001
+        return ""
+    if parent is None:
+        return ""
+    # _eid_to_str returns "0" for invalid; normalize to "" for clarity.
+    s = _eid_to_str(parent)
+    if s in ("", "0"):
+        return ""
+    return s
+
+
 def _level_info(az: Any) -> dict[str, str]:
     """Best-effort level name + path. Empty strings when no level loaded
     or when ``azlmbr.legacy.general`` isn't reflected."""
@@ -218,8 +242,11 @@ def scene_query(args: dict) -> dict:
     Returns:
 
       ``{snapshot_at, level: {name, path}, entity_count, truncated,
-      entities: [{entity_id, name, transform: {...}|None, components:
-      [name, ...]}]}``
+      entities: [{entity_id, parent_id, name, transform: {...}|None,
+      components: [name, ...]}]}``
+
+    ``parent_id`` is a decimal-string entity id, or empty string for
+    top-level nodes (level root + entities directly under it).
     """
     az = _azlmbr_shim.get()
 
@@ -259,6 +286,7 @@ def scene_query(args: dict) -> dict:
     for eid in eids:
         entry: dict = {
             "entity_id": _eid_to_str(eid),
+            "parent_id": _safe_get_parent(az, eid),
             "name": az.editor.EditorEntityInfoRequestBus(
                 az.bus.Event, "GetName", eid,
             ),
