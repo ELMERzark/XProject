@@ -113,13 +113,44 @@ def test_does_not_truncate_when_under_cap(fake_azlmbr):
 # --- transforms ---
 
 
+def _say_has_component(stub, value: bool = True) -> None:
+    """Make ``HasComponentOfType`` always return ``value``. Tests that
+    want transforms populated must call this — the new gate (V9.1 M4
+    fix) refuses to read transform off entities without
+    TransformComponent."""
+    _override_method(stub, "HasComponentOfType",
+                     lambda bus, dispatch, method, *args: value)
+
+
 def test_includes_transforms_by_default(fake_azlmbr):
+    _say_has_component(fake_azlmbr, True)
     out = scene_query({})
     e = out["entities"][0]
     assert "transform" in e
     assert e["transform"]["position"] == [0.0, 0.0, 0.0]
     assert e["transform"]["rotation_euler"] == [0.0, 0.0, 0.0]
     assert e["transform"]["scale"] == 1.0
+
+
+def test_transform_skipped_when_no_transform_component(fake_azlmbr):
+    """V9.1 M4 live-fix: entities without TransformComponent must NOT
+    have their transform read (uninitialized values like 3.26e+34
+    would poison the LLM prompt)."""
+    # Default fake says HasComponentOfType=False → gate refuses.
+    out = scene_query({})
+    e = out["entities"][0]
+    assert e["transform"] is None
+
+
+def test_transform_skipped_for_absurd_scale(fake_azlmbr):
+    """Defense-in-depth: even if HasComponentOfType slips a false
+    positive, an out-of-range scale gates the whole transform out."""
+    _say_has_component(fake_azlmbr, True)
+    _override_method(fake_azlmbr, "GetWorldUniformScale",
+                     lambda bus, dispatch, method, *args: 3.26e+34)
+    out = scene_query({})
+    e = out["entities"][0]
+    assert e["transform"] is None
 
 
 def test_transforms_can_be_disabled(fake_azlmbr):
@@ -129,6 +160,7 @@ def test_transforms_can_be_disabled(fake_azlmbr):
 
 
 def test_transforms_reflect_actual_values(fake_azlmbr):
+    _say_has_component(fake_azlmbr, True)
     fake_eid_cls = type(fake_azlmbr.entity.EntityId(0))
     fake_v3_cls = fake_azlmbr.math.Vector3
 
@@ -153,8 +185,9 @@ def test_transforms_reflect_actual_values(fake_azlmbr):
 
 
 def test_transform_failure_returns_none_not_crash(fake_azlmbr):
-    """If TransformBus throws (e.g. entity missing TransformComponent),
-    the snapshot keeps going and records ``transform: None``."""
+    """If TransformBus throws AFTER passing the HasComponentOfType
+    gate, the snapshot keeps going and records ``transform: None``."""
+    _say_has_component(fake_azlmbr, True)
     def boom(bus, dispatch, method, *args):
         raise RuntimeError("synthetic transform failure")
 

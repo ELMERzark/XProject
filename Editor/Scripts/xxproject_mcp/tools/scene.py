@@ -68,10 +68,30 @@ def _utcnow_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _safe_get_transform(az: Any, eid: Any) -> Optional[dict]:
-    """Pull (position, rotation, scale) for one entity. Returns None on any
-    exception so the snapshot doesn't fail just because one entity has a
-    weird transform binding."""
+def _safe_get_transform(
+    az: Any,
+    eid: Any,
+    transform_type_id: Optional[Any] = None,
+) -> Optional[dict]:
+    """Pull (position, rotation, scale) for one entity. Returns None when:
+    - the bus call throws (binding shifted)
+    - all reads come back None (entity gone / probe failed)
+    - ``transform_type_id`` is provided and the entity has no
+      TransformComponent (verified live: bus.Event.GetWorldUniformScale
+      against an entity without TransformComponent returns wildly
+      uninitialized values like 3.26e+34, which would poison the LLM
+      prompt with bogus precision).
+    """
+    if transform_type_id is not None:
+        try:
+            has_tx = az.editor.EditorComponentAPIBus(
+                az.bus.Broadcast, "HasComponentOfType", eid, transform_type_id,
+            )
+        except Exception:    # noqa: BLE001
+            has_tx = True    # binding hiccup — fall through to read attempt
+        if not has_tx:
+            return None
+
     try:
         pos = az.components.TransformBus(az.bus.Event, "GetWorldTranslation", eid)
         rot = az.components.TransformBus(az.bus.Event, "GetWorldRotation", eid)
@@ -90,6 +110,13 @@ def _safe_get_transform(az: Any, eid: Any) -> Optional[dict]:
         scale_f = float(scale) if scale is not None else 1.0
     except (TypeError, ValueError):
         scale_f = 1.0
+    # Defensive sanity clamp: if the scale read came back outside any
+    # remotely sensible range, treat the entire transform as untrusted.
+    # Live snapshot showed 3.26e+34 from entities lacking TransformComponent
+    # when HasComponentOfType wasn't gating; this catches the case even if
+    # the gate above returns a false positive.
+    if not (-1e9 < scale_f < 1e9):
+        return None
 
     return {
         "position": _v3(pos),
@@ -217,6 +244,15 @@ def scene_query(args: dict) -> dict:
     if include_components and type_filter:
         type_id_map = _resolve_type_id_map(az, type_filter)
 
+    # Always resolve TransformComponent's id (even when components are
+    # disabled in the output) so _safe_get_transform can gate transform
+    # reads on its presence. Otherwise entities without TransformComponent
+    # return uninitialized garbage (live: scale=3.26e+34).
+    transform_type_id: Optional[Any] = type_id_map.get("TransformComponent")
+    if include_transforms and transform_type_id is None:
+        tx_only = _resolve_type_id_map(az, ("TransformComponent",))
+        transform_type_id = tx_only.get("TransformComponent")
+
     root = az.editor.ToolsApplicationRequestBus(
         az.bus.Broadcast, "GetCurrentLevelEntityId",
     )
@@ -233,7 +269,7 @@ def scene_query(args: dict) -> dict:
             ),
         }
         if include_transforms:
-            entry["transform"] = _safe_get_transform(az, eid)
+            entry["transform"] = _safe_get_transform(az, eid, transform_type_id)
         if include_components:
             entry["components"] = _components_on_entity(az, eid, type_id_map)
         entities.append(entry)
