@@ -13,6 +13,10 @@ __pycache__/
 # MAF secret — DeepSeek API key, never commit
 /maf/KEY.txt
 
+# MAF machine-local config (venv path varies by user / install layout).
+# Template is run_maf.env.example which IS committed.
+/maf/run_maf.env
+
 # MAF runtime cache (V9.9 snapshot diff baseline)
 /maf/.cache/
 
