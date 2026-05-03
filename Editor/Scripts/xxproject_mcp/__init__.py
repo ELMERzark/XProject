@@ -160,11 +160,23 @@ def reload_tools():
         importlib.reload(mod)
     importlib.reload(_pump)
 
+    # V10 fix: reload diagnostics submodules too. Probes themselves are
+    # exec()'d fresh from disk by session_runner, but the helpers they
+    # import (_sandbox) are real Python imports that sit in sys.modules
+    # and stay stale across runs unless explicitly reloaded.
+    diagnostics_count = 0
+    try:
+        from .diagnostics import _sandbox as _sb
+        importlib.reload(_sb)
+        diagnostics_count = 1
+    except Exception:    # noqa: BLE001
+        pass    # Diagnostics package not always present; treat as optional.
+
     _registry._reset_for_tests()
     _pump._ensure_tools_registered()
 
     return {
-        "reloaded": len(submodules) + 1,    # +1 for maf_pump
+        "reloaded": len(submodules) + 1 + diagnostics_count,    # +1 for maf_pump, +N for diagnostics
         "tool_count": len(_registry.list_tool_names()),
     }
 

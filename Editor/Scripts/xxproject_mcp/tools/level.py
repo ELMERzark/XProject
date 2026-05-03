@@ -112,21 +112,30 @@ def level_save(args: dict) -> dict:
 )
 def level_create_new(args: dict) -> dict:
     """args: ``{"name": str, "template"?: str, "resolution"?: int,
-    "unit_size"?: int, "use_terrain"?: bool}``
+    "unit_size"?: int, "terrain_texture_size"?: int, "use_terrain"?: bool}``
 
-    Engine signature is fixed: ``create_level_no_prompt(template, name,
-    resolution, unitSize, bUseTerrain) -> int``. Status code 0 typically
-    means success (level created + opened); non-zero is an engine-defined
-    error code. Defaults (no terrain, 1024x1024 @ 1m) match the Editor's
-    "Empty Level" preset."""
+    Engine signature (6 params, verified at CryEditPy.cpp:187-188):
+      ``create_level_no_prompt(templateName, levelName, heightmapResolution,
+        heightmapUnitSize, terrainExportTextureSize, useTerrain) -> int``
+
+    Status code 0 typically means success (level created + opened);
+    non-zero is an engine-defined error code (see ECreateLevelResult
+    enum in CryEdit.cpp). Defaults (no terrain, 1024x1024 @ 1m) match
+    the Editor's "Empty Level" preset.
+
+    V10 M2 lesson: missing the 6th arg makes BehaviorContext silently
+    accept the call but pass garbage to the C++ side and return None.
+    Always pass all 6 in order.
+    """
     az = _azlmbr_shim.get()
     name = str(args["name"])
     template = str(args.get("template", "Empty"))
     resolution = int(args.get("resolution", 1024))
     unit_size = int(args.get("unit_size", 1))
+    terrain_texture_size = int(args.get("terrain_texture_size", 4096))
     use_terrain = bool(args.get("use_terrain", False))
     raw = _legacy_general(az).create_level_no_prompt(
-        template, name, resolution, unit_size, use_terrain,
+        template, name, resolution, unit_size, terrain_texture_size, use_terrain,
     )
     # V10 M2 hardening: binding sometimes returns None (e.g. when the
     # template name doesn't resolve, or the engine pre-rejects the call
