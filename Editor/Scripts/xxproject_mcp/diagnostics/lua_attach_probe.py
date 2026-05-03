@@ -122,8 +122,11 @@ def step3a_try_path_string(comp_id):
 
 
 def step3b_try_constructed_asset(az, comp_id):
-    """Way B -- manual GetAssetIdByPath + Asset(aid, type) constructor.
-    The component_set_property tool's coercer passes objects through unchanged."""
+    """Way B -- manual GetAssetIdByPath, then pass AssetId directly to
+    SetComponentProperty. V9.8 (commit 0c233aa V98_NewGround) proved that
+    bare AssetId works for Asset properties; no Asset wrapper needed
+    (and azlmbr.asset.Asset doesn't exist as a constructor in this
+    binding anyway -- only AssetId does)."""
     from xxproject_mcp.tools.component import component_set_property
 
     _log(f"step3b: GetAssetIdByPath({_LUA_CATALOG_PATH!r})...")
@@ -145,31 +148,12 @@ def step3b_try_constructed_asset(az, comp_id):
         _log("step3b: ABORT -- AssetId invalid; M1 lua_asset_probe should pass first")
         return False
 
-    _log("step3b: GetAssetTypeByDisplayName('Lua Script')...")
-    type_uuid = az.asset.AssetCatalogRequestBus(
-        az.bus.Broadcast, "GetAssetTypeByDisplayName", "Lua Script",
-    )
-    _log(f"step3b: type_uuid={type_uuid!r}")
-
-    try:
-        asset_obj = az.asset.Asset(aid, type_uuid)
-        _log(f"step3b: constructed Asset -> type={type(asset_obj).__name__}")
-    except Exception as exc:    # noqa: BLE001
-        _log(f"step3b: Asset() constructor FAILED -- {type(exc).__name__}: {exc}")
-        _log("step3b: trying alt -- Asset(aid) without type")
-        try:
-            asset_obj = az.asset.Asset(aid)
-            _log(f"step3b: constructed (no-type) Asset -> {type(asset_obj).__name__}")
-        except Exception as exc2:    # noqa: BLE001
-            _log(f"step3b: alt constructor also FAILED -- {type(exc2).__name__}: {exc2}")
-            return False
-
-    _log("step3b: component_set_property Script=<Asset object>...")
+    _log("step3b: component_set_property Script=<AssetId>...")
     try:
         out = component_set_property({
             "component_id": comp_id,
             "path": "Script",
-            "value": asset_obj,
+            "value": aid,
         })
         _log(f"step3b: SUCCESS -> {out}")
         return True
