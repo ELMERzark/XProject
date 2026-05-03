@@ -175,22 +175,44 @@ def _components_on_entity(az: Any, eid: Any, type_id_map: dict[str, Any]) -> lis
     return found
 
 
-def _stringify_property_value(v: Any) -> str:
+# V9.5 M3 live-fix: noise patterns to filter out from property values.
+# Live snapshot of Ground revealed three classes of useless data:
+#   1. PythonProxyObject placeholders (sub-dicts the binding can't unwrap)
+#   2. uint32 / uint64 max sentinels = "unset" markers (4294967295,
+#      18446744073709551615)
+#   3. NaN floats (occasional)
+# Filtering at stringify time means snapshot file is smaller AND MAF
+# render is unchanged.
+_SENTINEL_VALUES_AS_STR: frozenset[str] = frozenset({
+    "4294967295",            # uint32 max
+    "18446744073709551615",  # uint64 max
+})
+
+
+def _stringify_property_value(v: Any) -> Optional[str]:
     """Coerce a GetComponentProperty AZStd::any value to a short string
     suitable for prompt rendering. Engine values come back as native
     Python (str / int / float / bool) when the C++ type is plain, OR as
     PythonProxyObject / Asset / etc. when complex. Defensive — we never
     raise; worst case caller gets ``"<unrenderable: ...>"``.
 
+    Returns ``None`` for noise patterns (PythonProxyObject placeholder,
+    uint sentinels, empty string) so the caller can skip the path
+    entirely instead of cluttering the prompt with useless lines.
+
     Cap at 200 chars so a single huge property (asset hint dumps,
     multi-line strings) can't blow up the prompt by itself."""
     try:
-        if v is None:
-            return ""
+        if v is None or v == "":
+            return None
         if isinstance(v, (str, int, float, bool)):
             s = str(v)
         elif isinstance(v, (list, tuple)):
-            s = "[" + ", ".join(_stringify_property_value(x) for x in v) + "]"
+            inner = []
+            for x in v:
+                rendered = _stringify_property_value(x)
+                inner.append(rendered if rendered is not None else "")
+            s = "[" + ", ".join(inner) + "]"
         else:
             # Probable PythonProxyObject. Try ToString / repr.
             for attr in ("ToString", "to_string"):
@@ -205,6 +227,21 @@ def _stringify_property_value(v: Any) -> str:
                 s = repr(v)
     except Exception as exc:    # noqa: BLE001
         return f"<unrenderable: {type(v).__name__}: {exc}>"
+
+    # Noise filters:
+    if s in _SENTINEL_VALUES_AS_STR:
+        return None
+    if "PythonProxyObject" in s:
+        # Live: most "<AZStd::any via PythonProxyObject at 0x...>" are
+        # opaque sub-dicts the binding couldn't unwrap. Useless to LLM.
+        return None
+    # NaN check (some properties can come back NaN)
+    try:
+        if isinstance(v, float) and v != v:    # NaN compares unequal to itself
+            return None
+    except Exception:    # noqa: BLE001
+        pass
+
     if len(s) > 200:
         s = s[:197] + "..."
     return s
@@ -243,9 +280,16 @@ def _read_component_properties(az: Any, eid: Any, comp_name: str, type_id: Any) 
         return out
 
     for path in paths:
+        path_s = str(path)
+        # V9.5 M3 live-fix: ``Stats|`` prefix paths are read-only diagnostics
+        # (Tri Count / Vert Count / Mesh Count). Useful for debugging but
+        # NOT for "use the same X as Y" tasks the LLM should be writing.
+        # Filter at source so they don't bloat the snapshot file or prompt.
+        if "Stats|" in path_s or "Stats" == path_s:
+            continue
         try:
             prop_outcome = az.editor.EditorComponentAPIBus(
-                az.bus.Broadcast, "GetComponentProperty", pair, str(path),
+                az.bus.Broadcast, "GetComponentProperty", pair, path_s,
             )
         except Exception:    # noqa: BLE001
             continue
@@ -257,7 +301,12 @@ def _read_component_properties(az: Any, eid: Any, comp_name: str, type_id: Any) 
             value = prop_outcome.GetValue()
         except Exception:    # noqa: BLE001
             continue
-        out[str(path)] = _stringify_property_value(value)
+        s = _stringify_property_value(value)
+        if s is None:
+            # Stringify rejected as noise (PythonProxyObject / sentinel /
+            # empty). Skip entirely — the path doesn't even appear.
+            continue
+        out[path_s] = s
 
     return out
 

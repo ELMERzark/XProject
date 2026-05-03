@@ -455,7 +455,9 @@ def test_stringify_value_handles_complex_objects():
     """``_stringify_property_value`` must never raise — even on objects
     that don't have ToString or sane __repr__."""
     from xxproject_mcp.tools.scene import _stringify_property_value
-    assert _stringify_property_value(None) == ""
+    # V9.5 M3 live-fix: None / "" → return None (filter at source)
+    assert _stringify_property_value(None) is None
+    assert _stringify_property_value("") is None
     assert _stringify_property_value(42) == "42"
     assert _stringify_property_value("hello") == "hello"
     assert _stringify_property_value([1, "x", True]) == "[1, x, True]"
@@ -468,6 +470,21 @@ def test_stringify_value_handles_complex_objects():
         pass
     out = _stringify_property_value(_Bare())
     assert "_Bare" in out
+
+
+def test_stringify_value_filters_noise_patterns():
+    """V9.5 M3 live-fix: noise patterns return None so the caller
+    skips the path entirely (cleaner snapshot, cleaner LLM prompt)."""
+    from xxproject_mcp.tools.scene import _stringify_property_value
+    # uint32 max sentinel
+    assert _stringify_property_value(4294967295) is None
+    # uint64 max sentinel
+    assert _stringify_property_value(18446744073709551615) is None
+    # PythonProxyObject placeholder string (live: AZStd::any sub-dicts
+    # the binding can't unwrap)
+    assert _stringify_property_value("<AZStd::any via PythonProxyObject at 0x123>") is None
+    # NaN
+    assert _stringify_property_value(float("nan")) is None
 
 
 def test_stringify_value_caps_at_200_chars():
