@@ -38,12 +38,47 @@ def test_entity_create_returns_string_id(fake_azlmbr):
 
 
 def test_entity_create_with_parent_passes_parent_eid_to_create(fake_azlmbr):
-    """parent_id flows directly into CreateNewEntity(parent), not via a
-    separate SetParent step."""
+    """parent_id flows into CreateNewEntity(parent) AND into a follow-up
+    SetParent (V9.2 fix — live observation that this build's
+    CreateNewEntity silently ignores the parent arg, so we belt-and-
+    suspenders by also calling SetParent)."""
     out = entity_create({"name": "Child", "parent_id": "42"})
     create_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "CreateNewEntity"][0]
     parent_arg = create_call[2][0]
     assert int(parent_arg) == 42
+    # V9.2: also expect a SetParent call with the same parent.
+    set_parent_calls = [c for c in fake_azlmbr.recorder.calls if c[1] == "SetParent"]
+    assert len(set_parent_calls) == 1, (
+        "expected exactly one SetParent fallback after CreateNewEntity"
+    )
+    eid_arg, parent_arg = set_parent_calls[0][2]
+    assert int(parent_arg) == 42
+    # Returned dict carries parent_id back to the caller (V9.2 +field).
+    assert out["parent_id"] == "42"
+
+
+def test_entity_create_no_parent_skips_setparent_call(fake_azlmbr):
+    """When no parent_id is passed (or empty string), don't fire
+    SetParent — that would be a no-op-ish but still a wasted bus call,
+    and could confuse callers reading the audit log."""
+    entity_create({"name": "Top"})
+    set_parent_calls = [c for c in fake_azlmbr.recorder.calls if c[1] == "SetParent"]
+    assert set_parent_calls == []
+
+
+def test_entity_create_with_position_and_parent_does_setparent(fake_azlmbr):
+    """The position+parent combo path: CreateNewEntityAtPosition uses the
+    pos arg, and SetParent fallback fires for parent — both live."""
+    out = entity_create({
+        "name": "PosChild", "parent_id": "100", "position": [5.0, 0.0, 0.0],
+    })
+    methods = [c[1] for c in fake_azlmbr.recorder.calls]
+    assert "CreateNewEntityAtPosition" in methods
+    assert "SetParent" in methods
+    set_parent_call = [c for c in fake_azlmbr.recorder.calls if c[1] == "SetParent"][0]
+    parent_arg = set_parent_call[2][1]
+    assert int(parent_arg) == 100
+    assert out["parent_id"] == "100"
 
 
 def test_entity_create_with_position_uses_at_position_variant(fake_azlmbr):

@@ -106,19 +106,24 @@ def _vec3(values: Optional[list[float]]) -> Any:
 def entity_create(args: dict) -> dict:
     """args: ``{"name": str, "parent_id"?: str, "position"?: [x,y,z]}``.
 
-    Returns ``{"entity_id": "<id>", "name": str}``.
+    Returns ``{"entity_id": "<id>", "name": str, "parent_id": str}``.
 
-    Pipeline (verified against ToolsApplication.cpp:356):
+    Pipeline:
       1. ``ToolsApplicationRequestBus.CreateNewEntity(parent_id)`` OR
          ``CreateNewEntityAtPosition(pos, parent_id)`` if position given
-         — either returns a valid EntityId (entity is initialized,
-         visible in Outliner with default name).
-      2. ``EditorEntityAPIBus.SetName(eid, name)`` — apply the user-given
-         name. (CreateNewEntity itself doesn't take a name parameter.)
+         — returns a valid EntityId (initialized + in Outliner).
+      2. ``EditorEntityAPIBus.SetName(eid, name)`` — apply user-given name.
+      3. **V9.2 fix**: if ``parent_id`` was non-empty, also call
+         ``EditorEntityAPIBus.SetParent(eid, parent_id)`` explicitly.
+         Live observation: the parent_id arg to ``CreateNewEntityAtPosition``
+         is silently ignored on this build — the new entity ends up
+         under the level Container regardless. SetParent does honor it.
+         Belt-and-suspenders: pass to both.
     """
     az = _azlmbr_shim.get()
     name = str(args.get("name", "Entity"))
-    parent_id = _eid_from_str(str(args.get("parent_id", "")))
+    parent_arg_str = str(args.get("parent_id", ""))
+    parent_id = _eid_from_str(parent_arg_str)
 
     if "position" in args:
         pos = _vec3(args["position"])
@@ -152,7 +157,23 @@ def entity_create(args: dict) -> dict:
     az.editor.EditorEntityAPIBus(
         az.bus.Event, "SetName", new_id, name,
     )
-    return {"entity_id": _eid_to_str(new_id), "name": name}
+
+    # V9.2 fix: explicit SetParent for the case where CreateNewEntity*'s
+    # parent param was silently ignored (live: this build re-roots every
+    # new entity under the Level container regardless of the bus arg).
+    # Only fires when caller actually wanted a parent — empty string ""
+    # → invalid EntityId → SetParent would clear the parent which is
+    # exactly what CreateNewEntity already did, so it'd be a no-op.
+    if parent_arg_str and _eid_is_valid(parent_id):
+        az.editor.EditorEntityAPIBus(
+            az.bus.Event, "SetParent", new_id, parent_id,
+        )
+
+    return {
+        "entity_id": _eid_to_str(new_id),
+        "name": name,
+        "parent_id": parent_arg_str if parent_arg_str else "",
+    }
 
 
 @mcp_tool("entity_destroy", summary="Delete an entity by id (and its children).")
