@@ -38,39 +38,53 @@ if not defined MAF_HAS_PROCESS_CONFIG (
     )
 )
 
-:: Resolve Python interpreter.
-:: V10 fix: probe two default locations because user venvs land in
-:: either spot in practice -- project-internal (XXProject/maf_venv/)
-:: or sibling-of-project (Projects/maf_venv/). MAF_PYTHON / MAF_VENV_DIR
-:: still take precedence when set.
+:: Resolve Python interpreter. Flat goto chain (NOT nested if/else)
+:: avoids cmd's delayed-expansion + paren-block quirks that bit us
+:: twice in V10. Each candidate is checked + jumps to :py_resolved
+:: on hit; falls through to error block at :py_not_found.
+
 if defined MAF_PYTHON (
     set "MAF_PY=%MAF_PYTHON%"
-) else if defined MAF_VENV_DIR (
+    goto :py_check
+)
+if defined MAF_VENV_DIR (
     set "MAF_PY=%MAF_VENV_DIR%\Scripts\python.exe"
-) else (
-    rem Try project-internal XXProject/maf_venv/ first; fall back to
-    rem sibling-of-project Projects/maf_venv/ if missing. rem-not-:: in
-    rem this nested else block, because :: is a label form that the
-    rem cmd parser rejects inside parenthesized blocks.
-    set "MAF_PY=%MAF_ROOT%..\maf_venv\Scripts\python.exe"
-    if not exist "!MAF_PY!" set "MAF_PY=%MAF_ROOT%..\..\maf_venv\Scripts\python.exe"
+    goto :py_check
 )
 
-if not exist "%MAF_PY%" (
-    echo [maf] ERROR: python interpreter not found: %MAF_PY%
-    echo.
-    echo Searched defaults:
-    echo   - %MAF_ROOT%..\maf_venv\Scripts\python.exe          (project-internal)
-    echo   - %MAF_ROOT%..\..\maf_venv\Scripts\python.exe       (sibling-of-project)
-    echo.
-    echo Either:
-    echo   1. Set MAF_PYTHON in environment or in run_maf.env, or
-    echo   2. Set MAF_VENV_DIR pointing at a venv root, or
-    echo   3. Place a venv at one of the searched defaults.
-    echo.
-    echo See docs\adr\ADR-002_engine_paths.md for path conventions.
-    exit /b 1
-)
+rem Default candidate 1: project-internal XXProject\maf_venv\
+set "MAF_PY=%MAF_ROOT%..\maf_venv\Scripts\python.exe"
+if exist "%MAF_PY%" goto :py_resolved
+
+rem Default candidate 2: sibling-of-project Projects\maf_venv\
+set "MAF_PY=%MAF_ROOT%..\..\maf_venv\Scripts\python.exe"
+if exist "%MAF_PY%" goto :py_resolved
+
+goto :py_not_found
+
+:py_check
+if exist "%MAF_PY%" goto :py_resolved
+goto :py_not_found
+
+:py_not_found
+echo [maf] ERROR: python interpreter not found.
+echo MAF_PYTHON   = "%MAF_PYTHON%"
+echo MAF_VENV_DIR = "%MAF_VENV_DIR%"
+echo MAF_ROOT     = "%MAF_ROOT%"
+echo Searched:
+echo   - %MAF_ROOT%..\maf_venv\Scripts\python.exe          (project-internal default)
+echo   - %MAF_ROOT%..\..\maf_venv\Scripts\python.exe       (sibling-of-project default)
+echo.
+echo Quick fix in PowerShell:
+echo   $env:MAF_PYTHON = "g:\AXX\O3DE\Projects\XXProject\maf_venv\Scripts\python.exe"
+echo   .\run_maf.bat ^<args^>
+echo.
+echo Or create maf\run_maf.env (template at run_maf.env.example) with:
+echo   MAF_VENV_DIR=g:\AXX\O3DE\Projects\XXProject\maf_venv
+exit /b 1
+
+:py_resolved
+echo [maf] using python: %MAF_PY%
 
 :: Default engine / project roots if still unset (ADR-002 defaults).
 if not defined MAF_ENGINE_ROOT set "MAF_ENGINE_ROOT=g:\AXX\O3DE\o3de"
