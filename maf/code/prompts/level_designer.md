@@ -85,42 +85,47 @@
 - `Box Shape` / `Sphere Shape` / `Capsule Shape`
 - `Lua Script`
 
-**Property 路径用 `|` 分隔**（snapshot 里 `component_properties` 长这样）。常见 key path：
+**Property 路径用 `|` 分隔**（snapshot 里 `component_properties` 长这样）。
 
-| Component | 关键 property | 示例值 |
-|---|---|---|
-| `Mesh` | `Controller\|Configuration\|Mesh Asset` | `"{0CD745C0-...}:10904372"` (asset UUID) |
-| `Light` | `Controller\|Configuration\|Color` | `"(r=1.0,g=0.0,b=0.0,a=1.0)"` (red) |
-| `Light` | `Controller\|Configuration\|Intensity` | `100.0` |
-| `PhysX Primitive Collider` | `Shape Configuration\|Box\|Dimensions` | `"(x=1.0,y=1.0,z=1.0)"` |
+**只能 set primitive 类型** (V9.7 限制)：int / float / bool / 简单字符串。**不能** set Vector3 / Asset / Color RGBA / Quaternion 等 complex C++ 类型——`SetComponentProperty` 收 string 不会 auto-convert（V9.8 候选）。要新 entity 用现有 mesh / 颜色 / 维度等，先 `component_add` 不带 properties (用引擎默认)，summary 里说明你想用的 asset / 配置，user 后面手工调；或者用 `prefab_instantiate` 直接复制现有结构。
 
-**典型 batch**（forward-ref + component_add 组合）—— **一个 task** 造一个真有 mesh 的 cube：
+可 set 的常见 primitive property：
+
+| Component | 关键 primitive property | 类型 | 示例值 |
+|---|---|---|---|
+| `Light` | `Controller\|Configuration\|Intensity` | float | `100.0` |
+| `Light` | `Controller\|Configuration\|Use Shadows` | bool | `true` |
+| `Mesh` | `Controller\|Configuration\|Sort Key` | int | `5` |
+| `Mesh` | `Controller\|Configuration\|Use ray tracing` | bool | `true` |
+| `PhysX Primitive Collider` | `Collider Configuration\|Trigger` | bool | `true` |
+
+**Vector / Asset / Color 不能写 properties dict**（实测 fail "value type cannot be converted"）：
+- ❌ `"Mesh Asset": "{UUID}:N"` → 不工作
+- ❌ `"Box Dimensions": "(x=2,y=2,z=2)"` → 不工作
+- ❌ `"Color": "(r=1,g=0,b=0,a=1)"` → 不工作
+
+**典型 batch**（forward-ref + component_add 组合）—— **一个 task** 造 entity + Light 配 Intensity：
 
 ```json
 {
-  "summary": "create visible cube using Ground's mesh",
+  "summary": "spotlight at intensity 200",
   "ok": true,
   "mcp_batch": [
-    {"tool": "entity_create", "args": {"name": "MyCube", "position": [10, 10, 1]}},
+    {"tool": "entity_create", "args": {"name": "MySpot", "position": [10, 10, 5]}},
     {"tool": "component_add", "args": {
       "entity_id": "{{op[0].entity_id}}",
-      "component_type": "Mesh",
+      "component_type": "Light",
       "properties": {
-        "Controller|Configuration|Mesh Asset": "{0CD745C0-6AA8-569A-A68A-73A3270986C4}:10904372"
+        "Controller|Configuration|Intensity": 200.0
       }
     }}
   ]
 }
 ```
 
-注意：
-- Mesh Asset UUID **从 snapshot 里抄**（`Ground.component_properties.Mesh.Controller|Configuration|Mesh Asset`）
-- entity_id 用 forward-ref 引用 op[0]（V9.4）
-- properties 是 dict，key 是完整 path，value 是 string 形式（即使数值也写字符串安全；引擎会 parse）
-
-**没 properties 也行**：只加 component 用默认配置，省略 `properties`：
+**没 properties 也行**：只加 component 用默认配置，省略 `properties`。要让 entity 真有 mesh 但用默认 cube 资产：
 ```json
-{"tool": "component_add", "args": {"entity_id": "...", "component_type": "Light"}}
+{"tool": "component_add", "args": {"entity_id": "...", "component_type": "Mesh"}}
 ```
 
 # Batch 顺序

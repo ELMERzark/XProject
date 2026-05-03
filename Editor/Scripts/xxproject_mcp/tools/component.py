@@ -44,7 +44,13 @@ def _entity_type_game(az: Any) -> Any:
 
 
 def _resolve_component_type_id(class_name: str) -> Any:
-    """Class name string → uuid (TypeId). Raises on unknown."""
+    """Class name string → uuid (TypeId). Raises on unknown.
+
+    V9.7 hardening: defensive against bindings where the returned
+    Uuid object's ``.IsValid()`` is missing / is None — falls back to
+    ``bool(tid)``. Same pattern V9.5 ``_resolve_type_id_map`` already
+    uses; this function predated that fix.
+    """
     az = _azlmbr_shim.get()
     type_ids = az.editor.EditorComponentAPIBus(
         az.bus.Broadcast,
@@ -52,16 +58,44 @@ def _resolve_component_type_id(class_name: str) -> Any:
         [class_name],
         _entity_type_game(az),
     )
-    if not type_ids or not type_ids[0] or not type_ids[0].IsValid():
+    if not type_ids:
         raise ValueError(f"unknown component type: {class_name!r}")
-    return type_ids[0]
+    tid = type_ids[0]
+    if tid is None:
+        raise ValueError(f"unknown component type: {class_name!r}")
+    try:
+        valid = tid.IsValid()
+    except (AttributeError, TypeError):
+        valid = bool(tid)
+    if not valid:
+        raise ValueError(f"unknown component type: {class_name!r}")
+    return tid
 
 
 def _comp_id_to_str(comp_id: Any) -> str:
+    """Render a component handle (``EntityComponentIdPair`` in this build,
+    or older single-id forms) as a string.
+
+    V9.7 hardening: live ``component_add`` returned EntityComponentIdPair
+    via ``AddComponentsOfType``. ``int(pair)`` raises TypeError; the
+    pre-V9.7 fallback ``pair.ToString()`` then crashed with
+    ``'NoneType' object is not callable`` because ``ToString`` either
+    doesn't exist on the binding OR is None. Defensive cascade now:
+    int → ToString (only if callable) → repr.
+    """
+    if comp_id is None:
+        return ""
     try:
         return str(int(comp_id))
     except (TypeError, ValueError):
-        return comp_id.ToString()
+        pass
+    fn = getattr(comp_id, "ToString", None)
+    if callable(fn):
+        try:
+            return str(fn()).strip("[]")
+        except Exception:    # noqa: BLE001
+            pass
+    return repr(comp_id)
 
 
 @mcp_tool("component_add", summary="Add a component (by class name) to an entity.")
