@@ -26,7 +26,7 @@ if not defined MAF_HAS_PROCESS_CONFIG (
         for /f "usebackq tokens=1,* delims==" %%A in ("%MAF_CONFIG%") do (
             set "_KEY=%%A"
             set "_VAL=%%B"
-            :: Skip blank lines and comments (#).
+            rem Skip blank lines and comments (#) -- use rem not :: inside parens.
             if not "!_KEY!"=="" if not "!_KEY:~0,1!"=="#" (
                 if /I "!_KEY!"=="MAF_PYTHON" set "MAF_PYTHON=!_VAL!"
                 if /I "!_KEY!"=="MAF_VENV_DIR" set "MAF_VENV_DIR=!_VAL!"
