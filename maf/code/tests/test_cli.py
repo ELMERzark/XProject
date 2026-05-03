@@ -388,3 +388,139 @@ def test_run_json_mode_emits_summary_payload():
     assert "features_seen" in payload
     assert "tasks_executed" in payload
     assert "elapsed_sec" in payload
+
+
+# --- V9.3 #6: clean stuck ---
+
+
+def _seed_stuck_task(state_value, attempts: int = 0):
+    """Add one feature + one task in the given state. Returns (feature, task)."""
+    from xxproject_maf.memory import ProjectStateStore, TaskState
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    f = s.append_feature("test feature")
+    t = s.add_task(f.id, title="stuck task", specialist_role="level_designer")
+    s.update_task_state(t.id, state_value)
+    if attempts > 0:
+        # Bump attempts via the public mutator.
+        for _ in range(attempts):
+            s.update_task_state(t.id, state_value, increment_attempts=True)
+    return f.id, t.id
+
+
+def _drop_result_file(task_id: str, attempt: int, ok: bool):
+    """Write a fake result file at the queue path the cleaner scans."""
+    qdir = _paths.MAF_ROOT / "mcp_queue"
+    qdir.mkdir(parents=True, exist_ok=True)
+    p = qdir / f"{task_id}.attempt{attempt}.result.json"
+    p.write_text(json.dumps({
+        "version": 1, "task_id": task_id, "attempt": attempt, "ok": ok,
+    }), encoding="utf-8")
+
+
+def test_clean_stuck_no_candidates_prints_friendly_msg():
+    code, out, _ = _run(["clean", "stuck"])
+    assert code == 0
+    assert "no stuck tasks" in out
+
+
+def test_clean_stuck_marks_task_verified_when_result_ok(monkeypatch):
+    from xxproject_maf.memory import ProjectStateStore, TaskState, FeatureState
+    fid, tid = _seed_stuck_task(TaskState.IN_PROGRESS)
+    _drop_result_file(tid, 1, ok=True)
+    code, out, _ = _run(["clean", "stuck"])
+    assert code == 0
+    assert "VERIFIED" in out
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    state = s.load()
+    task = next(t for t in state.tasks if t.id == tid)
+    assert task.state is TaskState.VERIFIED
+    # Single-task feature should also propagate.
+    feat = next(f for f in state.features if f.id == fid)
+    assert feat.state is FeatureState.VERIFIED
+
+
+def test_clean_stuck_skips_when_result_says_ok_false():
+    from xxproject_maf.memory import ProjectStateStore, TaskState
+    fid, tid = _seed_stuck_task(TaskState.FAILING)
+    _drop_result_file(tid, 1, ok=False)
+    code, out, _ = _run(["clean", "stuck"])
+    assert code == 0
+    assert "skipped" in out
+    assert "ok=false" in out
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    task = next(t for t in s.load().tasks if t.id == tid)
+    assert task.state is TaskState.FAILING    # untouched
+
+
+def test_clean_stuck_skips_when_no_result_file():
+    from xxproject_maf.memory import ProjectStateStore, TaskState
+    fid, tid = _seed_stuck_task(TaskState.IN_PROGRESS)
+    code, out, _ = _run(["clean", "stuck"])
+    assert code == 0
+    assert "no result file" in out
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    task = next(t for t in s.load().tasks if t.id == tid)
+    assert task.state is TaskState.IN_PROGRESS    # untouched
+
+
+def test_clean_stuck_dry_run_does_not_mutate():
+    from xxproject_maf.memory import ProjectStateStore, TaskState
+    fid, tid = _seed_stuck_task(TaskState.IN_PROGRESS)
+    _drop_result_file(tid, 1, ok=True)
+    code, out, _ = _run(["clean", "stuck", "--dry-run"])
+    assert code == 0
+    assert "WOULD-VERIFY" in out
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    task = next(t for t in s.load().tasks if t.id == tid)
+    assert task.state is TaskState.IN_PROGRESS    # NOT mutated
+
+
+def test_clean_stuck_targeted_to_one_task():
+    """``--task <id>`` restricts cleanup to that one task."""
+    from xxproject_maf.memory import ProjectStateStore, TaskState
+    _, tid_a = _seed_stuck_task(TaskState.IN_PROGRESS)
+    _, tid_b = _seed_stuck_task(TaskState.IN_PROGRESS)
+    _drop_result_file(tid_a, 1, ok=True)
+    _drop_result_file(tid_b, 1, ok=True)
+
+    code, _, _ = _run(["clean", "stuck", "--task", tid_a])
+    assert code == 0
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    state = s.load()
+    a = next(t for t in state.tasks if t.id == tid_a)
+    b = next(t for t in state.tasks if t.id == tid_b)
+    assert a.state is TaskState.VERIFIED
+    assert b.state is TaskState.IN_PROGRESS    # not touched
+
+
+def test_clean_stuck_unknown_task_returns_1():
+    code, _, err = _run(["clean", "stuck", "--task", "Tnope"])
+    assert code == 1
+    assert "Tnope" in err
+
+
+def test_clean_stuck_uses_latest_attempt_result_file():
+    """If multiple attempt files exist, the cleaner uses the highest N."""
+    from xxproject_maf.memory import ProjectStateStore, TaskState
+    fid, tid = _seed_stuck_task(TaskState.FAILING)
+    # Attempt 1 says fail, attempt 2 says ok → cleaner should look at attempt 2.
+    _drop_result_file(tid, 1, ok=False)
+    _drop_result_file(tid, 2, ok=True)
+    code, out, _ = _run(["clean", "stuck"])
+    assert code == 0
+    assert "VERIFIED" in out
+    s = ProjectStateStore(_paths.MEMORY_FILE)
+    task = next(t for t in s.load().tasks if t.id == tid)
+    assert task.state is TaskState.VERIFIED
+
+
+def test_clean_stuck_json_mode_payload():
+    from xxproject_maf.memory import TaskState
+    _, tid = _seed_stuck_task(TaskState.IN_PROGRESS)
+    _drop_result_file(tid, 1, ok=True)
+    code, out, _ = _run(["--mode", "json", "clean", "stuck"])
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["dry_run"] is False
+    assert tid in payload["cleaned"]
+    assert payload["skipped"] == []
