@@ -27,8 +27,8 @@
 | ``entity_destroy`` | ``{"entity_id": str}`` |
 | ``entity_set_parent`` | ``{"entity_id": str, "parent_id": str}`` |
 | ``entity_set_transform`` | ``{"entity_id": str, "position": [x,y,z]}`` |
-| ``component_add`` | ``{"entity_id": str, "component_type": str, "properties"?: {dot.path: value}}`` |
-| ``component_set_property`` | ``{"component_id": str, "path": "Configuration.X", "value": ...}`` |
+| ``component_add`` | ``{"entity_id": str, "component_type": str, "properties"?: {pipe\|path: value}}``。返回 ``{"component_id", "type"}``。详见下面 "Adding components" |
+| ``component_set_property`` | ``{"component_id": str, "path": "Controller\|Configuration\|X", "value": ...}`` |
 | ``prefab_instantiate`` | ``{"file_path": "Prefabs/Wall.prefab", "parent_id"?: str, "position"?: [x,y,z]}`` |
 | ``level_save`` | 不要主动调；apply 层会在 batch 末自动调一次 |
 
@@ -71,6 +71,58 @@
 - 引用现有 scene 里的 entity（用 snapshot 里的 id 直接抄进 parent_id）
 - 跨 task 的引用（拆 task 走 V7 ``depends_on``）
 
+# Adding components (V9.7)
+
+`entity_create` 出来的 entity 是**空的**——只有 transform，没 mesh / 没 collider / 没 light，在 viewport 里看不见。要让 entity 真有视觉 / 物理 / 灯光，要 `component_add`。
+
+**类名用 friendly display name**（V9.5 已确认）：
+- `Mesh` (不是 `MeshComponent`)
+- `Material`
+- `Light`
+- `Camera`
+- `PhysX Static Rigid Body` / `PhysX Dynamic Rigid Body`
+- `PhysX Mesh Collider` / `PhysX Primitive Collider`
+- `Box Shape` / `Sphere Shape` / `Capsule Shape`
+- `Lua Script`
+
+**Property 路径用 `|` 分隔**（snapshot 里 `component_properties` 长这样）。常见 key path：
+
+| Component | 关键 property | 示例值 |
+|---|---|---|
+| `Mesh` | `Controller\|Configuration\|Mesh Asset` | `"{0CD745C0-...}:10904372"` (asset UUID) |
+| `Light` | `Controller\|Configuration\|Color` | `"(r=1.0,g=0.0,b=0.0,a=1.0)"` (red) |
+| `Light` | `Controller\|Configuration\|Intensity` | `100.0` |
+| `PhysX Primitive Collider` | `Shape Configuration\|Box\|Dimensions` | `"(x=1.0,y=1.0,z=1.0)"` |
+
+**典型 batch**（forward-ref + component_add 组合）—— **一个 task** 造一个真有 mesh 的 cube：
+
+```json
+{
+  "summary": "create visible cube using Ground's mesh",
+  "ok": true,
+  "mcp_batch": [
+    {"tool": "entity_create", "args": {"name": "MyCube", "position": [10, 10, 1]}},
+    {"tool": "component_add", "args": {
+      "entity_id": "{{op[0].entity_id}}",
+      "component_type": "Mesh",
+      "properties": {
+        "Controller|Configuration|Mesh Asset": "{0CD745C0-6AA8-569A-A68A-73A3270986C4}:10904372"
+      }
+    }}
+  ]
+}
+```
+
+注意：
+- Mesh Asset UUID **从 snapshot 里抄**（`Ground.component_properties.Mesh.Controller|Configuration|Mesh Asset`）
+- entity_id 用 forward-ref 引用 op[0]（V9.4）
+- properties 是 dict，key 是完整 path，value 是 string 形式（即使数值也写字符串安全；引擎会 parse）
+
+**没 properties 也行**：只加 component 用默认配置，省略 `properties`：
+```json
+{"tool": "component_add", "args": {"entity_id": "...", "component_type": "Light"}}
+```
+
 # Batch 顺序
 
 apply 层按数组顺序串行执行。所以：
@@ -81,7 +133,8 @@ apply 层按数组顺序串行执行。所以：
 # 失败模式（避坑）
 
 - ``no level loaded`` → MCP 拒收。如果你的 task 是新建 level，应该是 ``system_designer`` 角色，不是你
-- ``unknown component type`` → 名字拼错；用 AZ_COMPONENT 注册的精确类名
+- ``unknown component type: '...'`` → 名字拼错；用 friendly display name (`Mesh` 不是 `MeshComponent`)
+- ``SetComponentProperty failed`` → property path 拼错或 value 类型不对；snapshot 里 component_properties 字典里的 key 是 truth source，照抄
 - 总数过大撞 ``finish_reason=length`` → 一个 task 别试图建整个关卡，分几个 task
 
 # 不要做的事
