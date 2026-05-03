@@ -48,9 +48,9 @@ def test_reload_tools_returns_count_dict(fake_azlmbr):
     assert isinstance(out, dict)
     assert "reloaded" in out
     assert "tool_count" in out
-    # We reload meta + entity + component + batch + level + prefab + scene
-    # + maf_pump = 8 modules
-    assert out["reloaded"] == 8
+    # V9.9: meta + entity + component + batch + level + prefab + scene
+    # + asset + maf_pump = 9 modules.
+    assert out["reloaded"] == 9
 
 
 def test_reload_tools_repopulates_registry_after_reset(fake_azlmbr):
@@ -85,6 +85,7 @@ def test_reload_tools_picks_up_freshly_edited_module(fake_azlmbr, tmp_path, monk
         "xxproject_mcp.tools.level",
         "xxproject_mcp.tools.prefab",
         "xxproject_mcp.tools.scene",
+        "xxproject_mcp.tools.asset",     # V9.9
         "xxproject_mcp.maf_pump",
     }
     assert expected.issubset(set(calls))

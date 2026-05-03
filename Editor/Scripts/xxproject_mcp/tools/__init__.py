@@ -16,3 +16,4 @@ from . import batch      # noqa: F401 — registers batch_run
 from . import level      # noqa: F401 — registers level_info / open / save / create_new
 from . import prefab     # noqa: F401 — registers prefab_instantiate / create_from_entities / delete_entities
 from . import scene      # noqa: F401 — registers scene_query (V9.1 LLM context snapshot)
+from . import asset      # noqa: F401 — registers asset_lookup (V9.9 polish)

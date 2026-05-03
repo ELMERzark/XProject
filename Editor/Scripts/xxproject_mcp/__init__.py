@@ -153,9 +153,9 @@ def reload_tools():
     import importlib
     from . import maf_pump as _pump
     from . import registry as _registry
-    from .tools import batch, component, entity, level, meta, prefab, scene
+    from .tools import asset, batch, component, entity, level, meta, prefab, scene
 
-    submodules = (meta, entity, component, batch, level, prefab, scene)
+    submodules = (meta, entity, component, batch, level, prefab, scene, asset)
     for mod in submodules:
         importlib.reload(mod)
     importlib.reload(_pump)

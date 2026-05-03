@@ -88,6 +88,13 @@ def _build_fake_azlmbr():
         def __init__(self, uuid_str: str = "", sub_id: int = 0) -> None:
             self.uuid = str(uuid_str)
             self.sub_id = int(sub_id)
+        def is_valid(self) -> bool:
+            # AZ::AssetId.is_valid() — non-empty UUID counts.
+            return bool(self.uuid and self.uuid != "00000000-0000-0000-0000-000000000000")
+        def IsValid(self) -> bool:
+            return self.is_valid()
+        def ToString(self) -> str:
+            return f"{{{self.uuid}}}:{self.sub_id}"
         def __repr__(self) -> str:
             return f"FakeAssetId({{{self.uuid}}}:{self.sub_id})"
 
@@ -172,6 +179,42 @@ def _build_fake_azlmbr():
                 return ["Configuration.AttackDamage", "Configuration.MaxHealth"]
             if method == "FindComponentTypeNames":
                 return ["MeshComponent", "TransformComponent", "CombatComponent"]
+            # V9.9: AssetCatalogRequestBus
+            if method == "GetAssetInfoById":
+                # Returns _AssetInfo or None depending on whether the
+                # AssetId looks "real". Tests override for specific cases.
+                aid = args[0] if args else None
+                # Default fake: return AssetInfo claiming this is a Model
+                # asset at a fake path. Tests overriding HasComponentOfType
+                # style can replace per-test.
+                fake_info = type("_FakeAssetInfo", (), {})()
+                fake_info.assetId = aid
+                # Default assetType uuid sentinel — tests can patch
+                fake_info.assetType = type("_FakeUuid", (), {
+                    "ToString": lambda self: "{11111111-2222-3333-4444-555555555555}",
+                })()
+                fake_info.relativePath = "fake/path/to/asset.azmodel"
+                fake_info.sizeBytes = 12345
+                return fake_info
+            if method == "GetAssetTypeByDisplayName":
+                # Returns a Uuid-like object whose ToString matches
+                # only when name == "Model" (default test invariant).
+                name = args[0] if args else ""
+                if name == "Model":
+                    return type("_FakeUuid", (), {
+                        "ToString": lambda self: "{11111111-2222-3333-4444-555555555555}",
+                    })()
+                return type("_FakeUuid", (), {
+                    "ToString": lambda self: f"{{deadbeef-0000-0000-0000-{hash(name) & 0xFFFFFFFFFFFF:012x}}}",
+                })()
+            if method == "GetAssetPathById":
+                return "fake/path/to/asset.azmodel"
+            if method == "GetAssetIdByPath":
+                # Test fakes — return a stand-in valid AssetId
+                return type("_FakeAssetId", (), {
+                    "is_valid": lambda self: True,
+                    "ToString": lambda self: "{0CD745C0-6AA8-569A-A68A-73A3270986C4}:42",
+                })()
             return None
 
     class _ToolsApplicationBus:
@@ -203,6 +246,11 @@ def _build_fake_azlmbr():
         @staticmethod
         def __call__(dispatch, method, *args):
             return _stub.recorder._record("PrefabPublicRequestBus", dispatch, method, *args)
+
+    class _AssetCatalogBus:    # V9.9
+        @staticmethod
+        def __call__(dispatch, method, *args):
+            return _stub.recorder._record("AssetCatalogRequestBus", dispatch, method, *args)
 
     class _EntityType:
         Game = "Game"
@@ -244,6 +292,7 @@ def _build_fake_azlmbr():
                 Color = _Color
             class asset:
                 AssetId = _AssetId
+                AssetCatalogRequestBus = _AssetCatalogBus()
             class bus:
                 Broadcast = _Bus.Broadcast
                 Event = _Bus.Event
