@@ -200,6 +200,15 @@ def component_set_property(args: dict) -> dict:
 # constructing the right azlmbr object before passing.
 
 _RE_ASSET = _re.compile(r"^\{([0-9A-Fa-f-]+)\}:(\d+)$")
+# V10.2 M4: asset path form (V9.5 snapshot stringification only emits
+# UUID:N, but LLM produces path strings naturally for new asset
+# references — e.g. script_writer creates Assets/Scripts/Hello.lua and
+# level_designer wants to attach it to a Lua Script component without
+# first looking up its UUID via asset_lookup). The path form is matched
+# only when it points under ``Assets/`` (the project's authored asset
+# tree) — arbitrary strings that happen to contain slashes shouldn't
+# trigger a catalog lookup.
+_RE_ASSET_PATH = _re.compile(r"^[Aa]ssets[/\\][^<>:\"|?*\r\n]+$")
 _RE_VECTOR3 = _re.compile(
     r"^\(x=(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?),"
     r"y=(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?),"
@@ -244,6 +253,12 @@ def _coerce_value_for_set(az: Any, value: Any) -> Any:
     if m is not None:
         try:
             return _construct_asset_id(az, m.group(1), int(m.group(2)))
+        except Exception:    # noqa: BLE001
+            return value
+
+    if _RE_ASSET_PATH.match(value):
+        try:
+            return _resolve_asset_id_by_path(az, value)
         except Exception:    # noqa: BLE001
             return value
 
@@ -292,6 +307,53 @@ def _construct_color(az: Any, r: float, g: float, b: float, a: float) -> Any:
     if ccls is None:
         raise RuntimeError("azlmbr.math.Color not exposed in this build")
     return ccls(r, g, b, a)
+
+
+def _resolve_asset_id_by_path(az: Any, asset_path: str) -> Any:
+    """V10.2 M4: ``Assets/Scripts/Hello.lua`` → live AssetId via
+    ``AssetCatalogRequestBus.GetAssetIdByPath``.
+
+    Returns the AssetId object when the catalog has the path; raises
+    on miss so the coercer's outer try/except falls back to the raw
+    string (engine will then surface its own "asset not found" error
+    instead of a silent NULL/invalid AssetId getting passed through).
+
+    Path is normalized to forward-slash + lowercase (AP indexes that
+    way). The default-uuid + autoRegister=False args mirror the V9.10
+    E asset_lookup_probe step 2 form — known good shape.
+    """
+    asset_mod = getattr(az, "asset", None)
+    if asset_mod is None:
+        raise RuntimeError("azlmbr.asset module not exposed in this build")
+    bus_cls = getattr(asset_mod, "AssetCatalogRequestBus", None)
+    if bus_cls is None:
+        raise RuntimeError(
+            "azlmbr.asset.AssetCatalogRequestBus not exposed in this build"
+        )
+
+    normalized = asset_path.replace("\\", "/").lower()
+    default_uuid = az.math.Uuid()
+    aid = bus_cls(az.bus.Broadcast, "GetAssetIdByPath", normalized, default_uuid, False)
+    if aid is None:
+        raise RuntimeError(f"GetAssetIdByPath({normalized!r}) returned None")
+
+    # Validity check: the catalog returns a default-constructed AssetId
+    # (zero uuid) for unknown paths — that's a "miss", not a hit.
+    is_valid = False
+    for fn_name in ("is_valid", "IsValid"):
+        fn = getattr(aid, fn_name, None)
+        if callable(fn):
+            try:
+                is_valid = bool(fn())
+                break
+            except Exception:    # noqa: BLE001
+                pass
+    if not is_valid:
+        raise RuntimeError(
+            f"asset path {normalized!r} not in catalog (AP scan pending? "
+            f"path under wrong scan-folder? syntax error in source file?)"
+        )
+    return aid
 
 
 def _construct_asset_id(az: Any, uuid_str: str, sub_id: int) -> Any:

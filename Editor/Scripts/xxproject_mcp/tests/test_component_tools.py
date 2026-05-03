@@ -288,3 +288,96 @@ def test_comp_id_str_extractor_swallows_getter_exceptions():
             raise RuntimeError("boom")
     # No fields, no working getter → clean class name.
     assert _comp_id_to_str(_Pair()) == "<_Pair>"
+
+
+# --- V10.2 M4: asset-path coercion ---
+
+
+def test_coerce_asset_path_resolves_via_catalog(fake_azlmbr):
+    """``Assets/Scripts/Hello.lua`` → AssetCatalogRequestBus.GetAssetIdByPath
+    is called, the resulting AssetId object is what reaches SetComponentProperty."""
+    component_set_property({
+        "component_id": "1",
+        "path": "Script",
+        "value": "Assets/Scripts/Hello.lua",
+    })
+    # GetAssetIdByPath should be in the recorder.
+    methods = [c[1] for c in fake_azlmbr.recorder.calls]
+    assert "GetAssetIdByPath" in methods
+    # The path arg should be normalized lower + forward-slash.
+    get_path_call = next(c for c in fake_azlmbr.recorder.calls if c[1] == "GetAssetIdByPath")
+    assert get_path_call[2][0] == "assets/scripts/hello.lua"
+    # The value reaching SetComponentProperty should be the AssetId object,
+    # NOT the original string.
+    v = _last_set_value(fake_azlmbr)
+    assert not isinstance(v, str), f"expected AssetId object, got string {v!r}"
+    # Stub returns _FakeAssetId with is_valid()=True.
+    assert hasattr(v, "is_valid") and v.is_valid()
+
+
+def test_coerce_asset_path_normalizes_backslash_and_case(fake_azlmbr):
+    """Windows-shape ``Assets\\Scripts\\Hello.LUA`` should normalize
+    the same as the forward-slash form before catalog lookup."""
+    component_set_property({
+        "component_id": "1",
+        "path": "Script",
+        "value": r"Assets\Scripts\Hello.LUA",
+    })
+    get_path_call = next(c for c in fake_azlmbr.recorder.calls if c[1] == "GetAssetIdByPath")
+    assert get_path_call[2][0] == "assets/scripts/hello.lua"
+
+
+def test_coerce_asset_path_invalid_aid_falls_back_to_string(fake_azlmbr, monkeypatch):
+    """If GetAssetIdByPath returns an invalid AssetId (catalog miss /
+    AP scan pending), the coercer's outer try/except falls back to the
+    raw string so the engine surfaces "asset not found" itself."""
+    real = fake_azlmbr.recorder._record
+    def patched(bus, dispatch, method, *args):
+        if method == "GetAssetIdByPath":
+            return type("_BadAid", (), {
+                "is_valid": lambda self: False,
+                "ToString": lambda self: "{0}:0",
+            })()
+        return real(bus, dispatch, method, *args)
+    monkeypatch.setattr(fake_azlmbr.recorder, "_record", patched)
+
+    component_set_property({
+        "component_id": "1",
+        "path": "Script",
+        "value": "Assets/Scripts/Missing.lua",
+    })
+    # The fallback means the original string reaches SetComponentProperty.
+    v = _last_set_value(fake_azlmbr)
+    assert v == "Assets/Scripts/Missing.lua"
+
+
+def test_coerce_non_assets_path_passes_through_unchanged(fake_azlmbr):
+    """Path-shaped strings outside the ``Assets/`` tree (e.g. "Gem/foo.h",
+    "/tmp/hi", arbitrary "a/b/c") should NOT trigger catalog lookup."""
+    for path_value in ("Gem/Source/Foo.h", "/tmp/scratch.txt", "a/b/c.lua"):
+        # Wipe the recorder between cases so we can assert "no GetAssetIdByPath".
+        fake_azlmbr.recorder.calls.clear()
+        component_set_property({
+            "component_id": "1", "path": "x", "value": path_value,
+        })
+        methods = [c[1] for c in fake_azlmbr.recorder.calls]
+        assert "GetAssetIdByPath" not in methods, (
+            f"non-Assets path {path_value!r} should not trigger catalog lookup")
+        # And the raw string passes through to SetComponentProperty.
+        v = _last_set_value(fake_azlmbr)
+        assert v == path_value
+
+
+def test_coerce_asset_path_does_not_collide_with_uuid_form(fake_azlmbr):
+    """``{UUID}:N`` form must still take the V9.8 _construct_asset_id
+    branch (NOT the V10.2 catalog-lookup branch)."""
+    component_set_property({
+        "component_id": "1", "path": "Mesh Asset",
+        "value": "{0CD745C0-6AA8-569A-A68A-73A3270986C4}:0",
+    })
+    methods = [c[1] for c in fake_azlmbr.recorder.calls]
+    # V10.2 path must NOT trigger.
+    assert "GetAssetIdByPath" not in methods
+    # The V9.8 path constructed an AssetId without a catalog call.
+    v = _last_set_value(fake_azlmbr)
+    assert hasattr(v, "uuid") and v.uuid == "0CD745C0-6AA8-569A-A68A-73A3270986C4"

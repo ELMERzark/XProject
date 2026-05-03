@@ -84,6 +84,14 @@ def _build_fake_azlmbr():
         def __repr__(self) -> str:
             return f"FakeColor(r={self.r}, g={self.g}, b={self.b}, a={self.a})"
 
+    class _Uuid:
+        """V10.2 M4: az.math.Uuid() default-constructed = zero uuid;
+        used as the ``defaultUuid`` argument to GetAssetIdByPath."""
+        def __init__(self) -> None:
+            self.value = "00000000-0000-0000-0000-000000000000"
+        def __repr__(self) -> str:
+            return f"FakeUuid({self.value})"
+
     class _AssetId:
         def __init__(self, uuid_str: str = "", sub_id: int = 0) -> None:
             self.uuid = str(uuid_str)
@@ -290,6 +298,7 @@ def _build_fake_azlmbr():
                 Vector3 = _Vector3
                 Quaternion = _Quaternion
                 Color = _Color
+                Uuid = _Uuid    # V10.2 M4
             class asset:
                 AssetId = _AssetId
                 AssetCatalogRequestBus = _AssetCatalogBus()
