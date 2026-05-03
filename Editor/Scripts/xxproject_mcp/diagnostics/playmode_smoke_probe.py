@@ -1,4 +1,4 @@
-"""V10.3 M6 — PlayMode smoke verifier.
+"""V10.3 M6 -- PlayMode smoke verifier.
 
 Cheapest possible "the Lua script actually runs" check: grep the
 Editor log for the V10.1 M1 sentinel string ``[V10_M1_HELLO_ACTIVATE]``.
@@ -23,9 +23,9 @@ Pre-req:
     ``Assets/Scripts/Hello.lua`` (or any equivalent setup).
   - Optional: user toggled Ctrl+G (PlayMode) and back recently.
 
-If the marker is found → V10 end-to-end is alive (engine loaded the
+If the marker is found -> V10 end-to-end is alive (engine loaded the
 script, executed Lua, ran Debug.Log, log file received it). If NOT
-found → check the lua_attach probe log first; the attach itself may
+found -> check the lua_attach probe log first; the attach itself may
 have failed silently.
 
 Logs to ``user/log/xxproject_playmode_smoke.log`` with summary +
@@ -79,7 +79,7 @@ def grep_editor_log(editor_log_path):
     Reads the file with ``errors='replace'`` so log encoding glitches
     don't crash the probe."""
     if not os.path.exists(editor_log_path):
-        _log(f"FAIL — Editor.log not found at {editor_log_path}")
+        _log(f"FAIL -- Editor.log not found at {editor_log_path}")
         return [], []
     size = os.path.getsize(editor_log_path)
     _log(f"Editor.log: {size} bytes at {editor_log_path}")
@@ -94,7 +94,7 @@ def grep_editor_log(editor_log_path):
                 elif _MARKER_DEACTIVATE in ln:
                     deactivate.append(ln.rstrip())
     except OSError as exc:
-        _log(f"FAIL — could not read Editor.log: {exc}")
+        _log(f"FAIL -- could not read Editor.log: {exc}")
         return [], []
     return activate, deactivate
 
@@ -111,10 +111,10 @@ def run_all():
         for ln in activate[-3:]:
             _log(f"  {ln}")
         _log("")
-        _log("PASS — V10 end-to-end alive: Lua script loaded, OnActivate")
+        _log("PASS -- V10 end-to-end alive: Lua script loaded, OnActivate")
         _log("       executed, Debug.Log reached Editor.log.")
     else:
-        _log("FAIL — no activate marker in Editor.log. Possible causes:")
+        _log("FAIL -- no activate marker in Editor.log. Possible causes:")
         _log("       1. lua_attach_probe.py never ran successfully")
         _log("          (no entity has Hello.lua attached)")
         _log("       2. Lua Script component activated before this Editor")

@@ -1,4 +1,4 @@
-"""V9.10 E — progressive diagnostic for the V9.9 asset_lookup Editor crash.
+"""V9.10 E -- progressive diagnostic for the V9.9 asset_lookup Editor crash.
 
 V9.9 M3 ran the full asset_lookup tool in the Editor console and crashed
 the Editor entirely (no traceback, no error.dmp distinguishable). The
@@ -6,19 +6,19 @@ hypothesis is one of three steps in ``tools/asset.py`` is the culprit:
 
   1. ``az.asset.AssetCatalogRequestBus`` itself (bus reach / threading)
   2. ``GetAssetInfoById`` for a well-formed AssetId
-  3. The reverse-name loop calling ``GetAssetTypeByDisplayName`` 20×
+  3. The reverse-name loop calling ``GetAssetTypeByDisplayName`` 20x
 
 This script runs each step **separately**, writing a checkpoint marker
 to ``user/log/xxproject_asset_probe.log`` after each survives. If the
 Editor crashes, the last line of the log tells you the last step that
-finished — the next step is the suspect.
+finished -- the next step is the suspect.
 
 Run from Editor Python Console as one of these:
 
-    # Option A — full probe (each step on its own line, logs as it goes)
+    # Option A -- full probe (each step on its own line, logs as it goes)
     exec(open(r"<project>/Editor/Scripts/xxproject_mcp/diagnostics/asset_lookup_probe.py").read())
 
-    # Option B — one step at a time
+    # Option B -- one step at a time
     import importlib.util as _u
     spec = _u.spec_from_file_location(
         "_probe", r"<project>/Editor/Scripts/xxproject_mcp/diagnostics/asset_lookup_probe.py")
@@ -55,7 +55,7 @@ def _setup_log():
         # the xxproject_mcp package instead (always imported by this point).
         import xxproject_mcp as _pkg
         here = os.path.join(os.path.dirname(os.path.abspath(_pkg.__file__)), 'diagnostics')
-    # Editor/Scripts/xxproject_mcp/diagnostics → project root is 4 up.
+    # Editor/Scripts/xxproject_mcp/diagnostics -> project root is 4 up.
     project_root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
     log_dir = os.path.join(project_root, "user", "log")
     os.makedirs(log_dir, exist_ok=True)
@@ -97,12 +97,12 @@ def step1_bus_alive(az):
     out = az.asset.AssetCatalogRequestBus(
         az.bus.Broadcast, "GetAssetTypeByDisplayName", "Model",
     )
-    _log(f"step1: OK — returned {type(out).__name__}: {out!r}")
+    _log(f"step1: OK -- returned {type(out).__name__}: {out!r}")
     return out
 
 
 def step2_path_to_id(az):
-    """Step 2: convert a known asset path → AssetId. Picks a path that
+    """Step 2: convert a known asset path -> AssetId. Picks a path that
     SHOULD exist in any default O3DE project; if none of the candidates
     resolves, the test infrastructure is broken (not ``asset_lookup``)."""
     candidates = (
@@ -128,9 +128,9 @@ def step2_path_to_id(az):
                 except Exception:    # noqa: BLE001
                     pass
         if is_valid:
-            _log(f"step2: OK — '{path}' resolved to a valid AssetId")
+            _log(f"step2: OK -- '{path}' resolved to a valid AssetId")
             return aid, path
-    _log("step2: WARN — no candidate path resolved; pick a known path manually")
+    _log("step2: WARN -- no candidate path resolved; pick a known path manually")
     return None, None
 
 
@@ -144,7 +144,7 @@ def step3_id_to_info(az, aid):
     info = az.asset.AssetCatalogRequestBus(
         az.bus.Broadcast, "GetAssetInfoById", aid,
     )
-    _log(f"step3: OK — returned type={type(info).__name__}")
+    _log(f"step3: OK -- returned type={type(info).__name__}")
     return info
 
 
@@ -158,9 +158,9 @@ def step4_info_fields(info):
     for attr in ("assetId", "assetType", "relativePath", "sizeBytes"):
         try:
             v = getattr(info, attr, None)
-            _log(f"step4: {attr} → type={type(v).__name__}; value={v!r}")
+            _log(f"step4: {attr} -> type={type(v).__name__}; value={v!r}")
         except Exception as exc:    # noqa: BLE001
-            _log(f"step4: {attr} ACCESS FAILED — {type(exc).__name__}: {exc}")
+            _log(f"step4: {attr} ACCESS FAILED -- {type(exc).__name__}: {exc}")
 
 
 def step5_type_name_one(az, info):
@@ -178,9 +178,9 @@ def step5_type_name_one(az, info):
     candidate = az.asset.AssetCatalogRequestBus(
         az.bus.Broadcast, "GetAssetTypeByDisplayName", "Model",
     )
-    _log(f"step5: candidate type uuid → {candidate!r}")
-    _log(f"step5: target type uuid → {target!r}")
-    _log(f"step5: equal? → {str(candidate) == str(target)}")
+    _log(f"step5: candidate type uuid -> {candidate!r}")
+    _log(f"step5: target type uuid -> {target!r}")
+    _log(f"step5: equal? -> {str(candidate) == str(target)}")
 
 
 def step6_type_name_loop(az):
@@ -198,8 +198,8 @@ def step6_type_name_loop(az):
         result = az.asset.AssetCatalogRequestBus(
             az.bus.Broadcast, "GetAssetTypeByDisplayName", n,
         )
-        _log(f"step6:   [{i + 1}/{len(names)}] {n!r} → {result!r}")
-    _log("step6: OK — loop completed without crash")
+        _log(f"step6:   [{i + 1}/{len(names)}] {n!r} -> {result!r}")
+    _log("step6: OK -- loop completed without crash")
 
 
 def run_all() -> None:
@@ -209,7 +209,7 @@ def run_all() -> None:
         az = _import_az()
         _log(f"imported azlmbr ok; module={az}")
     except Exception as exc:    # noqa: BLE001
-        _log(f"import azlmbr FAILED — {type(exc).__name__}: {exc}")
+        _log(f"import azlmbr FAILED -- {type(exc).__name__}: {exc}")
         _log(traceback.format_exc())
         return
 
@@ -220,11 +220,11 @@ def run_all() -> None:
         step4_info_fields(s3_info)
         step5_type_name_one(az, s3_info)
         step6_type_name_loop(az)
-        _log("ALL STEPS PASSED — asset_lookup tool can be safely run.")
+        _log("ALL STEPS PASSED -- asset_lookup tool can be safely run.")
     except Exception as exc:    # noqa: BLE001
-        _log(f"PROBE STOPPED with exception — {type(exc).__name__}: {exc}")
+        _log(f"PROBE STOPPED with exception -- {type(exc).__name__}: {exc}")
         _log(traceback.format_exc())
 
 
-# exec(open(this_file).read()) entry — run immediately.
+# exec(open(this_file).read()) entry -- run immediately.
 run_all()
