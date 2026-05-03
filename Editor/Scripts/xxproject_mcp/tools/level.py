@@ -125,9 +125,29 @@ def level_create_new(args: dict) -> dict:
     resolution = int(args.get("resolution", 1024))
     unit_size = int(args.get("unit_size", 1))
     use_terrain = bool(args.get("use_terrain", False))
-    code = int(_legacy_general(az).create_level_no_prompt(
+    raw = _legacy_general(az).create_level_no_prompt(
         template, name, resolution, unit_size, use_terrain,
-    ))
+    )
+    # V10 M2 hardening: binding sometimes returns None (e.g. when the
+    # template name doesn't resolve, or the engine pre-rejects the call
+    # without an error code). int(None) crashes the caller; treat None
+    # as a non-zero failure and surface the raw value for diagnostics.
+    if raw is None:
+        return {
+            "name": name,
+            "status_code": -1,
+            "raw_return": None,
+            "ok": False,
+        }
+    try:
+        code = int(raw)
+    except (TypeError, ValueError):
+        return {
+            "name": name,
+            "status_code": -1,
+            "raw_return": repr(raw),
+            "ok": False,
+        }
     return {
         "name": name,
         "status_code": code,
