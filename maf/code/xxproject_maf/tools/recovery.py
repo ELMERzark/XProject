@@ -15,11 +15,16 @@ V9.3 implemented this as a CLI handler. V9.6 promotes it to a shared
 helper so MainLoop can also auto-run it on entry — a stranded task
 self-heals on the next ``maf run`` instead of needing manual CLI
 intervention.
+
+V9.10 C also adds :func:`clean_queue` for sweeping old spec / result
+JSON files off disk (the .gitignore now hides them but they still
+accumulate locally — 44 files after V9.7-V9.9 alone).
 """
 from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -137,3 +142,88 @@ def clean_stuck(
         "cleaned": cleaned_ids,
         "features_cascaded": cascaded_feature_ids,
     }
+
+
+# --- V9.10 C: queue file cleanup ---
+
+
+_QUEUE_FILE_RE = re.compile(r"^[A-Za-z0-9]+\.attempt\d+\.(spec|result)\.json$")
+
+
+def clean_queue(
+    *,
+    queue_dir: Optional[Path] = None,
+    older_than_days: int = 7,
+    dry_run: bool = False,
+    now: Optional[float] = None,
+) -> dict:
+    """Sweep ``maf/mcp_queue/{tid}.attempt{N}.{spec,result}.json`` files
+    older than ``older_than_days`` off disk.
+
+    The .gitignore (V9.10 C) hides these from ``git status`` but they
+    still accumulate locally — 44 files after V9.7-V9.9 alone. This
+    helper deletes the old ones; recent files (within the cutoff) are
+    kept so a user can still `pump()` against an in-flight spec or
+    inspect a fresh result.
+
+    Args:
+      queue_dir: defaults to ``MAF_ROOT/mcp_queue``.
+      older_than_days: files modified more than N days ago are deleted.
+        Default 7. Pass 0 to delete everything.
+      dry_run: when True, only return the plan, no deletes.
+      now: epoch seconds override (test seam).
+
+    Returns:
+      ``{
+        "queue_dir": str,
+        "older_than_days": int,
+        "scanned": int,         # total queue-shape files seen
+        "would_delete": [name, ...],
+        "deleted": [name, ...], # empty in dry_run
+        "kept": [name, ...],    # too recent to delete
+        "skipped": [{name, reason}],  # not queue-shape; ignored
+      }``
+    """
+    if queue_dir is None:
+        queue_dir = _paths.MAF_ROOT / "mcp_queue"
+    if now is None:
+        now = time.time()
+    cutoff = now - older_than_days * 86400.0
+
+    result = {
+        "queue_dir": str(queue_dir),
+        "older_than_days": older_than_days,
+        "scanned": 0,
+        "would_delete": [],
+        "deleted": [],
+        "kept": [],
+        "skipped": [],
+    }
+    if not queue_dir.exists() or not queue_dir.is_dir():
+        return result
+
+    for p in sorted(queue_dir.iterdir()):
+        if not p.is_file():
+            continue
+        if not _QUEUE_FILE_RE.match(p.name):
+            # .gitignore, README, anything else — leave it.
+            result["skipped"].append({"name": p.name, "reason": "not queue-shape"})
+            continue
+        result["scanned"] += 1
+        try:
+            mtime = p.stat().st_mtime
+        except OSError:
+            result["skipped"].append({"name": p.name, "reason": "stat failed"})
+            continue
+        if mtime > cutoff:
+            result["kept"].append(p.name)
+            continue
+        result["would_delete"].append(p.name)
+        if not dry_run:
+            try:
+                p.unlink()
+                result["deleted"].append(p.name)
+            except OSError as exc:
+                result["skipped"].append({"name": p.name, "reason": f"unlink failed: {exc}"})
+
+    return result

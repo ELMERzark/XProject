@@ -10,13 +10,13 @@
 # Schema is owned by maf/code/xxproject_maf/tools/scene_spec.py
 # (MAF side) + Editor/Scripts/xxproject_mcp/maf_pump.py (Editor side).
 #
-# v0 status: spec / result files are KEPT under git so we can audit
-# every full round-trip during the bring-up smoke + fix bugs from
-# real production data. After the V8-hybrid path is proven stable
-# end-to-end, uncomment the two rules below to ignore them.
-#
-# # *.spec.json
-# # *.result.json
+# V8-hybrid bring-up kept spec / result under git for audit. V9.10 C
+# activates the exclusion now that the path is proven stable across
+# 10 versions (V8 through V9.10) — the audit value from committed
+# round-trips no longer outweighs the noise in ``git status``. Use
+# ``maf clean queue`` (V9.10 C) to actually delete old files from disk.
 #
 # (Always keep this .gitignore file tracked so the empty queue dir
 # itself stays in git.)
+*.spec.json
+*.result.json

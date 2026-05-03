@@ -342,11 +342,27 @@ class GitApplyLayer(ApplyLayer):
             )
 
         # 2. Announce
+        # V9.10 D: include reload_tools() in the suggested invocation.
+        # Pain it solves: user edits Editor/Scripts/xxproject_mcp/tools/*
+        # then triggers MAF; the running Editor still has the old module
+        # cached, MAF pump hits stale code, bug reappears post-fix. The
+        # reload step (V9.3) is one line but easy to forget. Prompting
+        # here makes it the default invocation; the parenthetical lets
+        # users skip when nothing changed.
         self._mcp_announce(f"")
         self._mcp_announce(f"⏸  Task {task_id} pending Editor pump.")
         self._mcp_announce(f"   spec: {spec_path}")
         self._mcp_announce(f"   In Editor Python Console, run:")
-        self._mcp_announce(f"     >>> import xxproject_mcp; xxproject_mcp.pump()")
+        self._mcp_announce(
+            f"     >>> import xxproject_mcp; "
+            f"xxproject_mcp.reload_tools(); xxproject_mcp.pump()"
+        )
+        self._mcp_announce(
+            f"   (reload_tools() picks up edits to Editor/Scripts/xxproject_mcp;"
+        )
+        self._mcp_announce(
+            f"    skip it if you haven't touched those files since last pump.)"
+        )
         self._mcp_announce(
             f"   Polling for result every {self.mcp_poll_interval_sec}s "
             f"(timeout {self.mcp_poll_timeout_sec}s)..."

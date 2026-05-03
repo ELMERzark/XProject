@@ -449,6 +449,78 @@ def test_property_rendering_silent_when_field_missing(tmp_path) -> None:
     assert detail_lines == []
 
 
+# --- V9.10 B: per-component property truncation ---
+
+
+def test_property_truncation_below_cap_renders_all() -> None:
+    """Component with property count <= cap renders every property
+    (no truncation line)."""
+    props = {f"P{i}": f"v{i}" for i in range(5)}
+    payload = _hier_snapshot_with_props(("10", "", "X", ["C"], {"C": props}))
+    text = summarize_for_prompt(payload, max_props_per_component=12)
+    for i in range(5):
+        assert f'C.P{i} = "v{i}"' in text
+    assert "truncated" not in text
+
+
+def test_property_truncation_above_cap_keeps_first_n_and_emits_ellipsis() -> None:
+    """20 properties with cap=10 → render first 9 + 1 ellipsis line."""
+    props = {f"P{i:02d}": f"v{i}" for i in range(20)}
+    payload = _hier_snapshot_with_props(("10", "", "X", ["C"], {"C": props}))
+    text = summarize_for_prompt(payload, max_props_per_component=10)
+    # First 9 should be present.
+    for i in range(9):
+        assert f'C.P{i:02d} = "v{i}"' in text
+    # P09..P19 should NOT appear.
+    for i in range(9, 20):
+        assert f"C.P{i:02d}" not in text
+    # Ellipsis line carries the hidden count and total.
+    assert "C.... (11 more properties truncated; total 20)" in text
+
+
+def test_property_truncation_counts_only_non_empty() -> None:
+    """Empty / None property values are filtered before truncation —
+    they shouldn't push useful properties into the truncated tail."""
+    props = {f"P{i}": (f"v{i}" if i < 8 else "") for i in range(20)}
+    # 8 non-empty + 12 empty. With cap=10 → all 8 non-empty render, no
+    # ellipsis (8 <= 10).
+    payload = _hier_snapshot_with_props(("10", "", "X", ["C"], {"C": props}))
+    text = summarize_for_prompt(payload, max_props_per_component=10)
+    for i in range(8):
+        assert f'C.P{i} = "v{i}"' in text
+    assert "truncated" not in text
+
+
+def test_property_truncation_per_component_independent() -> None:
+    """Cap applies per component, not per entity. Two components with
+    5 props each (cap=10) both render fully."""
+    payload = _hier_snapshot_with_props(
+        ("10", "", "X", ["A", "B"], {
+            "A": {f"PA{i}": f"a{i}" for i in range(5)},
+            "B": {f"PB{i}": f"b{i}" for i in range(5)},
+        }),
+    )
+    text = summarize_for_prompt(payload, max_props_per_component=10)
+    for i in range(5):
+        assert f'A.PA{i} = "a{i}"' in text
+        assert f'B.PB{i} = "b{i}"' in text
+    assert "truncated" not in text
+
+
+def test_property_truncation_default_cap_is_12() -> None:
+    """Sanity: the module-level default kicks in when caller omits the
+    parameter, and matches the documented value."""
+    from xxproject_maf.tools.scene_snapshot import (
+        MAX_PROPS_PER_COMPONENT_DEFAULT,
+    )
+    assert MAX_PROPS_PER_COMPONENT_DEFAULT == 12
+    # 13 props at default cap → truncation triggers.
+    props = {f"P{i:02d}": f"v{i}" for i in range(13)}
+    payload = _hier_snapshot_with_props(("10", "", "X", ["C"], {"C": props}))
+    text = summarize_for_prompt(payload)    # default
+    assert "truncated" in text
+
+
 # --- V9.9 snapshot diff render + cache ---
 
 

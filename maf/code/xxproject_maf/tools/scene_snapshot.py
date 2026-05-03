@@ -81,6 +81,15 @@ def read_snapshot(path: Optional[Path] = None) -> Optional[dict]:
     return data
 
 
+# V9.10 B: cap per-component property render lines. Live snapshot of
+# Ground had 48 properties, blowing one entity's prompt block past 50
+# lines. Truncation keeps the first N (Mesh Asset, Material — the ones
+# the LLM cross-references) and emits a single "... (M more truncated)"
+# line. Cap chosen from the V9.5 live observation: most entities have
+# < 12 properties; only Mesh / PhysX-rich entities exceed.
+MAX_PROPS_PER_COMPONENT_DEFAULT = 12
+
+
 def summarize_for_prompt(
     snapshot: dict,
     *,
@@ -88,6 +97,7 @@ def summarize_for_prompt(
     include_transform: bool = True,
     include_components: bool = True,
     indent_per_depth: str = "  ",
+    max_props_per_component: int = MAX_PROPS_PER_COMPONENT_DEFAULT,
 ) -> str:
     """Render snapshot into compact text for LLM consumption — V9.2:
     indented tree (children indented under parents) so the LLM can see
@@ -137,6 +147,7 @@ def summarize_for_prompt(
         include_transform=include_transform,
         include_components=include_components,
         indent_per_depth=indent_per_depth,
+        max_props_per_component=max_props_per_component,
     )
     lines.extend(body_lines)
     if rendered_count < len(entities):
@@ -154,6 +165,7 @@ def _render_tree(
     include_transform: bool,
     include_components: bool,
     indent_per_depth: str,
+    max_props_per_component: int = MAX_PROPS_PER_COMPONENT_DEFAULT,
 ) -> tuple[int, list[str]]:
     """Build the indented body. Returns ``(count_emitted, lines)``.
 
@@ -190,7 +202,10 @@ def _render_tree(
         if count >= max_entities:
             return
         prefix = indent_per_depth * depth
-        lines = _render_entity(node, include_transform, include_components)
+        lines = _render_entity(
+            node, include_transform, include_components,
+            max_props_per_component=max_props_per_component,
+        )
         for ln in lines:
             out.append(prefix + ln)
         count += 1
@@ -204,7 +219,10 @@ def _render_tree(
     for orphan in orphans:
         if count >= max_entities:
             break
-        lines = _render_entity(orphan, include_transform, include_components)
+        lines = _render_entity(
+            orphan, include_transform, include_components,
+            max_props_per_component=max_props_per_component,
+        )
         # First line gets the [orphan] tag; continuation lines (property
         # detail) just get their normal prefix.
         out.append(lines[0] + "  [orphan]")
@@ -228,6 +246,8 @@ def _render_entity(
     ent: dict,
     include_transform: bool,
     include_components: bool,
+    *,
+    max_props_per_component: int = MAX_PROPS_PER_COMPONENT_DEFAULT,
 ) -> list[str]:
     """Render an entity to a list of text lines.
 
@@ -269,6 +289,9 @@ def _render_entity(
     lines = [headline]
 
     # V9.5 property continuation lines.
+    # V9.10 B: cap per-component property lines at max_props_per_component.
+    # Entities with 30+ properties (Mesh / PhysX-rich) drown the prompt
+    # otherwise; most LLM tasks only need the first few asset paths.
     if include_components:
         comp_props = ent.get("component_properties")
         if isinstance(comp_props, dict):
@@ -276,13 +299,22 @@ def _render_entity(
                 props = comp_props.get(comp_name)
                 if not isinstance(props, dict):
                     continue
-                for path, value in props.items():
-                    # Empty values are noise — most O3DE properties
-                    # default to "" / 0 / "<unset>"-like states. Keeping
-                    # them blows the prompt without informing the LLM.
-                    if value in ("", None):
-                        continue
+                non_empty = [(p, v) for p, v in props.items() if v not in ("", None)]
+                total = len(non_empty)
+                if total > max_props_per_component:
+                    keep = max_props_per_component - 1    # save 1 slot for ellipsis
+                    visible = non_empty[:keep]
+                    hidden = total - keep
+                else:
+                    visible = non_empty
+                    hidden = 0
+                for path, value in visible:
                     lines.append(f"  {comp_name}.{path} = {_fmt_prop_value(value)}")
+                if hidden:
+                    lines.append(
+                        f"  {comp_name}.... ({hidden} more properties truncated; "
+                        f"total {total})"
+                    )
 
     return lines
 

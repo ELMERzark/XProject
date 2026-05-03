@@ -16,7 +16,7 @@ from xxproject_maf.memory import (
     ProjectStateStore,
     TaskState,
 )
-from xxproject_maf.tools.recovery import clean_stuck
+from xxproject_maf.tools.recovery import clean_queue, clean_stuck
 
 
 @pytest.fixture(autouse=True)
@@ -179,3 +179,104 @@ def test_no_queue_dir_returns_zero_no_error():
     out = clean_stuck()
     assert out["cleaned"] == []
     assert any("no result file" in s["reason"] for s in out["skipped"])
+
+
+# --- V9.10 C: clean_queue ---
+
+
+import os as _os    # noqa: E402
+
+
+def _drop_queue_file(name: str, age_seconds: float, content: str = "{}") -> Path:
+    queue_dir = _paths.MAF_ROOT / "mcp_queue"
+    queue_dir.mkdir(parents=True, exist_ok=True)
+    p = queue_dir / name
+    p.write_text(content, encoding="utf-8")
+    # Backdate mtime via os.utime.
+    target = p.stat().st_mtime - age_seconds
+    _os.utime(p, (target, target))
+    return p
+
+
+def test_clean_queue_no_dir_returns_empty_report():
+    """Missing queue dir → empty report, no error."""
+    out = clean_queue()
+    assert out["scanned"] == 0
+    assert out["deleted"] == []
+    assert out["kept"] == []
+
+
+def test_clean_queue_keeps_recent_deletes_old():
+    """File 1 day old kept, file 14 days old deleted (cutoff 7d)."""
+    _drop_queue_file("Trecent.attempt1.spec.json", age_seconds=1 * 86400)
+    _drop_queue_file("Tancient.attempt1.spec.json", age_seconds=14 * 86400)
+    out = clean_queue(older_than_days=7)
+    assert out["scanned"] == 2
+    assert out["kept"] == ["Trecent.attempt1.spec.json"]
+    assert out["deleted"] == ["Tancient.attempt1.spec.json"]
+    # Old file actually gone from disk.
+    assert not (_paths.MAF_ROOT / "mcp_queue" / "Tancient.attempt1.spec.json").exists()
+    # Recent file still present.
+    assert (_paths.MAF_ROOT / "mcp_queue" / "Trecent.attempt1.spec.json").exists()
+
+
+def test_clean_queue_dry_run_does_not_delete():
+    """dry_run=True → would_delete populated, deleted empty, file remains."""
+    p = _drop_queue_file("Told.attempt1.result.json", age_seconds=30 * 86400)
+    out = clean_queue(older_than_days=7, dry_run=True)
+    assert out["would_delete"] == ["Told.attempt1.result.json"]
+    assert out["deleted"] == []
+    assert p.exists()
+
+
+def test_clean_queue_zero_days_deletes_everything():
+    """older_than_days=0 means delete every queue file regardless of mtime."""
+    _drop_queue_file("Tnew.attempt1.spec.json", age_seconds=0)
+    _drop_queue_file("Told.attempt1.result.json", age_seconds=100 * 86400)
+    out = clean_queue(older_than_days=0)
+    assert sorted(out["deleted"]) == [
+        "Tnew.attempt1.spec.json",
+        "Told.attempt1.result.json",
+    ]
+
+
+def test_clean_queue_skips_non_queue_files():
+    """``.gitignore``, ``README``, anything not matching the
+    ``{tid}.attempt{N}.{spec,result}.json`` shape is left alone."""
+    queue_dir = _paths.MAF_ROOT / "mcp_queue"
+    queue_dir.mkdir(parents=True, exist_ok=True)
+    (queue_dir / ".gitignore").write_text("*.spec.json", encoding="utf-8")
+    (queue_dir / "README").write_text("docs", encoding="utf-8")
+    _drop_queue_file("Told.attempt1.spec.json", age_seconds=30 * 86400)
+    out = clean_queue(older_than_days=7)
+    # Only the queue-shape file scanned + deleted.
+    assert out["scanned"] == 1
+    assert out["deleted"] == ["Told.attempt1.spec.json"]
+    skipped_names = [e["name"] for e in out["skipped"]]
+    assert ".gitignore" in skipped_names
+    assert "README" in skipped_names
+    # Non-queue files survive.
+    assert (queue_dir / ".gitignore").exists()
+    assert (queue_dir / "README").exists()
+
+
+def test_clean_queue_handles_unlink_failure_gracefully(monkeypatch):
+    """If unlink raises (file locked / permissions), record in skipped
+    rather than aborting the whole run."""
+    p1 = _drop_queue_file("Tlocked.attempt1.spec.json", age_seconds=30 * 86400)
+    p2 = _drop_queue_file("Tok.attempt1.result.json", age_seconds=30 * 86400)
+    real_unlink = Path.unlink
+
+    def _maybe_fail(self):
+        if self.name == "Tlocked.attempt1.spec.json":
+            raise OSError("simulated lock")
+        return real_unlink(self)
+
+    monkeypatch.setattr(Path, "unlink", _maybe_fail)
+    out = clean_queue(older_than_days=7)
+    assert out["deleted"] == ["Tok.attempt1.result.json"]
+    skip_names = [e["name"] for e in out["skipped"]]
+    assert "Tlocked.attempt1.spec.json" in skip_names
+    # The locked file is still on disk.
+    assert p1.exists()
+    assert not p2.exists()

@@ -69,6 +69,23 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     p_clean_stuck.set_defaults(handler=_cmd_clean_stuck)
 
+    # V9.10 C: queue file cleanup (separate from stuck-task recovery).
+    p_clean_queue = clean_sub.add_parser(
+        "queue",
+        help="Delete old mcp_queue/*.spec.json + *.result.json files "
+             "from disk (the .gitignore hides them but they accumulate).",
+    )
+    p_clean_queue.add_argument(
+        "--older-than-days", type=int, default=7,
+        help="Files modified more than N days ago are deleted (default: 7). "
+             "Pass 0 to delete everything.",
+    )
+    p_clean_queue.add_argument(
+        "--dry-run", action="store_true",
+        help="List what would be deleted without removing files.",
+    )
+    p_clean_queue.set_defaults(handler=_cmd_clean_queue)
+
 
 # --- handlers ---
 
@@ -281,4 +298,38 @@ def _cmd_clean_stuck(args: argparse.Namespace) -> int:
         print(f"\ndry-run: would verify {len(report['would_clean'])} task(s). Re-run without --dry-run.")
     else:
         print(f"\ncleaned {len(report['cleaned'])} task(s).")
+    return 0
+
+
+# --- V9.10 C: clean queue ---
+
+
+def _cmd_clean_queue(args: argparse.Namespace) -> int:
+    """CLI wrapper around :func:`xxproject_maf.tools.recovery.clean_queue`."""
+    from ...tools.recovery import clean_queue as _clean_queue
+
+    report = _clean_queue(
+        older_than_days=args.older_than_days,
+        dry_run=args.dry_run,
+    )
+
+    if args.mode == OutputMode.JSON.value:
+        print(to_json(report))
+        return 0
+
+    print(f"queue dir: {report['queue_dir']}")
+    print(f"scanned: {report['scanned']} queue file(s); "
+          f"cutoff: older than {report['older_than_days']} day(s)")
+    if args.dry_run:
+        print(f"would delete: {len(report['would_delete'])}; "
+              f"would keep: {len(report['kept'])}")
+        for name in report["would_delete"]:
+            print(f"  WOULD-DELETE  {name}")
+    else:
+        print(f"deleted: {len(report['deleted'])}; kept: {len(report['kept'])}")
+        for name in report["deleted"]:
+            print(f"  DELETED  {name}")
+    if report["skipped"]:
+        for entry in report["skipped"]:
+            print(f"  skipped {entry['name']}: {entry['reason']}")
     return 0

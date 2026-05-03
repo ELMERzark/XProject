@@ -592,6 +592,10 @@ def test_apply_mcp_batch_announce_callback_receives_messages(git_repo: Path, tmp
     msg = "\n".join(captured)
     assert "T_ann" in msg
     assert "xxproject_mcp.pump" in msg
+    # V9.10 D: announce includes reload_tools() in the suggested invocation
+    # plus the parenthetical explaining when to skip it.
+    assert "reload_tools()" in msg
+    assert "skip it if you haven't touched" in msg
 
 
 def test_apply_no_mcp_batch_uses_files_path_unchanged(git_repo: Path):

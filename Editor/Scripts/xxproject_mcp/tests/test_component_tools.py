@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from xxproject_mcp.tools.component import (
+    _comp_id_to_str,
     component_add,
     component_get_properties,
     component_list_types,
@@ -227,3 +228,63 @@ def test_component_add_with_complex_property_uses_coerced_value(fake_azlmbr):
     v = _last_set_value(fake_azlmbr)
     assert hasattr(v, "x")
     assert (v.x, v.y, v.z) == (2.0, 2.0, 2.0)
+
+
+# --- V9.10 A: pretty render for EntityComponentIdPair ---
+
+
+def test_comp_id_str_none_is_empty():
+    assert _comp_id_to_str(None) == ""
+
+
+def test_comp_id_str_int_passthrough():
+    """Plain int handle (older builds) renders as decimal."""
+    assert _comp_id_to_str(42) == "42"
+
+
+def test_comp_id_str_uses_to_string_when_callable():
+    class _Pair:
+        def ToString(self):
+            return "[7]"
+    assert _comp_id_to_str(_Pair()) == "7"
+
+
+def test_comp_id_str_extracts_eid_cid_via_getters():
+    """EntityComponentIdPair-shaped object with GetEntityId/GetComponentId."""
+    class _Pair:
+        def GetEntityId(self):
+            return 1234
+        def GetComponentId(self):
+            return 5678
+    assert _comp_id_to_str(_Pair()) == "eid=1234:cid=5678"
+
+
+def test_comp_id_str_extracts_eid_cid_via_fields():
+    """Fallback to direct attributes if no getter methods."""
+    class _Pair:
+        entityId = 11
+        componentId = 22
+    assert _comp_id_to_str(_Pair()) == "eid=11:cid=22"
+
+
+def test_comp_id_str_clean_class_name_when_no_extractor_works():
+    """The live V9.7 failure mode: pair has no int(), no ToString, no
+    GetEntityId — instead of leaking ``<EntityComponentIdPair via
+    PythonProxyObject at 0x...>`` (with address), render
+    ``<EntityComponentIdPair>``."""
+    class EntityComponentIdPair:
+        pass
+    out = _comp_id_to_str(EntityComponentIdPair())
+    assert out == "<EntityComponentIdPair>"
+    assert "0x" not in out
+    assert "PythonProxyObject" not in out
+
+
+def test_comp_id_str_extractor_swallows_getter_exceptions():
+    """If GetEntityId throws, fall through to the next strategy rather
+    than crashing the whole render."""
+    class _Pair:
+        def GetEntityId(self):
+            raise RuntimeError("boom")
+    # No fields, no working getter → clean class name.
+    assert _comp_id_to_str(_Pair()) == "<_Pair>"

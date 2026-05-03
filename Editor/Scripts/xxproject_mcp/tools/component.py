@@ -83,6 +83,14 @@ def _comp_id_to_str(comp_id: Any) -> str:
     ``'NoneType' object is not callable`` because ``ToString`` either
     doesn't exist on the binding OR is None. Defensive cascade now:
     int → ToString (only if callable) → repr.
+
+    V9.10 A: live result JSON was rendering
+    ``"<EntityComponentIdPair via PythonProxyObject at 2497457575616>"``
+    when both int() and ToString fell through. Address noise breaks
+    diff-render stability across runs. Try one more rung — pull
+    ``GetEntityId``/``GetComponentId`` (or ``.entityId``/``.componentId``)
+    off the pair and emit ``"eid=N:cid=M"``. Final fallback drops the
+    address: ``<ClassName>``.
     """
     if comp_id is None:
         return ""
@@ -96,7 +104,34 @@ def _comp_id_to_str(comp_id: Any) -> str:
             return str(fn()).strip("[]")
         except Exception:    # noqa: BLE001
             pass
+    eid = _try_extract_id(comp_id, ("GetEntityId", "entityId"))
+    cid = _try_extract_id(comp_id, ("GetComponentId", "componentId"))
+    if eid is not None and cid is not None:
+        return f"eid={eid}:cid={cid}"
+    cls = type(comp_id).__name__
+    if cls and cls != "object":
+        return f"<{cls}>"
     return repr(comp_id)
+
+
+def _try_extract_id(obj: Any, attr_names: tuple) -> Optional[int]:
+    """Attempt to pull an integer-valued field from a binding object.
+    Tries each name in order; for callables invokes with no args.
+    Returns None if no name resolved to an int-coercible value."""
+    for name in attr_names:
+        v = getattr(obj, name, None)
+        if v is None:
+            continue
+        if callable(v):
+            try:
+                v = v()
+            except Exception:    # noqa: BLE001
+                continue
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 @mcp_tool("component_add", summary="Add a component (by class name) to an entity.")
