@@ -101,16 +101,40 @@ def step2_add_lua_script_component(entity_id):
     return out["component_id"]
 
 
-def step3a_try_path_string(comp_id):
+def step2b_list_property_paths(comp_id):
+    """Diagnostic: enumerate the Lua Script component's real serialized
+    property paths so we know which one to set the asset on.
+
+    O3DE source (ScriptEditorComponent.cpp:1075) shows:
+      ->Field("ScriptAsset", &m_scriptAsset)
+    -- so the field name is 'ScriptAsset', but V9.5 snapshot rendering
+    uses UI display names like 'Mesh Asset'. We need to see what the
+    bus actually exposes here."""
+    from xxproject_mcp.tools.component import component_get_properties
+
+    _log(f"step2b: component_get_properties on {comp_id}...")
+    try:
+        out = component_get_properties({"component_id": comp_id})
+        keys = sorted(out.get("properties", {}).keys())
+        _log(f"step2b: {len(keys)} property paths visible:")
+        for k in keys:
+            _log(f"          {k!r}")
+        return keys
+    except Exception as exc:    # noqa: BLE001
+        _log(f"step2b: FAIL -- {type(exc).__name__}: {exc}")
+        return []
+
+
+def step3a_try_path_string(comp_id, prop_path):
     """Way A -- catalog-form string. V10.2 M4 coercer recognition test."""
     from xxproject_mcp.tools.component import component_set_property
 
     path_str = _LUA_CATALOG_PATH
-    _log(f"step3a: component_set_property Script={path_str!r} (catalog form)...")
+    _log(f"step3a: component_set_property {prop_path!r}={path_str!r} (catalog form)...")
     try:
         out = component_set_property({
             "component_id": comp_id,
-            "path": "Script",
+            "path": prop_path,
             "value": path_str,
         })
         _log(f"step3a: SUCCESS -> {out}")
@@ -121,7 +145,7 @@ def step3a_try_path_string(comp_id):
         return False
 
 
-def step3b_try_constructed_asset(az, comp_id):
+def step3b_try_constructed_asset(az, comp_id, prop_path):
     """Way B -- manual GetAssetIdByPath, then pass AssetId directly to
     SetComponentProperty. V9.8 (commit 0c233aa V98_NewGround) proved that
     bare AssetId works for Asset properties; no Asset wrapper needed
@@ -148,11 +172,11 @@ def step3b_try_constructed_asset(az, comp_id):
         _log("step3b: ABORT -- AssetId invalid; M1 lua_asset_probe should pass first")
         return False
 
-    _log("step3b: component_set_property Script=<AssetId>...")
+    _log(f"step3b: component_set_property {prop_path!r}=<AssetId>...")
     try:
         out = component_set_property({
             "component_id": comp_id,
-            "path": "Script",
+            "path": prop_path,
             "value": aid,
         })
         _log(f"step3b: SUCCESS -> {out}")
@@ -186,8 +210,17 @@ def run_all() -> None:
         try:
             eid = step1_create_entity()
             comp_id = step2_add_lua_script_component(eid)
-            a_ok = step3a_try_path_string(comp_id)
-            b_ok = step3b_try_constructed_asset(azlmbr, comp_id)
+            paths = step2b_list_property_paths(comp_id)
+            # Pick the property that looks like the script asset slot.
+            asset_path_candidates = [
+                p for p in paths
+                if "script" in p.lower() and ("asset" in p.lower() or p.endswith("Script"))
+            ] or paths    # fall back to listing all if heuristic finds nothing
+            if asset_path_candidates and asset_path_candidates != paths:
+                _log(f"step2b: heuristic picks first match: {asset_path_candidates[0]!r}")
+            actual_path = asset_path_candidates[0] if asset_path_candidates else "Script"
+            a_ok = step3a_try_path_string(comp_id, actual_path)
+            b_ok = step3b_try_constructed_asset(azlmbr, comp_id, actual_path)
         except Exception as exc:    # noqa: BLE001
             _log(f"PROBE STOPPED with exception -- {type(exc).__name__}: {exc}")
             _log(traceback.format_exc())
