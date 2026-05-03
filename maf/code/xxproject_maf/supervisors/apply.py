@@ -11,12 +11,16 @@ The split keeps the state machine testable: TaskController sees the same
 """
 from __future__ import annotations
 
+import json
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from .. import paths as _paths
+from ..tools import scene_spec
 from ..tools.files import PathLike, write_file
 from ..tools.cmake_files import add_paths_to_cmake_list
 from ..tools.uuid_dedupe import dedupe_uuids_in_files, scan_project_uuids
@@ -119,8 +123,25 @@ class GitApplyLayer(ApplyLayer):
     ADR-007 (every attempt + verify round gets its own commit).
     """
 
-    def __init__(self, *, project_root: Optional[PathLike] = None) -> None:
+    def __init__(
+        self,
+        *,
+        project_root: Optional[PathLike] = None,
+        # File-queue MCP routing knobs — only matter when SpecialistResult
+        # carries an mcp_batch. Defaults match the design doc: 5s poll
+        # interval, 10 min timeout. Tests pass smaller values.
+        mcp_queue_dir: Optional[Path] = None,
+        mcp_poll_interval_sec: float = 5.0,
+        mcp_poll_timeout_sec: float = 600.0,
+        mcp_announce: Optional[Callable[[str], None]] = None,
+    ) -> None:
         self.project_root = Path(project_root) if project_root else _paths.PROJECT_ROOT
+        self.mcp_queue_dir = Path(mcp_queue_dir) if mcp_queue_dir else None
+        self.mcp_poll_interval_sec = mcp_poll_interval_sec
+        self.mcp_poll_timeout_sec = mcp_poll_timeout_sec
+        # Default to print so the user sees the "click pump" instruction.
+        # Tests pass a list-append to silence + capture.
+        self._mcp_announce: Callable[[str], None] = mcp_announce or print
 
     def apply(
         self,
@@ -138,6 +159,18 @@ class GitApplyLayer(ApplyLayer):
                 commit_sha=None,
                 commit_message=None,
                 error=f"specialist refused: {result.refusal_reason or '(no reason given)'}",
+            )
+
+        # V8-hybrid: if specialist emitted mcp_batch, route to file-queue
+        # path (write spec → wait for Editor pump → read result). The
+        # source-file path below only applies to file-emitting specialists.
+        if result.mcp_batch:
+            return self._apply_mcp_batch_via_file_queue(
+                result,
+                task_id=task_id,
+                attempt=attempt,
+                max_attempts=max_attempts,
+                kind=kind,
             )
 
         # 0. UUID dedupe: prevent the LLM from reusing AZ_COMPONENT / AZ_RTTI
@@ -256,6 +289,165 @@ class GitApplyLayer(ApplyLayer):
             commit_message=commit.message,
             error=None,
             uuid_remap=tuple(uuid_remap),
+        )
+
+    def _apply_mcp_batch_via_file_queue(
+        self,
+        result: SpecialistResult,
+        *,
+        task_id: str,
+        attempt: int,
+        max_attempts: int,
+        kind: str,
+    ) -> ApplyResult:
+        """V8-hybrid: deliver an mcp_batch through the file queue.
+
+        Pipeline:
+          1. Build spec dict (auto-derives expected_entity_names from batch)
+          2. Atomic-write to ``maf/mcp_queue/{task_id}.attemptN.spec.json``
+          3. Print "click pump in Editor" instruction
+          4. Poll for matching ``.result.json`` (interval / timeout from
+             constructor; defaults 5s / 600s)
+          5. Parse result; if pump reported failure, surface as ApplyResult
+          6. git_status → filter to scene paths (Levels/, Prefabs/) →
+             commit them with the task's ADR-007 prefix
+
+        Failure modes returned as ApplyResult(ok=False, error=...):
+          - poll timeout (Editor never pumped or pump never wrote result)
+          - result file unparseable / wrong schema version
+          - pump reported failure (.error from result file)
+          - git_status / git_commit raised
+        """
+        qdir = self.mcp_queue_dir or scene_spec.queue_dir()
+        spec_path = qdir / scene_spec.spec_filename(task_id, attempt)
+        result_path = qdir / scene_spec.result_filename(task_id, attempt)
+
+        # 1. Build + atomic write spec
+        spec_dict = scene_spec.build_spec_dict(
+            task_id=task_id,
+            feature_id="",   # not threaded through apply layer in v0; audit-only
+            attempt=attempt,
+            max_attempts=max_attempts,
+            summary=result.summary or "(no summary)",
+            mcp_batch=list(result.mcp_batch),
+            created_at=_now_iso(),
+        )
+        try:
+            scene_spec.atomic_write_json(spec_path, spec_dict)
+        except OSError as exc:
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None,
+                error=f"failed to write spec to {spec_path}: {exc}",
+            )
+
+        # 2. Announce
+        self._mcp_announce(f"")
+        self._mcp_announce(f"⏸  Task {task_id} pending Editor pump.")
+        self._mcp_announce(f"   spec: {spec_path}")
+        self._mcp_announce(f"   In Editor Python Console, run:")
+        self._mcp_announce(f"     >>> import xxproject_mcp; xxproject_mcp.pump()")
+        self._mcp_announce(
+            f"   Polling for result every {self.mcp_poll_interval_sec}s "
+            f"(timeout {self.mcp_poll_timeout_sec}s)..."
+        )
+
+        # 3. Poll
+        deadline = time.monotonic() + self.mcp_poll_timeout_sec
+        while time.monotonic() < deadline:
+            if result_path.exists():
+                break
+            time.sleep(self.mcp_poll_interval_sec)
+        else:
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None,
+                error=(
+                    f"Editor pump timeout ({self.mcp_poll_timeout_sec}s); "
+                    f"spec at {spec_path}. Run xxproject_mcp.pump() in Editor "
+                    f"to process it manually for the next attempt."
+                ),
+            )
+
+        # 4. Parse result
+        try:
+            raw = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None,
+                error=f"failed to read result file {result_path}: {exc}",
+            )
+        try:
+            parsed = scene_spec.parse_result_dict(raw)
+        except scene_spec.ResultParseError as exc:
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None,
+                error=f"result file schema invalid: {exc}",
+            )
+
+        self._mcp_announce(
+            f"   ✓ result received "
+            f"(batch {parsed.batch_count} ops, "
+            f"level_save={'OK' if parsed.level_save_ok else 'no'}, "
+            f"verify {parsed.self_verify_found_count}/{parsed.self_verify_expected_count})"
+        )
+
+        # 5. If pump reported failure, surface — don't commit anything
+        if not parsed.ok:
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None,
+                error=f"pump reported failure: {parsed.error}",
+            )
+
+        # 6. Commit scene-path changes (Levels/, Prefabs/)
+        try:
+            status = git_status(cwd=self.project_root)
+        except (GitCommandError, GitForbiddenSubcommandError) as exc:
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None,
+                error=f"git_status failed after pump: {exc}",
+            )
+        candidates = sorted(set(status.staged) | set(status.modified) | set(status.untracked))
+        committable = [p for p in candidates if _is_scene_path(p)]
+
+        if not committable:
+            # Pump succeeded but no scene-tree changes detected. Could be a
+            # legitimate no-op (batch ops didn't affect persisted level state)
+            # or save target is outside Levels/. Return ok with no commit;
+            # caller treats as successful task with empty file list.
+            return ApplyResult(
+                ok=True, files_written=(),
+                commit_sha=None, commit_message=None, error=None,
+            )
+
+        summary = result.summary or "(no summary)"
+        try:
+            commit = git_commit(
+                summary, paths=committable, cwd=self.project_root,
+                task_id=task_id, attempt=attempt, max_attempts=max_attempts, kind=kind,
+            )
+        except GitForbiddenSubcommandError as exc:
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None, error=str(exc),
+            )
+        except GitCommandError as exc:
+            return ApplyResult(
+                ok=False, files_written=(),
+                commit_sha=None, commit_message=None, error=str(exc),
+            )
+
+        written = tuple(
+            SpecFile(relative_path=p, abs_path=(self.project_root / p).resolve())
+            for p in committable
+        )
+        return ApplyResult(
+            ok=True, files_written=written,
+            commit_sha=commit.sha, commit_message=commit.message, error=None,
         )
 
     def commit_marker(
@@ -446,3 +638,26 @@ class FakeApplyLayer(ApplyLayer):
         )
         self.applied.append(r)
         return r
+
+
+# --- module-level helpers for V8-hybrid file-queue path ---
+
+
+# Path prefixes that count as "scene state owned by Editor". After a pump
+# successfully runs an mcp_batch + level_save, these are the on-disk
+# changes worth committing to the task's git history. Anything else
+# (build artifacts, asset cache, log files) gets ignored by git via
+# .gitignore — committable filtering is just the safety belt.
+_SCENE_PATH_PREFIXES: tuple[str, ...] = ("Levels/", "Prefabs/")
+
+
+def _is_scene_path(p: str) -> bool:
+    """Forward-slash relative path classifier. Conservative — only paths
+    we KNOW are level-designer outputs, not anything Editor might touch."""
+    norm = p.replace("\\", "/")
+    return any(norm.startswith(prefix) for prefix in _SCENE_PATH_PREFIXES)
+
+
+def _now_iso() -> str:
+    """ISO 8601 UTC with trailing Z (matches scene_spec / maf_pump format)."""
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")

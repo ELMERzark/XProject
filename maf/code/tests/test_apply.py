@@ -406,3 +406,202 @@ def test_git_apply_dedupes_intra_batch_uuid_reuse(git_repo: Path):
     b_text = (git_repo / "Gem/Source/Combat/B.h").read_text(encoding="utf-8")
     assert _UUID_X in a_text
     assert _UUID_X not in b_text
+
+
+# --- V8-hybrid: mcp_batch via file queue ---
+
+
+import json as _json   # noqa: E402
+
+from xxproject_maf.tools import scene_spec   # noqa: E402
+
+
+def _write_pump_result(qdir: Path, task_id: str, attempt: int, *, ok: bool = True,
+                       error: str | None = None) -> Path:
+    """Helper: simulate Editor pump writing a result file."""
+    result_dict = scene_spec.build_result_dict(
+        task_id=task_id,
+        attempt=attempt,
+        spec_file=scene_spec.spec_filename(task_id, attempt),
+        started_at="2026-05-03T00:00:00Z",
+        completed_at="2026-05-03T00:00:01Z",
+        ok=ok,
+        error=error,
+        batch_count=1,
+        batch_failed_at=None if ok else 0,
+        batch_op_results=[
+            {"op_index": 0, "ok": ok, "result": {"entity_id": "12345", "name": "X"}}
+            if ok else {"op_index": 0, "ok": False, "error": "simulated"}
+        ],
+        level_save_attempted=ok,
+        level_save_ok=ok,
+        level_name="First" if ok else None,
+        level_save_error=None if ok else "skipped",
+        self_verify_ok=ok,
+        self_verify_expected_count=1,
+        self_verify_found_count=1 if ok else 0,
+        self_verify_missing=[] if ok else ["X"],
+        scene_snapshot=[{"entity_id": "12345", "name": "X"}] if ok else [],
+    )
+    rp = qdir / scene_spec.result_filename(task_id, attempt)
+    scene_spec.atomic_write_json(rp, result_dict)
+    return rp
+
+
+def test_apply_mcp_batch_writes_spec_and_waits_for_result(git_repo: Path, tmp_path: Path):
+    """Spec is written; the layer polls; we pre-write a fake result; layer
+    parses + commits Levels/ files."""
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+
+    # Pre-stage a Levels/ file so git_status sees scene-tree changes
+    (git_repo / "Levels" / "Test").mkdir(parents=True)
+    (git_repo / "Levels" / "Test" / "Test.prefab").write_text("seed\n", encoding="utf-8")
+
+    # Pre-write a successful result file BEFORE calling apply (poll catches it instantly)
+    _write_pump_result(qdir, "T_mcp", 1, ok=True)
+
+    layer = GitApplyLayer(
+        project_root=git_repo,
+        mcp_queue_dir=qdir,
+        mcp_poll_interval_sec=0.05,
+        mcp_poll_timeout_sec=2.0,
+        mcp_announce=lambda s: None,
+    )
+    r = SpecialistResult(
+        mcp_batch=({"tool": "entity_create", "args": {"name": "X"}},),
+        summary="build X",
+    )
+    out = layer.apply(r, task_id="T_mcp", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+
+    # Spec was written
+    spec_path = qdir / "T_mcp.attempt1.spec.json"
+    assert spec_path.exists()
+    spec = _json.loads(spec_path.read_text(encoding="utf-8"))
+    assert spec["task_id"] == "T_mcp"
+    assert spec["mcp_batch"][0]["args"]["name"] == "X"
+    assert spec["post_apply"]["self_verify"]["expected_entity_names"] == ["X"]
+
+    # Levels/Test/Test.prefab got committed
+    assert any(f.relative_path.startswith("Levels/") for f in out.files_written)
+    assert out.commit_sha is not None
+
+
+def test_apply_mcp_batch_pump_failure_returns_error(git_repo: Path, tmp_path: Path):
+    """Pump reports ok=False → apply layer surfaces error, does NOT commit."""
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    _write_pump_result(qdir, "T_fail", 1, ok=False, error="batch op[0] failed: simulated")
+
+    layer = GitApplyLayer(
+        project_root=git_repo, mcp_queue_dir=qdir,
+        mcp_poll_interval_sec=0.05, mcp_poll_timeout_sec=2.0,
+        mcp_announce=lambda s: None,
+    )
+    r = SpecialistResult(
+        mcp_batch=({"tool": "entity_create", "args": {"name": "X"}},),
+        summary="x",
+    )
+    out = layer.apply(r, task_id="T_fail", attempt=1, max_attempts=5)
+    assert out.ok is False
+    assert "pump reported failure" in out.error
+    assert "simulated" in out.error
+    assert out.commit_sha is None
+
+
+def test_apply_mcp_batch_timeout_when_no_result(git_repo: Path, tmp_path: Path):
+    """No result file ever appears → poll times out → ApplyResult ok=False."""
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+
+    layer = GitApplyLayer(
+        project_root=git_repo, mcp_queue_dir=qdir,
+        mcp_poll_interval_sec=0.05, mcp_poll_timeout_sec=0.2,
+        mcp_announce=lambda s: None,
+    )
+    r = SpecialistResult(
+        mcp_batch=({"tool": "entity_create", "args": {"name": "X"}},),
+        summary="x",
+    )
+    out = layer.apply(r, task_id="T_timeout", attempt=1, max_attempts=5)
+    assert out.ok is False
+    assert "timeout" in out.error.lower()
+    assert (qdir / "T_timeout.attempt1.spec.json").exists()    # spec was still written
+
+
+def test_apply_mcp_batch_no_scene_changes_returns_ok_no_commit(git_repo: Path, tmp_path: Path):
+    """Pump succeeded but git sees no Levels/Prefabs changes (e.g. batch
+    was a no-op). Return ok=True with no commit — caller treats as
+    successful task with empty file list."""
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    _write_pump_result(qdir, "T_noop", 1, ok=True)
+
+    layer = GitApplyLayer(
+        project_root=git_repo, mcp_queue_dir=qdir,
+        mcp_poll_interval_sec=0.05, mcp_poll_timeout_sec=2.0,
+        mcp_announce=lambda s: None,
+    )
+    r = SpecialistResult(
+        mcp_batch=({"tool": "entity_create", "args": {"name": "X"}},),
+        summary="x",
+    )
+    out = layer.apply(r, task_id="T_noop", attempt=1, max_attempts=5)
+    assert out.ok is True
+    assert out.commit_sha is None
+    assert out.files_written == ()
+
+
+def test_apply_mcp_batch_unparseable_result_returns_error(git_repo: Path, tmp_path: Path):
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    # Corrupt result file
+    (qdir / "T_corrupt.attempt1.result.json").write_text("{garbage", encoding="utf-8")
+
+    layer = GitApplyLayer(
+        project_root=git_repo, mcp_queue_dir=qdir,
+        mcp_poll_interval_sec=0.05, mcp_poll_timeout_sec=2.0,
+        mcp_announce=lambda s: None,
+    )
+    r = SpecialistResult(
+        mcp_batch=({"tool": "entity_create", "args": {"name": "X"}},),
+        summary="x",
+    )
+    out = layer.apply(r, task_id="T_corrupt", attempt=1, max_attempts=5)
+    assert out.ok is False
+    assert "result" in out.error.lower()
+
+
+def test_apply_mcp_batch_announce_callback_receives_messages(git_repo: Path, tmp_path: Path):
+    """The announce callback is called with the human-readable instruction
+    lines so tests can verify (or just silence) the output."""
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    _write_pump_result(qdir, "T_ann", 1, ok=True)
+    captured: list[str] = []
+    layer = GitApplyLayer(
+        project_root=git_repo, mcp_queue_dir=qdir,
+        mcp_poll_interval_sec=0.05, mcp_poll_timeout_sec=2.0,
+        mcp_announce=captured.append,
+    )
+    layer.apply(
+        SpecialistResult(mcp_batch=({"tool": "entity_create", "args": {"name": "X"}},), summary="x"),
+        task_id="T_ann", attempt=1, max_attempts=5,
+    )
+    msg = "\n".join(captured)
+    assert "T_ann" in msg
+    assert "xxproject_mcp.pump" in msg
+
+
+def test_apply_no_mcp_batch_uses_files_path_unchanged(git_repo: Path):
+    """SpecialistResult without mcp_batch → existing files-write path runs.
+    Sanity check that V8-hybrid routing didn't break source-file tasks."""
+    layer = GitApplyLayer(project_root=git_repo)
+    r = SpecialistResult(
+        files=(("Gem/Source/Plain.h", "// hi\n"),),
+        summary="add Plain",
+    )
+    out = layer.apply(r, task_id="T_files", attempt=1, max_attempts=5)
+    assert out.ok, out.error
+    assert (git_repo / "Gem/Source/Plain.h").exists()

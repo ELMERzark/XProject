@@ -466,3 +466,86 @@ def test_finish_stop_takes_lenient_path_normally():
     client = _client(content=json.dumps(payload), finish_reason="stop")
     spec = LLMSpecialist(llm_client=client).produce_spec(_ctx())
     assert spec.ok
+
+
+# --- V8-hybrid: mcp_batch parsing (level_designer-style output) ---
+
+
+def test_mcp_batch_payload_parses_to_ops():
+    payload = {
+        "ok": True,
+        "summary": "build small arena",
+        "mcp_batch": [
+            {"tool": "entity_create", "args": {"name": "Spawn", "position": [0, 0, 0]}},
+            {"tool": "entity_create", "args": {"name": "Wall_N", "position": [0, 10, 0]}},
+        ],
+    }
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok
+    assert spec.files == ()
+    assert len(spec.mcp_batch) == 2
+    assert spec.mcp_batch[0]["tool"] == "entity_create"
+    assert spec.mcp_batch[0]["args"]["name"] == "Spawn"
+
+
+def test_mcp_batch_takes_priority_over_files_when_both_present():
+    """If LLM emits both, mcp_batch wins (level_designer mode)."""
+    payload = {
+        "ok": True,
+        "summary": "x",
+        "files": [{"path": "a", "content": "b"}],
+        "mcp_batch": [{"tool": "entity_create", "args": {"name": "A"}}],
+    }
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok
+    assert spec.files == ()
+    assert len(spec.mcp_batch) == 1
+
+
+def test_mcp_batch_not_a_list_refused():
+    payload = {"ok": True, "summary": "x", "mcp_batch": "not a list"}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "mcp_batch" in spec.refusal_reason
+
+
+def test_mcp_batch_drops_invalid_ops_keeps_valid():
+    payload = {
+        "ok": True,
+        "summary": "x",
+        "mcp_batch": [
+            "not a dict",
+            {"tool": "", "args": {}},                 # empty tool
+            {"tool": "entity_create"},                 # no args (treated as {})
+            {"tool": "entity_create", "args": "no"},   # args wrong type
+            {"tool": "entity_create", "args": {"name": "Real"}},
+        ],
+    }
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok
+    assert len(spec.mcp_batch) == 2     # entity_create-no-args + entity_create-with-name
+    assert all(op["tool"] == "entity_create" for op in spec.mcp_batch)
+
+
+def test_mcp_batch_all_invalid_refuses():
+    payload = {
+        "ok": True,
+        "summary": "x",
+        "mcp_batch": [
+            "not a dict",
+            {"tool": ""},
+            {"tool": "x", "args": "bad"},
+        ],
+    }
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok is False
+    assert "all mcp_batch" in spec.refusal_reason
+
+
+def test_mcp_batch_empty_list_is_legal_zero_ops():
+    """Empty mcp_batch is legal (specialist explicitly said 'no scene
+    mutations needed'). Apply layer treats it as a no-op."""
+    payload = {"ok": True, "summary": "noop", "mcp_batch": []}
+    spec = LLMSpecialist(llm_client=_client(content=json.dumps(payload))).produce_spec(_ctx())
+    assert spec.ok
+    assert spec.mcp_batch == ()

@@ -79,6 +79,12 @@ class SpecialistResult:
     summary: str = ""
     ok: bool = True
     refusal_reason: str = ""
+    # V8-hybrid: scene-construction batch for level_designer-style specialists.
+    # Each entry is ``{"tool": str, "args": dict}``. When present, apply layer
+    # routes through the file-queue path (write spec / poll Editor pump for
+    # result) instead of the source-file write path. Mutually exclusive in
+    # practice — a task either edits source OR mutates Editor scene.
+    mcp_batch: tuple[dict, ...] = ()
 
     @property
     def file_count(self) -> int:
